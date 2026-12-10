@@ -1,7 +1,7 @@
 # ══════════════════════════════════════════════════════════════════════
 # app-build.yml — APK + IPA build és kiadás
-# Részei: stamp (verzió, build-szám, dátumjelző) → android (aláírókulcs a signing ágról, aláírt APK + ellenőrzés) → ios (aláíratlan IPA)
-# → release (GitHub kiadás; ebből frissít az app). Verzió: lent az APP_VERSION.
+# Részei: stamp (verzió, build-szám, dátumjelző) → android (aláírókulcs a signing ágról, aláírt APK + ellenőrzés,
+# GitHub-kiadás; ebből frissít az app) → ios (aláíratlan IPA, ugyanahhoz a kiadáshoz). Verzió: lent az APP_VERSION.
 # ══════════════════════════════════════════════════════════════════════
 name: OurPlace build
 
@@ -157,12 +157,25 @@ jobs:
         if: always()
         run: rm -f "$RUNNER_TEMP/ourplace.keystore" "$RUNNER_TEMP/release.keystore.enc"
 
-      - uses: actions/upload-artifact@v4
-        with: { name: android-apk, path: out/*, if-no-files-found: error }
+      # Nincs külön build-csomag (artifact): az APK egyből a kiadásba kerül (a csomagok a fiók közös tárhelykvótáját fogyasztanák).
+      - name: Verzióadatok
+        run: printf '{"versionCode":%s,"version":"%s"}\n' "$APP_VERSION_CODE" "$APP_VERSION_NAME" > out/ourplace-release.json
+      - name: Kiadás
+        uses: softprops/action-gh-release@v2
+        with:
+          # A címke a versionCode-dal végződik (v3.0.0-2026-12-09_1530-42): az OTA-frissítő ebből ismeri fel az újabb verziót.
+          tag_name: v${{ needs.stamp.outputs.version }}-${{ needs.stamp.outputs.stamp }}-${{ needs.stamp.outputs.code }}
+          name: ${{ needs.stamp.outputs.title }}
+          body: |
+            ${{ needs.stamp.outputs.version }} (#${{ needs.stamp.outputs.code }}) · Android: aláírt APK (az app magától frissít) · iOS: aláíratlan IPA, ha elkészült
+          files: out/*
 
+  # Az Android-kiadás után fut, és ugyanahhoz a kiadáshoz csatolja az IPA-t (így nincs szükség build-csomagra).
   ios:
-    needs: [stamp]
+    needs: [stamp, android]
     runs-on: macos-14
+    permissions:
+      contents: write
     env:
       BUILD_STAMP: ${{ needs.stamp.outputs.stamp }}
     steps:
@@ -189,28 +202,8 @@ jobs:
           cp -R "$APP" Payload/
           zip -qry "../out/ourplace-${BUILD_STAMP}.ipa" Payload
 
-      - uses: actions/upload-artifact@v4
-        with: { name: ios-ipa, path: out/*.ipa, if-no-files-found: error }
-
-  release:
-    needs: [stamp, android, ios]
-    # Csak sikeres Android build után (APK nélküli kiadás elrejtené a frissítést).
-    if: ${{ always() && needs.android.result == 'success' }}
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with: { path: out, merge-multiple: true }
-      - name: Verzióadatok
-        run: |
-          printf '{"versionCode":%s,"version":"%s"}\n' '${{ needs.stamp.outputs.code }}' '${{ needs.stamp.outputs.version }}' > out/ourplace-release.json
-      - name: Kiadás
+      - name: IPA a kiadáshoz
         uses: softprops/action-gh-release@v2
         with:
-          # A címke a versionCode-dal végződik (v3.0.0-2026-12-09_1530-42): az OTA-frissítő ebből ismeri fel az újabb verziót.
           tag_name: v${{ needs.stamp.outputs.version }}-${{ needs.stamp.outputs.stamp }}-${{ needs.stamp.outputs.code }}
-          name: ${{ needs.stamp.outputs.title }}
-          body: |
-            ${{ needs.stamp.outputs.version }} (#${{ needs.stamp.outputs.code }}) · Android: ${{ needs.android.result == 'success' && 'APK' || 'hiba' }} · iOS: ${{ needs.ios.result == 'success' && 'IPA (aláíratlan)' || 'hiba' }}
-          files: out/*
+          files: out/*.ipa

@@ -81,7 +81,7 @@ Indítás: minden `main`-re érkező commit után magától (vagy Actions → �
 
 - **verzió**: `APP_VERSION` (most 3.0.0) + build-szám (versionCode); **dátumjelző** (budapesti idő) a fájlnevekben: `ourplace-2026-12-09_1530.apk/.ipa`;
 - **Android**: saját OurPlace-aláírókulcs a `signing` ágon, mint a RepoPush-ban (alias `ourplace`). Az első futás egyszer legenerálja, AES-256-tal titkosítva a `signing` ágra teszi, a jelszót pedig az `ANDROID_KEYSTORE_PASSWORD` secretből veszi, vagy ha az nincs, mellé teszi (`keystore.pass`). Minden további futás ugyanezt tölti vissza. Utána `apksigner verify` + a tanúsítvány összevetése a kulccsal. **A `signing` ágat ne töröld**: új kulccsal aláírt APK nem települ a meglévő fölé;
-- **iOS**: aláíratlan `.ipa` (Sideloadly/AltStore írja alá a saját Apple ID-ddel), mint eddig;
+- **iOS**: aláíratlan `.ipa` (Sideloadly/AltStore írja alá a saját Apple ID-ddel); az Android-kiadás után készül, és ugyanahhoz a kiadáshoz csatolódik. Build-csomag (artifact) nincs, mert a fiók közös tárhelykvótáját fogyasztaná;
 - **kiadás** (Releases): cím `OurPlace 3.0.0 (#versionCode)`, címke `v3.0.0-<dátum>-<versionCode>` + `ourplace-release.json`; csak sikeres Android build után készül.
 - Opcionális titkok: `TURN_URLS`, `TURN_USERNAME`, `TURN_CREDENTIAL`.
 
