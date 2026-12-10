@@ -75,14 +75,14 @@ Az új engedélyek az Engedélyek panelen külön sorként jelennek meg („Mozg
 - **Android 12+**: előtér-szolgáltatás csak látható alkalmazásból indítható → a megosztás-kapcsoló érintése indítja.
 - Nincs push: megosztáskérés-értesítés csak futó alkalmazásnál érkezik (nincs szerver – ez a régi appra is igaz volt).
 
-## GitHub Actions: APK + IPA, kiadással
+## GitHub Actions: APK, kiadással
 
 Indítás: minden `main`-re érkező commit után magától (vagy Actions → „OurPlace build” → Run workflow):
 
-- **verzió**: `APP_VERSION` (most 3.0.0) + build-szám (versionCode); **dátumjelző** (budapesti idő) a fájlnevekben: `ourplace-2026-12-09_1530.apk/.ipa`;
+- **verzió**: `APP_VERSION` (most 3.0.0) + build-szám (versionCode); **egyetlen APK** a verzióval és a dátumjelzővel (budapesti idő) a nevében: `ourplace-3.0.0-2026-12-09_1530.apk`;
 - **Android**: saját OurPlace-aláírókulcs a `signing` ágon, mint a RepoPush-ban (alias `ourplace`). Az első futás egyszer legenerálja, AES-256-tal titkosítva a `signing` ágra teszi, a jelszót pedig az `ANDROID_KEYSTORE_PASSWORD` secretből veszi, vagy ha az nincs, mellé teszi (`keystore.pass`). Minden további futás ugyanezt tölti vissza. Utána `apksigner verify` + a tanúsítvány összevetése a kulccsal. **A `signing` ágat ne töröld**: új kulccsal aláírt APK nem települ a meglévő fölé;
-- **iOS**: aláíratlan `.ipa` (Sideloadly/AltStore írja alá a saját Apple ID-ddel); az Android-kiadás után készül, és ugyanahhoz a kiadáshoz csatolódik. Build-csomag (artifact) nincs, mert a fiók közös tárhelykvótáját fogyasztaná;
-- **kiadás** (Releases): cím `OurPlace 3.0.0 (#versionCode)`, címke `v3.0.0-<dátum>-<versionCode>` + `ourplace-release.json`; csak sikeres Android build után készül.
+- **iOS**: a workflow nem épít IPA-t (az `ios/` kód a repóban marad, kézzel Xcode-ban építhető). Build-csomag (artifact) sincs, mert a fiók közös tárhelykvótáját fogyasztaná;
+- **kiadás** (Releases): cím `OurPlace 3.0.0 (#versionCode)`, címke `v3.0.0-<dátum>-<versionCode>`, benne csak az APK; csak sikeres build után készül.
 - Opcionális titkok: `TURN_URLS`, `TURN_USERNAME`, `TURN_CREDENTIAL`.
 
 **versionCode**: = futás sorszáma (+ `VERSION_CODE_OFFSET`, Settings → Variables, ha valaha kell). Az OTA csak nagyobb versionCode-ra frissít.

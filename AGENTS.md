@@ -10,7 +10,7 @@
 - A tiszta logika (`domain/`) platformfüggetlen (nincs benne Android-API); az Android és iOS port viselkedése legyen azonos (`DriftFilter`, `Transport`, `Freshness`, `Roster` stb.).
 - Az eredeti GPS-mérési időbélyeget őrizd meg újraközléskor és szívverésnél; elavult koordináta ne tűnjön frissnek.
 - Harmadik félhez (Nominatim cím, OSRM gyalogút) csak kifejezett felhasználói beleegyezéssel/kéréssel kerülhet koordináta.
-- APK és IPA a GitHub Actions workflow-val készül (minden main-re érkező commit után, vagy kézzel) (`.github/workflows/app-build.yml`). Az APK a saját OurPlace-kulccsal van aláírva, amely titkosítva a `signing` ágon van (alias `ourplace`; jelszó: `ANDROID_KEYSTORE_PASSWORD` secret vagy a `signing` ágon a `keystore.pass`); az első futás egyszer generálja. A `signing` ágat ne töröld, és a kulcsot ne tedd a main ágra. Az IPA aláíratlan (sideload).
+- Az APK a GitHub Actions workflow-val készül (minden main-re érkező commit után, vagy kézzel) (`.github/workflows/app-build.yml`). Az APK a saját OurPlace-kulccsal van aláírva, amely titkosítva a `signing` ágon van (alias `ourplace`; jelszó: `ANDROID_KEYSTORE_PASSWORD` secret vagy a `signing` ágon a `keystore.pass`); az első futás egyszer generálja. A `signing` ágat ne töröld, és a kulcsot ne tedd a main ágra. IPA nem készül (az iOS-kód kézzel építhető).
 - Betűk és Lucide-ikonok a `scripts/fetch-assets.py`-jal töltődnek le build előtt; nem részei a repónak.
 - Kerüld az új Google-függőséget. Jelenleg csak a `play-services-location` (Fused helyzet + helybeállítás-párbeszéd) maradt, Play-szolgáltatások nélkül a platform szolgáltatójára vált.
 - A mérésnapló formátuma a `domain/MeasureLog.kt` fejlécében van.

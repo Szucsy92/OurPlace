@@ -1,11 +1,11 @@
 # ══════════════════════════════════════════════════════════════════════
-# app-build.yml — APK + IPA build és kiadás
+# app-build.yml — APK build és kiadás
 # Részei: stamp (verzió, build-szám, dátumjelző) → android (aláírókulcs a signing ágról, aláírt APK + ellenőrzés,
-# GitHub-kiadás; ebből frissít az app) → ios (aláíratlan IPA, ugyanahhoz a kiadáshoz). Verzió: lent az APP_VERSION.
+# GitHub-kiadás; ebből frissít az app). Verzió: lent az APP_VERSION.
 # ══════════════════════════════════════════════════════════════════════
 name: OurPlace build
 
-# Minden main-re érkező commit után (vagy kézzel) APK-t és IPA-t épít, és kiadást készít belőlük (az app innen frissít).
+# Minden main-re érkező commit után (vagy kézzel) egy aláírt APK-t épít, és kiadást készít belőle (az app innen frissít).
 on:
   push:
     branches: [main]
@@ -17,7 +17,7 @@ on:
 permissions:
   contents: read
 
-# Az app verziószáma (Android versionName, iOS MARKETING_VERSION, kiadás címe). Új verzióhoz csak ezt kell átírni.
+# Az app verziószáma (Android versionName, kiadás címe, APK fájlnév). Új verzióhoz csak ezt kell átírni.
 env:
   APP_VERSION: "3.0.0"
 
@@ -138,15 +138,15 @@ jobs:
         run: |
           mkdir -p ../out
           gradle --no-daemon :app:assembleRelease
-          cp app/build/outputs/apk/release/app-release.apk "../out/ourplace-${BUILD_STAMP}.apk"
-          cp app/build/outputs/apk/release/app-release.apk "../out/ourplace-latest.apk"
+          # Egyetlen APK, a fájlnévben a verzió és a dátumjelző: ourplace-3.0.0-2026-12-10_2047.apk
+          cp app/build/outputs/apk/release/app-release.apk "../out/ourplace-${APP_VERSION_NAME}-${BUILD_STAMP}.apk"
 
       - name: Aláírás ellenőrzése
         run: |
           APKSIGNER=$(printf '%s\n' "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n1)
           test -n "$APKSIGNER"
-          "$APKSIGNER" verify --verbose "out/ourplace-${BUILD_STAMP}.apk"
-          "$APKSIGNER" verify --print-certs "out/ourplace-${BUILD_STAMP}.apk" > "$RUNNER_TEMP/apk-certs.txt"
+          "$APKSIGNER" verify --verbose "out/ourplace-${APP_VERSION_NAME}-${BUILD_STAMP}.apk"
+          "$APKSIGNER" verify --print-certs "out/ourplace-${APP_VERSION_NAME}-${BUILD_STAMP}.apk" > "$RUNNER_TEMP/apk-certs.txt"
           ACTUAL=$(sed -n 's/^.*certificate SHA-256 digest: //p' "$RUNNER_TEMP/apk-certs.txt" | head -n1 | tr -d ':[:space:]' | tr '[:upper:]' '[:lower:]')
           EXPECTED=$(keytool -exportcert -keystore "$KS_FILE" -storepass:env KS_PASSWORD -alias "$KS_ALIAS" | sha256sum | cut -d ' ' -f 1)
           echo "APK tanúsítvány SHA-256: $ACTUAL"
@@ -158,8 +158,6 @@ jobs:
         run: rm -f "$RUNNER_TEMP/ourplace.keystore" "$RUNNER_TEMP/release.keystore.enc"
 
       # Nincs külön build-csomag (artifact): az APK egyből a kiadásba kerül (a csomagok a fiók közös tárhelykvótáját fogyasztanák).
-      - name: Verzióadatok
-        run: printf '{"versionCode":%s,"version":"%s"}\n' "$APP_VERSION_CODE" "$APP_VERSION_NAME" > out/ourplace-release.json
       - name: Kiadás
         uses: softprops/action-gh-release@v2
         with:
@@ -167,43 +165,5 @@ jobs:
           tag_name: v${{ needs.stamp.outputs.version }}-${{ needs.stamp.outputs.stamp }}-${{ needs.stamp.outputs.code }}
           name: ${{ needs.stamp.outputs.title }}
           body: |
-            ${{ needs.stamp.outputs.version }} (#${{ needs.stamp.outputs.code }}) · Android: aláírt APK (az app magától frissít) · iOS: aláíratlan IPA, ha elkészült
-          files: out/*
-
-  # Az Android-kiadás után fut, és ugyanahhoz a kiadáshoz csatolja az IPA-t (így nincs szükség build-csomagra).
-  ios:
-    needs: [stamp, android]
-    runs-on: macos-14
-    permissions:
-      contents: write
-    env:
-      BUILD_STAMP: ${{ needs.stamp.outputs.stamp }}
-    steps:
-      - uses: actions/checkout@v4
-      - name: Betűtípusok és ikonok
-        run: python3 scripts/fetch-assets.py
-      - name: Xcode projekt
-        working-directory: ios
-        run: brew install xcodegen && xcodegen generate
-
-      - name: iOS IPA
-        working-directory: ios
-        run: |
-          set -o pipefail
-          xcodebuild -project OurPlace.xcodeproj -scheme OurPlace -configuration Release \
-            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
-            MARKETING_VERSION="${{ needs.stamp.outputs.version }}" CURRENT_PROJECT_VERSION="${{ needs.stamp.outputs.code }}" \
-            TURN_URLS="${{ secrets.TURN_URLS }}" TURN_USERNAME="${{ secrets.TURN_USERNAME }}" TURN_CREDENTIAL="${{ secrets.TURN_CREDENTIAL }}" \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
-            build | tail -n 40
-          APP=$(ls -d build/Build/Products/Release-iphoneos/*.app | head -n1)
-          test -d "$APP"
-          mkdir -p Payload ../out
-          cp -R "$APP" Payload/
-          zip -qry "../out/ourplace-${BUILD_STAMP}.ipa" Payload
-
-      - name: IPA a kiadáshoz
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v${{ needs.stamp.outputs.version }}-${{ needs.stamp.outputs.stamp }}-${{ needs.stamp.outputs.code }}
-          files: out/*.ipa
+            ${{ needs.stamp.outputs.version }} (#${{ needs.stamp.outputs.code }}) · aláírt APK, az app magától frissít.
+          files: out/*.apk

@@ -35,7 +35,7 @@ fun pickRelease(data: JSONObject): AppRelease? {
     val build = buildFromTag(data.optString("tag_name")) ?: return null
     val assets = data.optJSONArray("assets") ?: return null
     val list = (0 until assets.length()).map { assets.getJSONObject(it) }
-    val apk = list.firstOrNull { it.optString("name") == "ourplace-latest.apk" } ?: list.firstOrNull { it.optString("name").endsWith(".apk") } ?: return null
+    val apk = list.firstOrNull { it.optString("name").endsWith(".apk") } ?: return null
     val url = apk.optString("browser_download_url")
     if (!validApkUrl(url)) return null
     // A kiadás címe „OurPlace 3.0.0 (#42)”: a felületen a „3.0.0 (#42)” rész látszik

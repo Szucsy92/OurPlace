@@ -80,4 +80,4 @@ domain/  tiszta, platformfüggetlen logika (nincs benne Android-/iOS-API)
 Az iOS-változatban még nincs: „Találjanak el hozzám”, útvonal-rögzítés, gyalogút, offline térkép, mérés, Wi-Fi-felismerés, OTA (a platform nem engedi).
 
 ## Build és kiadás
-`.github/workflows/app-build.yml`: minden `main`-re érkező commit után APK (állandó kulccsal aláírva) + aláíratlan IPA, majd GitHub-kiadás. A verzió a workflow `APP_VERSION` értéke; az app a kiadás címkéjének végéről (versionCode) ismeri fel a frissítést.
+`.github/workflows/app-build.yml`: minden `main`-re érkező commit után egyetlen aláírt APK (`ourplace-<verzió>-<dátum>.apk`, kulcs a `signing` ágon), majd GitHub-kiadás; IPA nem készül. A verzió a workflow `APP_VERSION` értéke; az app a kiadás címkéjének végéről (versionCode) ismeri fel a frissítést.
