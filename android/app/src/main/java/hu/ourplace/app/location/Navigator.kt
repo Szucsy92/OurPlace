@@ -1,0 +1,265 @@
+// ══════════════════════════════════════════════════════════════════════════════
+// Navigator.kt — Útvonaltervezés és navigáció (alkalmazás-szint)
+//
+// A tervező állapota (megállók, jármű, kapott útvonalak, kiválasztott változat), és az aktív navigáció: a saját
+// pozíció illesztése az útvonalra, a következő manőver és a hátralévő idő, felugró / felolvasott utasítások,
+// megérkezés megállónként, letérésnél újratervezés. A szobatársak (bekapcsolt megosztásnál) látják az úticélt, a
+// várható érkezést és a még hátralévő útvonalat. Az Activity-től független: zárolt képernyőnél is fut, amíg az
+// előtér-szolgáltatás tartja a folyamatot.
+//
+// Részei:
+//   • PlanState / ActiveNav / NavCue – a felület állapota
+//   • Voice – hangos bemondás (a telefon felolvasója, magyarul)
+//   • Navigator: tervező (megállók, tervezés, változat választása)
+//   • Navigator: navigáció (indítás, leállítás, haladás, bemondások, megérkezés, újratervezés, társak)
+// ══════════════════════════════════════════════════════════════════════════════
+
+package hu.ourplace.app.location
+
+import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.os.Build
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import hu.ourplace.app.data.Prefs
+import hu.ourplace.app.data.fetchRoutes
+import hu.ourplace.app.domain.*
+import hu.ourplace.app.p2p.PeerManager
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
+import java.util.Locale
+import java.util.UUID
+
+// ───────── A felület állapota ─────────
+/** A tervező: a megállók (a kiindulás mindig a saját helyzet), a kapott útvonalak és a kiválasztott. */
+data class PlanState(
+    val stops: List<Waypoint> = emptyList(), val routes: List<NavRoute> = emptyList(), val selected: Int = 0,
+    val busy: Boolean = false, val error: String? = null, val from: LatLng? = null,
+)
+
+/** Aktív navigáció. `legStops`: a még hátralévő megállók (az első a következő). */
+data class ActiveNav(
+    val route: NavRoute, val legStops: List<Waypoint>, val vehicle: Vehicle, val progress: NavProgress? = null,
+    val offRoute: Boolean = false, val rerouting: Boolean = false, val arrived: Boolean = false, val startedAt: Long = System.currentTimeMillis(),
+)
+
+/** Felugró üzenet a navigációból (megérkezés, újratervezés); a manőver-sáv állandó, ez külön jelenik meg. */
+data class NavCue(val icon: String, val text: String)
+
+// ───────── Hangos bemondás ─────────
+/** A telefon beépített felolvasója magyarul; ha nincs magyar hang, nem szól (a felugró üzenet marad). Rövid hangerő-halkítást kér a zenétől. */
+class Voice(private val ctx: Context) {
+    private var tts: TextToSpeech? = null
+    private var ok = false
+    private var pending: String? = null          // az indítás bemondása, ha a felolvasó még töltődik
+    private val am = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    private val attrs = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
+    private val focus: AudioFocusRequest? = if (Build.VERSION.SDK_INT >= 26) AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK).setAudioAttributes(attrs).build() else null
+
+    private fun ensure() {
+        if (tts != null) return
+        tts = TextToSpeech(ctx.applicationContext) { st ->
+            val t = tts ?: return@TextToSpeech
+            ok = st == TextToSpeech.SUCCESS && t.setLanguage(Locale("hu", "HU")) >= TextToSpeech.LANG_AVAILABLE
+            t.setAudioAttributes(attrs)
+            pending?.let { txt -> pending = null; if (ok) { focus?.let { am.requestAudioFocus(it) }; t.speak(txt, TextToSpeech.QUEUE_FLUSH, null, UUID.randomUUID().toString()) } }
+            t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(id: String?) {}
+                override fun onDone(id: String?) { if (t.isSpeaking.not()) focus?.let { am.abandonAudioFocusRequest(it) } }
+                @Deprecated("régi API") override fun onError(id: String?) { focus?.let { am.abandonAudioFocusRequest(it) } }
+            })
+        }
+    }
+    fun warm() = ensure()
+    fun speak(text: String, flush: Boolean = false) {
+        ensure(); val t = tts ?: return
+        if (!ok) { pending = text; return }
+        focus?.let { am.requestAudioFocus(it) }
+        t.speak(text, if (flush) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, null, UUID.randomUUID().toString())
+    }
+    fun stop() { tts?.stop(); focus?.let { am.abandonAudioFocusRequest(it) } }
+    fun shutdown() { tts?.shutdown(); tts = null; ok = false }
+}
+
+// ───────── Navigator ─────────
+class Navigator(
+    ctx: Context, private val engine: SharingEngine, private val peers: () -> PeerManager, private val prefs: StateFlow<Prefs>,
+    private val toast: (String, String) -> Unit,
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    val voice = Voice(ctx)
+    private val _plan = MutableStateFlow(PlanState())
+    val plan: StateFlow<PlanState> = _plan.asStateFlow()
+    private val _active = MutableStateFlow<ActiveNav?>(null)
+    val active: StateFlow<ActiveNav?> = _active.asStateFlow()
+    val cues = MutableSharedFlow<NavCue>(extraBufferCapacity = 8)
+    /** Az állandó értesítés szövege navigáció közben (a következő manőver); null, ha nem navigálunk. */
+    val notifText = MutableStateFlow<String?>(null)
+
+    fun options() = prefs.value.let { RouteOptions(Vehicle.of(it.vehicle), it.avoidTolls, it.truck) }
+
+    // ───────── Tervező ─────────
+    fun addStop(name: String, at: LatLng) {
+        _plan.update { it.copy(stops = (it.stops + Waypoint(UUID.randomUUID().toString(), name, at.lat, at.lng)).take(10), routes = emptyList(), selected = 0, error = null) }
+        replan()
+    }
+    fun removeStop(id: String) { _plan.update { it.copy(stops = it.stops.filterNot { s -> s.id == id }, routes = emptyList(), selected = 0, error = null) }; replan() }
+    fun moveStop(from: Int, to: Int) {
+        val st = _plan.value.stops; if (from !in st.indices || to !in st.indices || from == to) return
+        _plan.update { it.copy(stops = st.toMutableList().apply { add(to, removeAt(from)) }, routes = emptyList(), selected = 0) }
+        replan()
+    }
+    fun clearPlan() { planJob?.cancel(); _plan.value = PlanState() }
+    fun selectRoute(i: Int) { if (i in _plan.value.routes.indices) _plan.update { it.copy(selected = i) } }
+
+    private var planJob: Job? = null
+    /** Újratervezés (a beállítások vagy a megállók változtak). Kiindulás: a saját pillanatnyi helyzet. */
+    fun replan() {
+        planJob?.cancel()
+        val st = _plan.value.stops
+        if (st.isEmpty()) { _plan.update { it.copy(routes = emptyList(), busy = false, error = null) }; return }
+        val me = engine.state.value.point
+        if (me == null) { _plan.update { it.copy(routes = emptyList(), busy = false, error = "Még nincs meg a helyzeted – kapcsold be a helymeghatározást.") }; return }
+        _plan.update { it.copy(busy = true, error = null) }
+        planJob = scope.launch {
+            delay(250)                                    // gyors egymás utáni változásoknál csak egyszer kérdezünk
+            runCatching { fetchRoutes(listOf(me) + st.map { it.at }, options(), alternates = 2) }
+                .onSuccess { r -> _plan.update { it.copy(routes = r, selected = 0, busy = false, from = me) } }
+                .onFailure { e -> if (e !is CancellationException) _plan.update { it.copy(routes = emptyList(), busy = false, error = e.message ?: "Hiba az útvonaltervezésnél.") } }
+        }
+    }
+
+    // ───────── Navigáció ─────────
+    private var watch: Job? = null
+    private var hint: Int? = null
+    private var spokenFar = -1; private var spokenNear = -1
+    private var offSince = 0L; private var lastReroute = 0L; private var lastPeerSend = 0L
+    private var lastNotifKey = ""
+
+    fun start() {
+        val p = _plan.value; val r = p.routes.getOrNull(p.selected) ?: return
+        val veh = options().vehicle
+        _active.value = ActiveNav(r, p.stops, veh)
+        hint = null; spokenFar = -1; spokenNear = -1; offSince = 0; lastReroute = 0; lastPeerSend = 0; lastNotifKey = ""
+        engine.setNavigating(true)
+        if (prefs.value.navVoice) voice.warm()
+        r.maneuvers.firstOrNull()?.let { m -> say(m.pre ?: m.text, flush = true) }
+        sendPeers(true)
+        watch?.cancel()
+        watch = scope.launch { engine.state.mapNotNull { s -> s.point?.let { Triple(it, s.acc, s.speed) } }.distinctUntilChanged().collect { (p, acc, sp) -> onPosition(p, acc, sp) } }
+    }
+
+    fun stop(silent: Boolean = false) {
+        watch?.cancel(); watch = null
+        if (_active.value == null) return
+        _active.value = null; notifText.value = null
+        engine.setNavigating(false)
+        voice.stop()
+        peers().sendNav(null)
+        if (!silent) cues.tryEmit(NavCue("x", "Navigáció leállítva"))
+    }
+
+    private fun say(text: String, flush: Boolean = false) { if (prefs.value.navVoice) voice.speak(text, flush) }
+
+    private fun onPosition(p: LatLng, acc: Double?, speed: Double?) {
+        val a = _active.value ?: return
+        if (a.arrived || a.rerouting) return
+        val r = a.route
+        val snap = locateOnRoute(r, p, hint); hint = snap.seg
+        val now = System.currentTimeMillis()
+        // ── Letérés → újratervezés (két egymást követő, 6 mp-nél régebbi eltérés után; legfeljebb 12 mp-enként) ──
+        val limit = offRouteLimit(acc, speed)
+        if (snap.off > limit) {
+            if (offSince == 0L) offSince = now
+            _active.value = a.copy(offRoute = true)
+            if (now - offSince > 6000 && now - lastReroute > 12_000) reroute(p)
+            return
+        }
+        offSince = 0
+        val pr = progressOn(r, snap)
+        // ── Megérkezés megállóhoz / úticélhoz ──
+        // A még hátralévő megállók az útvonal utolsó szakaszai: az aktuális szakasz indexe ebből adódik
+        val legNow = r.legEnds.size - a.legStops.size
+        if (pr.leg > legNow && a.legStops.size > 1) {
+            // egy köztes megálló kimaradt (nem mentünk elég közel): a lista ugrik
+            _active.value = a.copy(legStops = a.legStops.drop((pr.leg - legNow).coerceAtMost(a.legStops.size - 1)), progress = pr, offRoute = false)
+            return
+        }
+        val arriveM = maxOf(25.0, minOf(60.0, acc ?: 25.0))
+        if (pr.leg == legNow && pr.legRemainingM < arriveM) {
+            val leg = a.legStops.firstOrNull()
+            if (a.legStops.size <= 1) {
+                _active.value = a.copy(progress = pr, arrived = true, offRoute = false)
+                val msg = "Megérkeztél" + (leg?.let { ": ${it.name}" } ?: "")
+                say("Megérkezett az úti célhoz."); cues.tryEmit(NavCue("flag", msg)); notifText.value = msg
+                peers().sendNav(null)
+                scope.launch { delay(8000); if (_active.value?.arrived == true) stop(silent = true) }
+                return
+            }
+            if (leg != null) {
+                // köztes megálló: a következő szakasz indul (az útvonal ugyanaz, a megállólista rövidül)
+                _active.value = a.copy(legStops = a.legStops.drop(1), progress = pr, offRoute = false)
+                say("Megérkezett: ${leg.name}. Folytatjuk a következő megállóhoz."); cues.tryEmit(NavCue("flag", "Megálló: ${leg.name}"))
+                return
+            }
+        }
+        _active.value = a.copy(progress = pr, offRoute = false)
+        // ── Bemondások: előre jelzés és a manőver pontján ──
+        val ni = pr.next
+        if (ni != null) {
+            val m = r.maneuvers[ni]
+            val v = speed ?: 0.0
+            val slow = a.vehicle == Vehicle.FOOT || a.vehicle == Vehicle.BIKE
+            val far = if (slow) 120.0 else if (v > 22) 900.0 else if (v > 14) 500.0 else 250.0
+            val near = if (slow) 20.0 else maxOf(35.0, v * 5)
+            if (spokenFar != ni && pr.distToNext <= far && pr.distToNext > near * 2) {
+                spokenFar = ni
+                say("${spokenDist(pr.distToNext)} ${(m.alert ?: m.text).replaceFirstChar { it.lowercase() }}")
+            }
+            if (spokenNear != ni && pr.distToNext <= near) { spokenNear = ni; spokenFar = ni; say(m.pre ?: m.text) }
+            // Az értesítés szövege: manőverenként és nagyobb távolság-lépcsőnként frissül (nem méterenként)
+            val bucket = when { pr.distToNext > 2000 -> (pr.distToNext / 1000).toInt() * 1000; pr.distToNext > 500 -> (pr.distToNext / 250).toInt() * 250; else -> (pr.distToNext / 50).toInt() * 50 }
+            val key = "$ni/$bucket"
+            if (key != lastNotifKey) { lastNotifKey = key; notifText.value = "${fmtDist(pr.distToNext)} · ${m.text}" }
+        }
+        if (now - lastPeerSend > 60_000) sendPeers(false)
+    }
+
+    /** Újratervezés a pillanatnyi helyzetből a még hátralévő megállókon át, a menetiránnyal. */
+    private fun reroute(p: LatLng) {
+        val a = _active.value ?: return
+        lastReroute = System.currentTimeMillis()
+        _active.value = a.copy(rerouting = true)
+        cues.tryEmit(NavCue("route", "Útvonal újratervezése…")); say("Útvonal újratervezése.")
+        scope.launch {
+            val heading = engine.state.value.heading
+            runCatching { fetchRoutes(listOf(p) + a.legStops.map { it.at }, options(), alternates = 0, heading = heading) }
+                .onSuccess { rs ->
+                    val cur = _active.value ?: return@onSuccess
+                    _active.value = cur.copy(route = rs.first(), rerouting = false, offRoute = false, progress = null)
+                    hint = null; spokenFar = -1; spokenNear = -1; offSince = 0
+                    sendPeers(true)
+                }
+                .onFailure { e ->
+                    _active.value = _active.value?.copy(rerouting = false)
+                    if (e !is CancellationException) cues.tryEmit(NavCue("x", e.message ?: "Az újratervezés nem sikerült"))
+                }
+        }
+    }
+
+    /** A szobatársaknak: úticél, várható érkezés, a még hátralévő (egyszerűsített) útvonal. */
+    private fun sendPeers(force: Boolean) {
+        val a = _active.value ?: return
+        val dest = a.legStops.lastOrNull() ?: return
+        lastPeerSend = System.currentTimeMillis()
+        val seg = a.progress?.snap?.seg ?: 0
+        val rest = a.route.points.drop(seg)
+        val remS = a.progress?.remainingS ?: a.route.timeS
+        val remM = a.progress?.remainingM ?: a.route.lengthM
+        peers().sendNav(PeerNav(dest.name, dest.lat, dest.lng, System.currentTimeMillis() + (remS * 1000).toLong(), remM, simplifyLine(rest, 300), a.vehicle.key))
+    }
+
+    fun shutdown() { stop(silent = true); voice.shutdown(); scope.cancel() }
+}

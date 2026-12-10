@@ -8,6 +8,7 @@
 //   • parseHello / parseLocation / toJson
 //   • parseShareRequest
 //   • RoomControl / parseRoomControl
+//   • PeerNav / parseNav – a társ navigációja (úticél, érkezés, útvonal)
 //   • Kiválasztható színek, colorForDevice
 // ══════════════════════════════════════════════════════════════════════════════
 
@@ -100,6 +101,30 @@ fun parseRoomControl(d: Any?, now: Long = System.currentTimeMillis()): RoomContr
     val nonce = (o.opt("nonce") as? String)?.takeIf { DEVICE_ID.matches(it) } ?: return null
     val sig = (o.opt("signature") as? String)?.takeIf { SIG.matches(it) } ?: return null
     return RoomControl(kind, token, target, at, nonce, sig)
+}
+
+// ───────── Navigáció a társaknak ─────────
+/** Navigáció közben a szobatársaknak küldött adat: úticél, várható érkezés (epoch ms), hátralévő táv, egyszerűsített útvonal. */
+data class PeerNav(val dest: String, val lat: Double, val lng: Double, val eta: Long, val remainingM: Double, val line: List<LatLng>, val vehicle: String) {
+    fun toJson() = JSONObject().put("dest", dest).put("lat", lat).put("lng", lng).put("eta", eta).put("rem", remainingM)
+        .put("line", encodePolyline(line, 5)).put("veh", vehicle)
+}
+
+private val POLY = Regex("^[\\x3F-\\x7E]{2,8000}$")
+
+/** Ok(null) = a társ befejezte a navigációt. */
+fun parseNav(d: Any?, now: Long = System.currentTimeMillis()): Result<PeerNav?> = runCatching {
+    if (d == null || d == JSONObject.NULL) return@runCatching null
+    val o = d as JSONObject
+    val lat = num(o, "lat")!!; val lng = num(o, "lng")!!
+    require(lat in -90.0..90.0 && lng in -180.0..180.0)
+    val eta = num(o, "eta")!!.toLong(); require(eta in now - 3_600_000..now + 7 * 86_400_000L)
+    val rem = num(o, "rem")!!.coerceIn(0.0, 5_000_000.0)
+    val raw = o.getString("line"); require(POLY.matches(raw))
+    val line = decodePolyline(raw, 5).take(600)
+    require(line.size >= 2 && line.all { it.lat in -90.0..90.0 && it.lng in -180.0..180.0 })
+    val veh = (o.opt("veh") as? String)?.takeIf { v -> Vehicle.entries.any { it.key == v } } ?: "car"
+    PeerNav((o.opt("dest") as? String)?.trim()?.take(60)?.ifEmpty { null } ?: "Úticél", lat, lng, eta, rem, line, veh)
 }
 
 val SELECTION_COLORS = linkedMapOf("mint" to "#14B8A6", "violet" to "#818CF8", "rose" to "#FB7185", "amber" to "#FBBF24", "sky" to "#38BDF8")

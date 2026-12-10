@@ -1,0 +1,235 @@
+// ══════════════════════════════════════════════════════════════════════════════
+// Nav.kt — Navigáció: útvonal-modell, kérés, válasz, haladás
+//
+// Tiszta Kotlin (Android nélkül): a Valhalla-útvonaltervező kérésének összeállítása és válaszának feldolgozása,
+// a polyline-kódolás, a pozíció illesztése az útvonalra (haladás, letérés), a következő manőver és a hátralévő
+// idő számítása, valamint a távolságok magyar szöveggé alakítása (kiírás és felolvasás).
+//
+// Részei:
+//   • Vehicle / TruckSpec / RouteOptions / Waypoint
+//   • Maneuver / NavRoute
+//   • Polyline (5 és 6 tizedes)
+//   • valhallaRequest / parseValhalla
+//   • NavProgress / locateOnRoute / progressOn
+//   • Szövegek: fmtDist / spokenDist / fmtDuration / maneuverIcon
+// ══════════════════════════════════════════════════════════════════════════════
+
+package hu.ourplace.app.domain
+
+import org.json.JSONArray
+import org.json.JSONObject
+import kotlin.math.*
+
+// ───────── Jármű és beállítások ─────────
+/** A tervező járműmódjai; a `costing` a Valhalla profilneve. */
+enum class Vehicle(val key: String, val costing: String, val label: String, val icon: String) {
+    CAR("car", "auto", "Autó", "car"), TRUCK("truck", "truck", "Teherautó", "truck"),
+    FOOT("foot", "pedestrian", "Gyalog", "footprints"), BIKE("bike", "bicycle", "Kerékpár", "bike");
+    companion object { fun of(k: String?) = entries.firstOrNull { it.key == k } ?: CAR }
+}
+
+/** Teherautó adatai (méter, tonna). A Valhalla ezek alapján kerüli a magassági / tömeg- / behajtási korlátozásokat. */
+data class TruckSpec(val height: Double = 4.0, val width: Double = 2.55, val length: Double = 16.5, val weight: Double = 40.0,
+                     val axleLoad: Double = 11.5, val hazmat: Boolean = false)
+
+data class RouteOptions(val vehicle: Vehicle = Vehicle.CAR, val avoidTolls: Boolean = false, val truck: TruckSpec = TruckSpec())
+
+/** Megálló / úticél. Az `id` csak a lista átrendezéséhez kell. */
+data class Waypoint(val id: String, val name: String, val lat: Double, val lng: Double) { val at get() = LatLng(lat, lng) }
+
+// ───────── Útvonal ─────────
+/**
+ * Egy manőver (forduló, lehajtó, körforgalom…). Az indexek a teljes útvonal pontjaira mutatnak; `alert`: előre
+ * jelzés („Forduljon jobbra a Fő utcára”), `pre`: a manőver pontján mondandó szöveg.
+ */
+data class Maneuver(val type: Int, val text: String, val alert: String?, val pre: String?, val street: String?,
+                    val begin: Int, val end: Int, val lengthM: Double, val timeS: Double, val leg: Int)
+
+/** Egy teljes útvonal (minden szakasz összefűzve). `cum[i]` = távolság az első ponttól az i. pontig (m). `legEnds`: szakaszvégek pontindexei. */
+class NavRoute(val points: List<LatLng>, val maneuvers: List<Maneuver>, val legEnds: List<Int>, val lengthM: Double, val timeS: Double, val hasToll: Boolean,
+               val hasHighway: Boolean = false) {
+    val cum: DoubleArray = DoubleArray(points.size).also { c -> for (i in 1 until points.size) c[i] = c[i - 1] + distanceMeters(points[i - 1], points[i]) }
+    /** Az időt a Valhalla adja manőverenként; a távolság-arányos becsléshez a manőverek kezdő távolsága. */
+    val mStart: DoubleArray = DoubleArray(maneuvers.size) { cum[maneuvers[it].begin.coerceIn(0, points.size - 1)] }
+}
+
+// ───────── Polyline ─────────
+fun decodePolyline(s: String, precision: Int = 6): List<LatLng> {
+    val f = 10.0.pow(precision); val out = ArrayList<LatLng>(s.length / 4)
+    var i = 0; var lat = 0L; var lng = 0L
+    fun next(): Long { var r = 0L; var sh = 0; var b: Int; do { b = s[i++].code - 63; r = r or ((b and 0x1f).toLong() shl sh); sh += 5 } while (b >= 0x20); return if ((r and 1L) != 0L) (r shr 1).inv() else r shr 1 }
+    while (i < s.length) { lat += next(); lng += next(); out.add(LatLng(lat / f, lng / f)) }
+    return out
+}
+
+fun encodePolyline(pts: List<LatLng>, precision: Int = 5): String {
+    val f = 10.0.pow(precision); val sb = StringBuilder(); var pl = 0L; var pg = 0L
+    fun put(v: Long) { var x = if (v < 0) (v shl 1).inv() else v shl 1; while (x >= 0x20) { sb.append(((0x20 or (x and 0x1f).toInt()) + 63).toChar()); x = x shr 5 }; sb.append((x + 63).toInt().toChar()) }
+    for (p in pts) { val la = (p.lat * f).roundToLong(); val lo = (p.lng * f).roundToLong(); put(la - pl); put(lo - pg); pl = la; pg = lo }
+    return sb.toString()
+}
+
+/** Egyszerűsítés a társaknak küldött vonalhoz (Douglas–Peucker, legfeljebb `max` pont). */
+fun simplifyLine(pts: List<LatLng>, max: Int): List<LatLng> {
+    if (pts.size <= max) return pts
+    var tol = 5.0; var out = pts
+    while (out.size > max && tol < 5000) { out = dp(pts, tol); tol *= 1.6 }
+    return out
+}
+private fun dp(pts: List<LatLng>, tol: Double): List<LatLng> {
+    val keep = BooleanArray(pts.size); keep[0] = true; keep[pts.size - 1] = true
+    val stack = ArrayDeque<Pair<Int, Int>>(); stack.add(0 to pts.size - 1)
+    while (stack.isNotEmpty()) {
+        val (a, b) = stack.removeLast(); var best = -1; var bd = tol
+        for (i in a + 1 until b) { val d = segDist(pts[i], pts[a], pts[b]).first; if (d > bd) { bd = d; best = i } }
+        if (best >= 0) { keep[best] = true; stack.add(a to best); stack.add(best to b) }
+    }
+    return pts.filterIndexed { i, _ -> keep[i] }
+}
+
+// ───────── Valhalla kérés és válasz ─────────
+/**
+ * A Valhalla /route kérés törzse. Alternatívát a Valhalla csak két pont között ad. `heading`: a menetirány
+ * (újratervezésnél), hogy ne a hátunk mögé küldjön.
+ */
+fun valhallaRequest(stops: List<LatLng>, o: RouteOptions, alternates: Int, heading: Double? = null): JSONObject {
+    val locs = JSONArray()
+    stops.forEachIndexed { i, p ->
+        locs.put(JSONObject().put("lat", p.lat).put("lon", p.lng).put("type", "break").apply {
+            if (i == 0 && heading != null) { put("heading", heading.roundToInt()); put("heading_tolerance", 60) }
+        })
+    }
+    val tolls = if (o.avoidTolls) 0.0 else 0.5
+    val co = JSONObject()
+    when (o.vehicle) {
+        Vehicle.CAR -> co.put("auto", JSONObject().put("use_tolls", tolls).apply { if (o.avoidTolls) put("exclude_tolls", true) })
+        Vehicle.TRUCK -> co.put("truck", JSONObject().put("use_tolls", tolls).apply { if (o.avoidTolls) put("exclude_tolls", true) }
+            .put("height", o.truck.height).put("width", o.truck.width).put("length", o.truck.length)
+            .put("weight", o.truck.weight).put("axle_load", o.truck.axleLoad).put("hazmat", o.truck.hazmat))
+        Vehicle.FOOT -> co.put("pedestrian", JSONObject())
+        Vehicle.BIKE -> co.put("bicycle", JSONObject().put("bicycle_type", "Hybrid"))
+    }
+    return JSONObject().put("locations", locs).put("costing", o.vehicle.costing).put("costing_options", co)
+        .put("directions_options", JSONObject().put("units", "kilometers").put("language", "hu-HU"))
+        .put("alternates", if (stops.size == 2) alternates else 0)
+}
+
+/** A válaszból a fő útvonal és az alternatívák (ebben a sorrendben). */
+fun parseValhalla(root: JSONObject): List<NavRoute> {
+    val out = ArrayList<NavRoute>()
+    root.optJSONObject("trip")?.let { out.add(parseTrip(it)) }
+    root.optJSONArray("alternates")?.let { a -> for (i in 0 until a.length()) a.optJSONObject(i)?.optJSONObject("trip")?.let { runCatching { out.add(parseTrip(it)) } } }
+    return out
+}
+
+private fun parseTrip(trip: JSONObject): NavRoute {
+    val legs = trip.getJSONArray("legs")
+    val pts = ArrayList<LatLng>(); val mans = ArrayList<Maneuver>(); val legEnds = ArrayList<Int>()
+    for (li in 0 until legs.length()) {
+        val leg = legs.getJSONObject(li)
+        val shape = decodePolyline(leg.getString("shape"), 6)
+        // A szakaszok közös pontját csak egyszer vesszük fel
+        val off = if (pts.isEmpty()) 0 else pts.size - 1
+        if (pts.isEmpty()) pts.addAll(shape) else pts.addAll(shape.drop(1))
+        val ms = leg.optJSONArray("maneuvers") ?: JSONArray()
+        for (mi in 0 until ms.length()) {
+            val m = ms.getJSONObject(mi)
+            fun s(k: String) = m.optString(k).trim().takeIf { it.isNotEmpty() }
+            val street = m.optJSONArray("street_names")?.let { a -> (0 until a.length()).joinToString(", ") { a.optString(it) } }?.takeIf { it.isNotBlank() }
+            mans.add(Maneuver(m.optInt("type"), s("instruction") ?: "", s("verbal_transition_alert_instruction"), s("verbal_pre_transition_instruction"), street,
+                off + m.optInt("begin_shape_index"), off + m.optInt("end_shape_index"), m.optDouble("length", 0.0) * 1000, m.optDouble("time", 0.0), li))
+        }
+        legEnds.add(pts.size - 1)
+    }
+    val sum = trip.optJSONObject("summary") ?: JSONObject()
+    if (pts.size < 2) error("üres útvonal")
+    return NavRoute(pts, mans, legEnds, sum.optDouble("length", 0.0) * 1000, sum.optDouble("time", 0.0), sum.optBoolean("has_toll"), sum.optBoolean("has_highway"))
+}
+
+// ───────── Illesztés és haladás ─────────
+/** Pont távolsága egy szakasztól (m) és a vetület aránya a szakaszon (0..1); helyi síkvetületben (városi léptékben pontos). */
+internal fun segDist(p: LatLng, a: LatLng, b: LatLng): Pair<Double, Double> {
+    val kx = cos(Math.toRadians(p.lat)) * 111320.0; val ky = 110540.0
+    val ax = (a.lng - p.lng) * kx; val ay = (a.lat - p.lat) * ky; val bx = (b.lng - p.lng) * kx; val by = (b.lat - p.lat) * ky
+    val dx = bx - ax; val dy = by - ay; val l2 = dx * dx + dy * dy
+    val t = if (l2 < 1e-9) 0.0 else (-(ax * dx + ay * dy) / l2).coerceIn(0.0, 1.0)
+    val x = ax + dx * t; val y = ay + dy * t
+    return sqrt(x * x + y * y) to t
+}
+
+/** Illesztés eredménye: szakaszindex, távolság az útvonal elejétől (m), letérés (m). */
+data class Snap(val seg: Int, val along: Double, val off: Double)
+
+/**
+ * A pozíció illesztése az útvonalra. `hint`: az előző illesztés szakasza – előre (200 szakaszig) és kicsit hátra
+ * keresünk, így a visszaforduló / önmagát keresztező útvonalon sem ugrik előre.
+ */
+fun locateOnRoute(r: NavRoute, p: LatLng, hint: Int?): Snap {
+    val n = r.points.size - 1
+    val range = if (hint == null) 0 until n else (hint - 5).coerceAtLeast(0) until (hint + 200).coerceAtMost(n)
+    var best = Snap(0, 0.0, Double.MAX_VALUE)
+    fun scan(rg: IntRange) { for (i in rg) { val (d, t) = segDist(p, r.points[i], r.points[i + 1]); if (d < best.off) best = Snap(i, r.cum[i] + (r.cum[i + 1] - r.cum[i]) * t, d) } }
+    scan(range)
+    if (hint != null && best.off > 60) scan(0 until n)        // elveszett a nyom: teljes keresés
+    return best
+}
+
+/** A navigáció pillanatnyi állapota a felületnek. */
+data class NavProgress(
+    val snap: Snap, val next: Int?, val distToNext: Double, val remainingM: Double, val remainingS: Double,
+    val leg: Int, val legRemainingM: Double,
+)
+
+fun progressOn(r: NavRoute, snap: Snap): NavProgress {
+    // A következő manőver: az első, amelyik az aktuális pont után kezdődik (a „kezdés” manővert kihagyjuk)
+    var next: Int? = null
+    for (i in r.maneuvers.indices) if (r.mStart[i] > snap.along + 1.0) { next = i; break }
+    val dNext = next?.let { r.mStart[it] - snap.along } ?: (r.lengthM - snap.along).coerceAtLeast(0.0)
+    // Hátralévő idő: a még előttünk lévő manőverek ideje + az aktuális manőver hátralévő része arányosan
+    var rem = 0.0
+    val cur = ((next ?: r.maneuvers.size) - 1).coerceAtLeast(0)
+    if (r.maneuvers.isNotEmpty()) {
+        val m = r.maneuvers[cur]; val len = max(1.0, (r.mStart.getOrNull(cur + 1) ?: r.cum.last()) - r.mStart[cur])
+        rem += m.timeS * ((r.mStart.getOrNull(cur + 1) ?: r.cum.last()) - snap.along).coerceIn(0.0, len) / len
+        for (i in cur + 1 until r.maneuvers.size) rem += r.maneuvers[i].timeS
+    }
+    val leg = r.legEnds.indexOfFirst { r.cum[it] >= snap.along - 1 }.coerceAtLeast(0)
+    return NavProgress(snap, next, dNext, (r.cum.last() - snap.along).coerceAtLeast(0.0), rem, leg, (r.cum[r.legEnds[leg]] - snap.along).coerceAtLeast(0.0))
+}
+
+/** Letértünk-e: a megengedett eltérés a pontossághoz és a sebességhez igazodik. */
+fun offRouteLimit(acc: Double?, speedMs: Double?): Double = max(35.0, min(90.0, (acc ?: 15.0) * 1.5 + (speedMs ?: 0.0) * 1.5))
+
+// ───────── Szövegek ─────────
+fun fmtDist(m: Double): String = when {
+    m < 50 -> "${(m / 5).roundToInt() * 5} m"
+    m < 1000 -> "${(m / 10).roundToInt() * 10} m"
+    m < 10_000 -> String.format(java.util.Locale("hu"), "%.1f km", m / 1000).replace('.', ',')
+    else -> "${(m / 1000).roundToInt()} km"
+}
+
+/** Felolvasáshoz: „300 méter múlva”, „1,5 kilométer múlva”. */
+fun spokenDist(m: Double): String = when {
+    m < 1000 -> "${max(50, ((m / 50).roundToInt() * 50))} méter múlva"
+    m < 10_000 -> { val k = (m / 500).roundToInt() / 2.0; (if (k % 1.0 == 0.0) "${k.toInt()}" else "${k.toInt()},5") + " kilométer múlva" }
+    else -> "${(m / 1000).roundToInt()} kilométer múlva"
+}
+
+fun fmtDuration(s: Double): String {
+    val min = (s / 60).roundToInt()
+    return if (min < 60) "$min perc" else "${min / 60} óra ${min % 60} perc"
+}
+
+/** Lucide ikon a manőver típusához (Valhalla manőver-típusok). */
+fun maneuverIcon(type: Int): String = when (type) {
+    4, 5, 6 -> "flag"
+    9, 17, 18, 20, 23, 37 -> "arrow-up-right"
+    16, 19, 21, 24, 38 -> "arrow-up-left"
+    10, 11 -> "corner-up-right"
+    14, 15 -> "corner-up-left"
+    12, 13 -> "undo-2"
+    25 -> "merge"
+    26, 27 -> "rotate-cw"
+    28, 29 -> "ship"
+    else -> "arrow-up"
+}

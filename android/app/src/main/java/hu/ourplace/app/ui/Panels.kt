@@ -132,7 +132,9 @@ fun DialogHost(
                     v.kind == DialogKind.SETTINGS && profile != null -> when (v.view) {
                         "places" -> PlacesPanel(onBack = { onSettingsView("main") }, onPick = onPick)
                         "trails" -> TrailsPanel(onBack = { onSettingsView("main") }, selfTrackClear)
-                        else -> SettingsMain(selfColor, onRooms = { onDialog(DialogKind.ROOMS) }, onTrails = { onSettingsView("trails") }, onPlaces = { onSettingsView("places") }, onPermissions = { onDialog(DialogKind.PERMISSIONS) }, onResetHints = onResetHints)
+                        "nav" -> NavSettingsPanel(onBack = { onSettingsView("main") })
+                        "source" -> MapSourcePanel(onBack = { onSettingsView("main") })
+                        else -> SettingsMain(selfColor, onRooms = { onDialog(DialogKind.ROOMS) }, onNav = { onSettingsView("nav") }, onSource = { onSettingsView("source") }, onTrails = { onSettingsView("trails") }, onPlaces = { onSettingsView("places") }, onPermissions = { onDialog(DialogKind.PERMISSIONS) }, onResetHints = onResetHints)
                     }
                     else -> {}
                 }
@@ -468,7 +470,7 @@ private fun ColorPicker(value: String, custom: Boolean, onChange: (String?) -> U
 
 // ───────── Beállítások ─────────
 @Composable
-private fun SettingsMain(selfColor: String, onRooms: () -> Unit, onTrails: () -> Unit, onPlaces: () -> Unit, onPermissions: () -> Unit, onResetHints: () -> Unit) {
+private fun SettingsMain(selfColor: String, onRooms: () -> Unit, onNav: () -> Unit, onSource: () -> Unit, onTrails: () -> Unit, onPlaces: () -> Unit, onPermissions: () -> Unit, onResetHints: () -> Unit) {
     val ctx = LocalContext.current; val g = (ctx.applicationContext as OurPlaceApp).graph
     val profile by g.profile.collectAsState(); val places by g.places.collectAsState(); val rooms by g.rooms.collectAsState()
     val check by g.updateCheck.collectAsState(); val avail by g.availableUpdate.collectAsState(); val updStatus by g.updateStatus.collectAsState(); val updPct by g.updatePercent.collectAsState()
@@ -486,6 +488,7 @@ private fun SettingsMain(selfColor: String, onRooms: () -> Unit, onTrails: () ->
         }
         // A szobák a fejléc helyett innen nyílnak
         nav("Szobák${if (rooms.isNotEmpty()) " (${rooms.size})" else ""}", "users", onRooms)
+        nav("Navigáció és jármű", "navigation", onNav)
         nav("Útvonalak rajzolása a térképen", null, onTrails)
         nav("Saját helyek${if (places.isNotEmpty()) " (${places.size})" else ""}", "map-pin", onPlaces)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -504,6 +507,7 @@ private fun SettingsMain(selfColor: String, onRooms: () -> Unit, onTrails: () ->
             if (avail != null && check != "checking") PPButton({ g.updateDismissed.value = true; g.startUpdate() }, small = true, enabled = updStatus != "downloading") { BtnText(when (updStatus) { "downloading" -> "Letöltés…${updPct?.let { " $it%" } ?: ""}"; "ready", "permission" -> "Telepítés"; else -> "Letöltés" }, it, true) }
             else PPButton({ g.checkForUpdate(true) }, variant = Variant.Outline, small = true, enabled = check != "checking") { BtnText("Keresés", it, true) }
         }
+        nav("Térkép forrás", "info", onSource)
         MeasureSettings()
         PPButton({ (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("napló", g.engine.filterLog.joinToString("\n").ifEmpty { "(üres)" })); g.toast("success", "Napló másolva") },
             Modifier.fillMaxWidth(), variant = Variant.Outline, small = true) { BtnText("Szűrő napló másolása", it, true) }

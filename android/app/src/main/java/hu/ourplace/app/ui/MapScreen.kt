@@ -69,7 +69,7 @@ import kotlinx.coroutines.launch
 import java.text.Collator
 import java.util.Locale
 
-data class ToastMsg(val kind: String, val text: String, val description: String? = null, val action: Pair<String, () -> Unit>? = null, val ms: Long = 4000)
+data class ToastMsg(val kind: String, val text: String, val description: String? = null, val action: Pair<String, () -> Unit>? = null, val ms: Long = 4000, val icon: String? = null)
 enum class DialogKind { WELCOME, PERMISSIONS, VIEWERS, ROOMS, SETTINGS, SHARE, JOIN, TRACKS }
 const val SELF = "self"
 
@@ -92,6 +92,7 @@ private fun personStatus(p: RemotePerson, now: Long): String {
     if (!p.online) return ""
     if (!p.sharing) return "nem oszt meg"
     if (p.meeting) return "Találj meg!"
+    p.nav?.let { return "→ ${it.dest.take(14)} · ${clock(it.eta)}" }
     val at = p.at ?: return ""
     if (p.stoppedSince != null) return kmh(0.0)
     if (now - at >= 15000) return kmh(null)
@@ -145,6 +146,17 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
     val centerRef = remember { mutableStateOf<(() -> org.maplibre.android.geometry.LatLng?)?>(null) }
     val selfColor = colors[SELF_COLOR_KEY] ?: SELF_COLOR
     val addressAllowed = prefs.addressConsent == "yes"
+    // Útvonaltervező és navigáció
+    val plan by g.navigator.plan.collectAsState(); val navActive by g.navigator.active.collectAsState()
+    var plannerOpen by remember { mutableStateOf(false) }
+    var pickNav by remember { mutableStateOf(false) }
+    var navFitN by remember { mutableIntStateOf(0) }
+    var navSetHeading by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { g.navigator.cues.collect { c -> toasts.add(ToastMsg("info", c.text, icon = c.icon, ms = 3500)) } }
+    // A tervező változásakor a kamera a teljes útvonalat mutatja
+    LaunchedEffect(plan.routes, plan.selected) { if (plannerOpen && plan.routes.isNotEmpty() && navActive == null) { follow = null; navFitN++ } }
+    // A navigáció vége: ha mi kapcsoltuk menetirányra a térképet, visszaállítjuk
+    LaunchedEffect(navActive == null) { if (navActive == null && navSetHeading) { navSetHeading = false; g.updatePrefs { it.copy(orientation = "north") } } }
 
     // ───────── Mellékhatások: meghívó, frissítés, pontos hely, értesítések ─────────
     // Meghívó nyitása közben (új intent) a csatlakozás ablak jelenik meg
@@ -247,7 +259,15 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
             else -> g.toast("success", "Rögzítés elindult: $name")
         }
     }
+    fun startNav() {
+        g.navigator.start(); plannerOpen = false
+        openJump = 0
+        if (prefs.orientation == "north") { navSetHeading = true; g.updatePrefs { it.copy(orientation = "heading") } }
+        if (hasPosition(SELF)) follow = FollowReq(SELF, (follow?.request ?: 0) + 1)
+    }
     BackHandlerCompat(dialog, exitConfirm, { dialog = null; pendingJoin = null; onInviteDone() }, { exitConfirm = true })
+    // a később felvett kezelő az erősebb: nyitott tervezőnél a vissza gomb csak azt zárja
+    androidx.activity.compose.BackHandler(enabled = dialog == null && (plannerOpen || pickNav)) { if (pickNav) pickNav = false else plannerOpen = false }
 
     // ───────── Elrendezés ─────────
     val density = LocalDensity.current
@@ -269,12 +289,20 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
                 }) {
                 LiveMap(mapPeople, follow, prefs.showTrails, prefs.trailIds, prefs.orientation, prefs.mapTheme == "dark", cam, { compassRot = it }, addressAllowed,
                     { g.updatePrefs { it.copy(addressConsent = "yes") } }, recsShown, recActions, selectReq, fitReq, Modifier.fillMaxSize(), centerRef,
-                    focus = focusReq, onUserTouch = { openJump = 0 })
+                    focus = focusReq, onUserTouch = { openJump = 0 },
+                    nav = NavMap(plan.routes.takeIf { navActive == null && (plannerOpen || pickNav) } ?: emptyList(), plan.selected, navActive?.route,
+                        navActive?.progress?.snap?.seg?.let { it / 5 * 5 } ?: 0, navActive?.legStops ?: if (plannerOpen || pickNav) plan.stops else emptyList(),
+                        remote.mapNotNull { p -> p.nav?.takeIf { p.online && p.sharing }?.let { p.color to it } }, navFitN, if (plannerOpen) .5f else 0f),
+                    onPickRoute = { g.navigator.selectRoute(it) })
                 // belső árnyék-gyűrű
                 Box(Modifier.fillMaxSize().innerGlow(pal.shade.copy(alpha = .30f)).border(1.dp, pal.tint.copy(alpha = .06f), panelShape))
 
+                // Navigáció: a következő manőver felugró sávja fent; alatta tolódnak a térképgombok
+                var bannerH by remember { mutableIntStateOf(0) }
+                val btnTop = if (navActive != null) with(density) { bannerH.toDp() } + 20.dp else 12.dp
+                navActive?.let { a -> NavBanner(a, Modifier.align(Alignment.TopCenter).padding(top = 10.dp, start = 10.dp, end = 10.dp).fillMaxWidth().onGloballyPositioned { bannerH = it.size.height }) }
                 // Iránytű
-                Box(Modifier.align(Alignment.TopEnd).padding(top = 12.dp, end = 12.dp).size(44.dp).glass(shape = CircleShape).indicator(prefs.orientation == "heading").clip(CircleShape)
+                Box(Modifier.align(Alignment.TopEnd).padding(top = btnTop, end = 12.dp).size(44.dp).glass(shape = CircleShape).indicator(prefs.orientation == "heading").clip(CircleShape)
                     .clickable {
                         val next = if (prefs.orientation == "north") "heading" else "north"
                         g.updatePrefs { it.copy(orientation = next) }
@@ -285,7 +313,7 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
                     }
                 }
                 // Téma
-                Box(Modifier.align(Alignment.TopEnd).padding(top = 64.dp, end = 12.dp).size(44.dp).glass(shape = CircleShape).clip(CircleShape)
+                Box(Modifier.align(Alignment.TopEnd).padding(top = btnTop + 52.dp, end = 12.dp).size(44.dp).glass(shape = CircleShape).clip(CircleShape)
                     .clickable { g.updatePrefs { it.copy(mapTheme = if (it.mapTheme == "dark") "light" else "dark") } }, contentAlignment = Alignment.Center) {
                     LIcon(if (prefs.mapTheme == "dark") "sun" else "moon", size = 16.dp) }
 
@@ -295,15 +323,26 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
                     TransportControl(if (!own) net.people[follow!!.id]?.transport?.wire?.let { TransportMode.fromWire(it) } else self.transport, own, self.manualTransport != null, transportDemo,
                         Modifier.align(Alignment.BottomStart).padding(bottom = 16.dp, start = 12.dp)) { mode -> g.engine.setManualTransport(mode) }
                 }
+                // Útvonaltervező buborék (jobbra lent) / navigáció közben az érkezés és a vezérlők
+                if (navActive == null && !pickNav) SearchBubble(plan.stops.isNotEmpty(), { plannerOpen = true; if (plan.stops.isNotEmpty() && plan.routes.isEmpty()) g.navigator.replan() },
+                    Modifier.align(Alignment.BottomEnd).padding(bottom = 16.dp, end = 12.dp))
+                navActive?.let { a -> NavBar(a, prefs.navVoice, { g.updatePrefs { it.copy(navVoice = !it.navVoice) } },
+                    onOverview = { follow = null; navFitN++ }, onStop = { g.navigator.stop() },
+                    modifier = Modifier.align(Alignment.BottomStart).padding(bottom = 12.dp, start = 68.dp, end = 12.dp).fillMaxWidth()) }
                 // Cím-kérdés
-                if (askAddress) Row(Modifier.align(Alignment.BottomStart).padding(bottom = 16.dp, start = 72.dp, end = 64.dp).fillMaxWidth().heightIn(min = 48.dp).glass(shape = CircleShape).padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                if (askAddress && navActive == null) Row(Modifier.align(Alignment.BottomStart).padding(bottom = 16.dp, start = 72.dp, end = 64.dp).fillMaxWidth().heightIn(min = 48.dp).glass(shape = CircleShape).padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {
                     Txt("Cím megjelenítése?", Modifier.weight(1f), size = 12f, weight = 600, lineHeight = 15f)
                     PPButton({ g.updatePrefs { it.copy(addressConsent = "no") } }, variant = Variant.Ghost, small = true) { BtnText("Nem", it, true) }
                     PPButton({ g.updatePrefs { it.copy(addressConsent = "yes") } }, Modifier.indicator(true), variant = Variant.Ghost, small = true) { BtnText("Igen", pal.primary, true) }
                 }
                 // Mérés: jelölés egy koppintással (a célkereszt alatt nem látszik)
-                if (pickTarget == null) MeasureBar(Modifier.align(Alignment.TopStart).padding(top = 12.dp, start = 12.dp, end = 64.dp).fillMaxWidth())
+                if (pickTarget == null && navActive == null && !pickNav) MeasureBar(Modifier.align(Alignment.TopStart).padding(top = 12.dp, start = 12.dp, end = 64.dp).fillMaxWidth())
+                // Térképes kijelölés: úticél a tervezőhöz
+                if (pickNav) PickOverlay({ pickNav = false; plannerOpen = true }, "Told a térképet úgy, hogy a célkereszt az úticélon legyen, majd koppints az „Ide” gombra.") {
+                    centerRef.value?.invoke()?.let { c -> g.navigator.addStop("Pont a térképen", LatLng(c.latitude, c.longitude)) }
+                    pickNav = false; plannerOpen = true
+                }
                 // Térképes kijelölés (saját helyek)
                 pickTarget?.let { t -> PickOverlay({ pickTarget = null; dialog = DialogKind.SETTINGS; settingsView = "places" }) {
                     val c = centerRef.value?.invoke()
@@ -372,7 +411,17 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
         // ── Súgóbuborékok ──
         if (profile != null && dialog == null && prefs.hint < HINTS.size) HintBubbles(prefs.hint, { g.updatePrefs { it.copy(hint = prefs.hint + 1) } }, { g.updatePrefs { it.copy(hint = HINTS.size) } }, { transportDemo = it })
 
-        // ── Értesítések (sonner, üveg) ──
+        // ── Útvonaltervező: a billentyűzettel együtt felemelkedő lap ──
+        AnimatedVisibility(plannerOpen && !pickNav && navActive == null, Modifier.fillMaxSize(),
+            enter = slideInVertically(tween(260)) { it / 3 } + fadeIn(tween(200)), exit = slideOutVertically(tween(200)) { it / 3 } + fadeOut(tween(160))) {
+            Box(Modifier.fillMaxSize().windowInsetsPadding(SafeInsets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)).imePadding().navigationBarsPadding()
+                .padding(start = 9.dp, end = 9.dp, bottom = 9.dp, top = 64.dp), contentAlignment = Alignment.BottomCenter) {
+                RoutePlannerSheet(remote.filter { it.online && it.sharing && it.points.isNotEmpty() }.map { PersonTarget(it.name, it.color, LatLng(it.points.last().lat, it.points.last().lng)) },
+                    onClose = { plannerOpen = false }, onPickOnMap = { pickNav = true }, onStart = { startNav() }, modifier = Modifier.widthIn(max = 560.dp))
+            }
+        }
+
+        // ── Értesítések: felugró sávok fent ──
         ToastHost(toasts)
 
         // ── Hosszú nyomás a kapszulán: rögzítés, „találjanak el hozzám”, út hozzá, mentett útvonalak ──
@@ -518,14 +567,14 @@ fun decodeDataUrl(url: String?): android.graphics.Bitmap? = runCatching {
 
 // ───────── Térképes pont-kijelölés (célkereszt) ─────────
 @Composable
-fun BoxScope.PickOverlay(onCancel: () -> Unit, onConfirm: () -> Unit) {
+fun BoxScope.PickOverlay(onCancel: () -> Unit, text: String = "Told a térképet úgy, hogy a célkereszt a valódi helyed legyen, majd koppints az „Ide” gombra.", onConfirm: () -> Unit) {
     Box(Modifier.align(Alignment.Center).size(40.dp)) {
         Box(Modifier.align(Alignment.Center).width(2.dp).fillMaxHeight().background(Color(0xFFEF4444)))
         Box(Modifier.align(Alignment.Center).height(2.dp).fillMaxWidth().background(Color(0xFFEF4444)))
         Box(Modifier.align(Alignment.Center).size(8.dp).background(Color(0xFFEF4444), CircleShape).border(1.dp, Color.White, CircleShape))
     }
     Row(Modifier.align(Alignment.TopCenter).padding(top = 8.dp, start = 12.dp, end = 12.dp).fillMaxWidth().glass(Radius2xl).padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Txt("Told a térképet úgy, hogy a célkereszt a valódi helyed legyen, majd koppints az „Ide” gombra.", Modifier.weight(1f), size = 12f, lineHeight = 16f)
+        Txt(text, Modifier.weight(1f), size = 12f, lineHeight = 16f)
         TextBtn("Mégse", onCancel, variant = Variant.Outline, small = true); TextBtn("Ide", onConfirm, small = true)
     }
 }
@@ -692,18 +741,36 @@ fun BoxScope.HintBubbles(step: Int, onNext: () -> Unit, onSkip: () -> Unit, onDe
     }
 }
 
-// ───────── Értesítések (glass-toast) ─────────
+// ───────── Értesítések: felugró sávok fent (mint a navigáció utasításai) ─────────
+/**
+ * Az alkalmazás értesítései felülről beúszó sávként jelennek meg (ugyanaz a forma, mint a navigáció manőver-sávja):
+ * ikon a fajta színében, szöveg, opcionális gomb. Koppintásra vagy az idő lejártával felúszva eltűnnek.
+ */
 @Composable
 fun BoxScope.ToastHost(toasts: androidx.compose.runtime.snapshots.SnapshotStateList<ToastMsg>) {
-    Column(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.align(Alignment.TopCenter).windowInsetsPadding(SafeInsets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+        .padding(top = 6.dp, start = 9.dp, end = 9.dp).widthIn(max = 560.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         toasts.takeLast(3).forEach { t ->
             key(t) {
-                LaunchedEffect(Unit) { delay(t.ms); toasts.remove(t) }
-                val shape = RoundedCornerShape(20.dp)
-                Row(Modifier.fillMaxWidth().shadow(14.dp, shape).clip(shape).background(pal.glassStrong, shape).border(1.dp, pal.glassEdge, shape).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) { Txt(t.text, size = 13f, weight = 500, lineHeight = 18f); t.description?.let { Txt(it, size = 13f, color = pal.mutedForeground, lineHeight = 18f) } }
-                    t.action?.let { (label, act) -> Box(Modifier.padding(start = 8.dp).clip(RoundedCornerShape(6.dp)).background(pal.primary).clickable { act(); toasts.remove(t) }.padding(horizontal = 8.dp, vertical = 4.dp)) {
-                        Txt(label, size = 12f, weight = 500, color = pal.primaryForeground) } }
+                val vis = remember { androidx.compose.animation.core.MutableTransitionState(false) }
+                LaunchedEffect(Unit) { vis.targetState = true; delay(t.ms); vis.targetState = false }
+                LaunchedEffect(vis.currentState, vis.isIdle) { if (vis.isIdle && !vis.currentState && !vis.targetState) toasts.remove(t) }
+                AnimatedVisibility(vis, enter = slideInVertically(tween(280)) { -it } + fadeIn(tween(200)), exit = slideOutVertically(tween(220)) { -it } + fadeOut(tween(180))) {
+                    val shape = RoundedCornerShape(22.dp)
+                    val (icon, tint) = when (t.kind) {
+                        "success" -> "check" to pal.signal; "error" -> "x" to pal.destructive; "warning" -> "bell" to pal.warn; else -> (t.icon ?: "bell") to pal.primary
+                    }
+                    Row(Modifier.fillMaxWidth().shadow(18.dp, shape, ambientColor = pal.shade.copy(.7f), spotColor = pal.shade.copy(.7f)).clip(shape).background(pal.glassStrong, shape)
+                        .topHighlight(.10f).border(1.dp, pal.glassEdge, shape).clickable { vis.targetState = false }.padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Box(Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(tint.copy(alpha = .18f)), contentAlignment = Alignment.Center) {
+                            LIcon(t.icon ?: icon, size = 20.dp, tint = tint) }
+                        Column(Modifier.weight(1f)) {
+                            Txt(t.text, size = 14f, weight = 600, lineHeight = 18f)
+                            t.description?.let { Txt(it, size = 12.5f, color = pal.mutedForeground, lineHeight = 17f) }
+                        }
+                        t.action?.let { (label, act) -> PPButton({ act(); vis.targetState = false }, small = true) { BtnText(label, it, true) } }
+                    }
                 }
             }
         }

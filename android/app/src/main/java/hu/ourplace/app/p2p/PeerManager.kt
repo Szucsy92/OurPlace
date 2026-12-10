@@ -36,6 +36,8 @@ data class RemotePerson(
     val sharing: Boolean = false, val transport: TransportMode? = null, val measurementAt: Long? = null, val stoppedSince: Long? = null,
     /** „Találjanak el hozzám” be van kapcsolva nála. */
     val meeting: Boolean = false,
+    /** Épp navigál: úticél, várható érkezés, útvonal (null = nem navigál). */
+    val nav: PeerNav? = null,
 )
 
 data class PeerState(
@@ -71,6 +73,8 @@ class PeerManager(
     private var hello: HelloMessage? = null
     private var lastLoc: LocationMessage? = null
     private var meetingOn = false
+    private var navOut: PeerNav? = null
+    private var beats = 0
     private val nullTimers = mutableListOf<Runnable>()
     /** A gazda épp törölte a szobát: a kilépést kicsit késleltetjük, hogy az aláírt „close” üzenet még kimenjen a tagoknak. */
     private val closingUntil = HashMap<String, Long>()
@@ -82,6 +86,8 @@ class PeerManager(
             if (latest != null && freshLocation(latest, System.currentTimeMillis()) != null)
                 for ((t, j) in joined) sendToViewers(t, j, "loc", latest.toJson())
             if (meetingOn) for ((t, j) in joined) sendToViewers(t, j, "meet", true)   // az elveszett jelzés pótlása
+            // A navigáció (útvonal is) 30 mp-enként újra kimegy: a később csatlakozók és az elveszett üzenetek miatt
+            if (navOut != null && lastLoc != null && ++beats % 6 == 0) for ((t, j) in joined) sendToViewers(t, j, "nav", navOut!!.toJson())
             main.postDelayed(this, 5000)
         }
     }
@@ -177,6 +183,7 @@ class PeerManager(
         val a = announcement(lastLoc, System.currentTimeMillis())
         if (a is Announcement.Send) j.room.send("loc", a.msg.toJson(), listOf(peerId))
         if (meetingOn) j.room.send("meet", true, listOf(peerId))
+        navOut?.let { if (lastLoc != null) j.room.send("nav", it.toJson(), listOf(peerId)) }
     }
 
     private fun peerLeft(token: String, j: Joined, peerId: String) {
@@ -184,7 +191,7 @@ class PeerManager(
         j.peers.remove(peerId); pendingLoc.remove(peerId); pendingSet.remove(peerId); refreshCounts()
         if (peerInAnyRoom(peerId)) return
         val dev = peerDevice.remove(peerId); wantHello.remove(peerId)
-        if (dev != null) _state.update { s -> s.people[dev]?.let { s.copy(people = s.people + (dev to it.copy(online = false, meeting = false))) } ?: s }
+        if (dev != null) _state.update { s -> s.people[dev]?.let { s.copy(people = s.people + (dev to it.copy(online = false, meeting = false, nav = null))) } ?: s }
     }
 
     // ───────── Bejövő üzenetek ─────────
@@ -232,6 +239,12 @@ class PeerManager(
                 if (peerId !in j.peers || !parseShareRequest(data)) return
                 peerDevice[peerId]?.let(onShareRequest)
             }
+            "nav" -> {
+                if (peerId !in j.peers) return
+                val n = parseNav(data).getOrElse { return }
+                val dev = peerDevice[peerId] ?: return
+                _state.update { s -> val p = s.people[dev] ?: return@update s; s.copy(people = s.people + (dev to p.copy(nav = n))) }
+            }
             "meet" -> {
                 if (peerId !in j.peers) return
                 val on = parseMeetFlag(data) ?: return
@@ -244,7 +257,7 @@ class PeerManager(
     private fun applyLocation(dev: String, m: LocationMessage?) {
         _state.update { s ->
             val p = s.people[dev] ?: RemotePerson(dev)
-            val next: RemotePerson = if (m == null) p.copy(sharing = false, online = true, points = emptyList(), at = null, heading = null, since = null, measurementAt = null, meeting = false)
+            val next: RemotePerson = if (m == null) p.copy(sharing = false, online = true, points = emptyList(), at = null, heading = null, since = null, measurementAt = null, meeting = false, nav = null)
             else {
                 val now = System.currentTimeMillis()
                 if (p.measurementAt != null && m.t < p.measurementAt) return@update s
@@ -307,6 +320,7 @@ class PeerManager(
             hello?.let { j.room.send("hello", it.toJson(), j.peers.toList()) }
             if (a is Announcement.Send) sendToViewers(t, j, "loc", a.msg.toJson())
             if (meetingOn) sendToViewers(t, j, "meet", true)
+            navOut?.let { if (lastLoc != null) sendToViewers(t, j, "nav", it.toJson()) }
         }
         reconnectStalled(true)
     }
@@ -323,6 +337,14 @@ class PeerManager(
         }
     }
     private fun broadcast(m: LocationMessage?) { for ((t, j) in joined) sendToViewers(t, j, "loc", m.toJson()) }
+
+    /** Navigáció: a szobatársak látják az úticélt, az érkezést és az útvonalat (csak bekapcsolt megosztás mellett). null = vége. */
+    fun sendNav(n: PeerNav?) {
+        val was = navOut; navOut = n
+        if (n == null && was == null) return
+        if (n != null && lastLoc == null) return          // megosztás nélkül a társak nem látják
+        for ((t, j) in joined) sendToViewers(t, j, "nav", n?.toJson() ?: JSONObject.NULL)
+    }
 
     /** „Találjanak el hozzám”: a szobatársak látják, hogy a helyzetemhez vezető utat kérhetik. */
     fun setMeeting(on: Boolean) {

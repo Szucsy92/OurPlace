@@ -105,6 +105,14 @@ A natív UI az eredeti (webes) app felülete alapján készült, nem szabad ért
 
 **Eltérések** (őszintén): Androidon a valódi háttér-elmosás Android 12-től működik (régebbin csak árnyalás); a „hibakereső réteg” és a naplóküldés nincs portolva; a térképes jelölők betűtípusa a rendszer betűje; iOS-en a blur a rendszer `UIBlurEffect`-je (nem azonos sugár).
 
+## Navigáció (Android)
+
+A térkép jobb alsó sarkában lévő nagyítós buborék nyitja az útvonaltervezőt (a lap a billentyűzettel együtt emelkedik fel). Úticél: cím vagy hely keresése (Photon), saját hely, szobatárs mostani helye, vagy pont a térképen. Több megálló is megadható, a sorrend a fogantyúval húzva módosítható. Jármű: autó, **teherautó** (magasság, szélesség, hossz, össztömeg, tengelyterhelés, veszélyes áru – ezekkel kerüli a korlátozott és behajtani tilos utakat, az OSM-ben jelölt táblák alapján), gyalog, kerékpár; fizetős utak kerülése. Két pont között a tervező alternatívákat is ad (koppintással választható a listában vagy a térképen).
+
+Navigáció közben fent felugró sáv mutatja a következő manővert (ikon, távolság, utasítás), lent az érkezést; a telefon felolvasója magyarul bemondja az irányokat (kapcsolható), és az állandó értesítésben is a következő manőver látszik. Letérésnél újratervez a menetirány figyelembevételével; megállónként jelzi a megérkezést. Bekapcsolt megosztásnál a szobatársak látják az úticélt, a várható érkezést és a még hátralévő útvonalat (szaggatott vonal a színeddel; a személysávban „→ úticél · érkezés”). Az alkalmazás értesítései is ilyen felülről beúszó sávként jelennek meg.
+
+Szolgáltatók: útvonal – Valhalla (FOSSGIS, `valhalla1.openstreetmap.de`), keresés – Photon (komoot). Kulcs és fiók nélkül; tervezéskor a megállók és a helyzeted ezekhez kerül. A térkép forrásai a Beállítások → Térkép forrás alatt vannak.
+
 ## APK-méret
 
 Csak `arm64-v8a` natív könyvtárak kerülnek az APK-ba (minden mai telefon ilyen; 32 bites és x86 eszközre nem telepíthető), tömörítve (`useLegacyPackaging`). A Nostr-aláírás (BIP-340) saját secp256k1-kóddal megy, a BouncyCastle kikerült. A legnagyobb tétel a WebRTC és a MapLibre natív könyvtára.

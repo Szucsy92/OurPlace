@@ -27,6 +27,7 @@ domain/  tiszta, platformfüggetlen logika (nincs benne Android-/iOS-API)
 | `Updater.kt` | OTA: legújabb kiadás, APK letöltése és telepítése; közös `USER_AGENT` |
 | `Address.kt` | Címkeresés Nominatimon (beleegyezés után, gyorsítótárral) |
 | `Route.kt` | Gyalogút OSRM-en (csak kérésre) |
+| `Routing.kt` | Útvonaltervezés (Valhalla: autó, teherautó, gyalog, kerékpár, fizetős utak, alternatívák) és helykeresés (Photon) |
 | `OfflineMap.kt` | Offline térkép előtöltése Wi-Fin |
 | `TrackRecorder.kt` | Útvonal-rögzítés és mentés |
 | `MeasureRecorder.kt` | Mérés rögzítése a szűrő hangolásához, anonimizált megosztás |
@@ -36,6 +37,7 @@ domain/  tiszta, platformfüggetlen logika (nincs benne Android-/iOS-API)
 | `WifiPlaces.kt` | Saját helyek Wi-Fi-felismerése (bent a pont a helyén marad) |
 | `MeasureLog.kt` | Mérésnapló formátuma, anonimizálás |
 | `PeerMessages.kt` | P2P üzenettípusok és ellenőrzésük |
+| `Nav.kt` | Navigáció tiszta logikája: Valhalla kérés/válasz, polyline, illesztés az útvonalra, haladás, szövegek |
 | `Rooms.kt` / `Moderation.kt` | Szobakód, meghívó; aláírt gazdai műveletek |
 | `Roster.kt` | Tagnévsor, profilképek |
 | `Freshness.kt` / `Tracking.kt` / `PowerMode.kt` | Frissesség, nyomvonal és küldési ütem, GPS-gyakoriság |
@@ -44,6 +46,7 @@ domain/  tiszta, platformfüggetlen logika (nincs benne Android-/iOS-API)
 | `MapMath.kt` / `PersonColors.kt` / `Update.kt` | Geometria; személyszínek; OTA kiadás-választás |
 | **location/** | |
 | `SharingEngine.kt` | A saját helyzet teljes folyamata |
+| `Navigator.kt` | Tervező állapota és az aktív navigáció: bemondás, megérkezés, újratervezés, a társaknak küldött úticél |
 | `LocationSource.kt` | Fixek (Fused vagy platform-szolgáltató) |
 | `DeviceSensors.kt` / `EnvironmentSignals.kt` | Érzékelők; hálózat, Wi-Fi, cella, Bluetooth |
 | `SharingService.kt` | Előtér-szolgáltatás a megosztás alatt |
@@ -58,6 +61,7 @@ domain/  tiszta, platformfüggetlen logika (nincs benne Android-/iOS-API)
 | `Panels.kt` | Ablakok: profil, engedélyek, szobák, beállítások, saját helyek |
 | `Design.kt` / `Palette.kt` | Design-rendszer; színek és színtémák (ThemeId) |
 | `Brand.kt` | Márkanév és jel a fejlécben (dupla koppintás = színtéma) |
+| `RoutePlanner.kt` | Útvonaltervező lap (keresés, megállók húzással, jármű, fizetős utak, változatok), navigációs sávok, Navigáció / Térkép forrás beállítás |
 | `RecUi.kt` / `Tracks.kt` / `MeasureUi.kt` | Útvonal-rögzítés, kapszulamenü, mérés |
 | `Qr.kt` / `RoundedQr.kt` / `Avatar.kt` / `Perms.kt` | QR-olvasó és -rajz, profilkép, engedélyállapot |
 

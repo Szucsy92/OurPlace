@@ -122,6 +122,8 @@ class AppGraph(val app: Application) {
     val engine = SharingEngine(app, store, LocationSource(app), { peers }, hu.ourplace.app.data.MeasureRecorder(app))
     /** Útvonal-rögzítés (saját és mások); a „self” kulcs a saját személy azonosítója a térképen. */
     val recorder = TrackRecorder(store, scope, engine.track, peers.state, hu.ourplace.app.ui.SELF)
+    /** Útvonaltervező és navigáció (a társak a megosztáson át látják az úticélt és az érkezést). */
+    val navigator = hu.ourplace.app.location.Navigator(app, engine, { peers }, prefs, ::toast)
     /** „Találjanak el hozzám”: csak bekapcsolt megosztás mellett él, a megosztás leállításakor kikapcsol. */
     val meeting = MutableStateFlow(false)
     fun setMeeting(on: Boolean) { meeting.value = on; peers.setMeeting(on) }
@@ -130,12 +132,21 @@ class AppGraph(val app: Application) {
     init {
         peers.sync(rooms.value, deviceId, profile.value)
         engine.setPlaces(places.value)
+        scope.launch { engine.state.map { it.sharing }.distinctUntilChanged().collect { on -> if (!on && meeting.value) setMeeting(false) } }
+        // Az előtér-szolgáltatás a megosztás vagy a navigáció idejére fut
         scope.launch {
-            engine.state.map { it.sharing }.distinctUntilChanged().collect { on ->
-                if (!on && meeting.value) setMeeting(false)
+            combine(engine.state.map { it.sharing }, navigator.active.map { it != null }) { s, n -> s || n }.distinctUntilChanged().collect { on ->
                 val i = Intent(app, SharingService::class.java)
                 // Háttérből (pl. a rendszer újraindította a folyamatot) az előtér-szolgáltatás indítása kivételt dobhat: ilyenkor a sticky szolgáltatás úgyis újraindul
                 runCatching { if (on) ContextCompat.startForegroundService(app, i) else app.stopService(i) }
+            }
+        }
+        // Az állandó értesítés szövege: navigáció közben a következő manőver
+        scope.launch {
+            combine(navigator.notifText, engine.state.map { it.sharing }.distinctUntilChanged()) { t, s -> t to s }.collect { (t, s) ->
+                if (!s && navigator.active.value == null) return@collect
+                val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                runCatching { nm.notify(SharingService.NOTIF_ID, SharingService.notification(app, t, s)) }
             }
         }
         // Újraindított folyamat: ha a megosztás be volt kapcsolva és a helyengedély megvan, folytatjuk; különben kikapcsoljuk (ne maradjon „be” állapot működés nélkül)

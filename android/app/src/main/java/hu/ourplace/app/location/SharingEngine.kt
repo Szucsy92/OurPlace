@@ -10,7 +10,7 @@
 //   • Érzékelők és környezeti jelek
 //   • Wi-Fi-felismerés
 //   • Irány (iránytű / GPS)
-//   • Vezérlés: engedély, láthatóság, megosztás, közlekedés
+//   • Vezérlés: engedély, láthatóság, megosztás, navigáció, közlekedés
 //   • Követés indítása / leállítása
 //   • onFix – egy fix teljes feldolgozása
 // ══════════════════════════════════════════════════════════════════════════════
@@ -167,7 +167,11 @@ class SharingEngine(
         evaluate()
     }
 
-    private fun shouldTrack() = granted && (visible || _state.value.sharing)
+    /** Navigáció közben a helymeghatározás háttérben is 1 mp-es (megosztás nélkül is). */
+    private var navigating = false
+    fun setNavigating(on: Boolean) { if (navigating == on) return; navigating = on; if (on) restartWithInterval(ACTIVE_GPS_MS); evaluate() }
+
+    private fun shouldTrack() = granted && (visible || _state.value.sharing || navigating)
 
     fun evaluate() {
         if (shouldTrack()) startTracking(interval = curInterval) else stopTracking()
@@ -256,7 +260,7 @@ class SharingEngine(
         // Csak akkor ritkítunk, ha a telefon fizikailag sem mozog (testmozgás-érzékelő), és nem jött friss mozgásjel.
         val calm = still && f.stoppedSince != null && now - f.stoppedSince >= CALM_AFTER_MS && !stepEvidence && now > envWakeUntil
         var want = desiredGpsIntervalMs(PowerContext(visible, next.sharing, pm.hasViewers(), calm))
-        if (want > ACTIVE_GPS_MS && (stepEvidence || now <= envWakeUntil || movementWake(f.lat, f.lng, raw.speed, raw.acc, f.anchor))) want = ACTIVE_GPS_MS
+        if (want > ACTIVE_GPS_MS && (navigating || stepEvidence || now <= envWakeUntil || movementWake(f.lat, f.lng, raw.speed, raw.acc, f.anchor))) want = ACTIVE_GPS_MS
         restartWithInterval(want)
     }
 

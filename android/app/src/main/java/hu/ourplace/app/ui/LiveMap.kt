@@ -65,6 +65,19 @@ class FollowReq(val id: String, val request: Int)
 class FocusReq(val id: String, val n: Int)
 /** Az úthálózaton számolt gyalogút (csak a felhasználó kérésére töltődik le). */
 private class RoadRoute(val forId: String, val from: LatLng, val to: LatLng, val coords: List<LatLng>, val meters: Double, val at: Long)
+/**
+ * Navigáció a térképen: a tervező változatai (`routes`, kiválasztott: `selected`), az aktív útvonal (`active`, a még
+ * hátralévő rész `activeFrom` ponttól), a megállók, a szobatársak navigációja (szín → útvonal + úticél), és a kamera
+ * illesztése (`fitN` változásakor; `bottomFrac`: a térkép alsó része, amit a tervező lap takar).
+ */
+class NavMap(val routes: List<NavRoute> = emptyList(), val selected: Int = 0, val active: NavRoute? = null, val activeFrom: Int = 0,
+             val stops: List<Waypoint> = emptyList(), val peers: List<Pair<String, PeerNav>> = emptyList(), val fitN: Int = 0, val bottomFrac: Float = 0f)
+
+private fun hex(c: androidx.compose.ui.graphics.Color) = String.format("#%06X", 0xFFFFFF and c.toArgb())
+private fun line(pts: List<LatLng>) = JSONObject().put("type", "LineString").put("coordinates", JSONArray(pts.map { JSONArray(listOf(it.lng, it.lat)) }))
+private fun pointGeom(lat: Double, lng: Double) = JSONObject().put("type", "Point").put("coordinates", JSONArray(listOf(lng, lat)))
+private fun fc(feats: List<JSONObject>) = JSONObject().put("type", "FeatureCollection").put("features", JSONArray(feats)).toString()
+
 /** A térképablak kamerája: a háttérben lévő elmosott (zárt) térkép ezt követi. */
 class SharedCamera { var lat by mutableDoubleStateOf(47.4979); var lng by mutableDoubleStateOf(19.0402); var zoom by mutableDoubleStateOf(12.0); var bearing by mutableDoubleStateOf(0.0) }
 
@@ -197,6 +210,7 @@ fun LiveMap(
     cam: SharedCamera, onCompass: (Float) -> Unit, addressAllowed: Boolean, onAllowAddress: () -> Unit,
     recs: List<Recording>, recActions: RecActions, select: SelectReq?, fit: FitReq?, modifier: Modifier = Modifier,
     centerRef: MutableState<(() -> MLatLng?)?>? = null, focus: FocusReq? = null, onUserTouch: () -> Unit = {},
+    nav: NavMap = NavMap(), onPickRoute: (Int) -> Unit = {},
 ) {
     val ctx = LocalContext.current; val palette = pal; val fonts = LocalFonts.current
     val view = rememberMapView()
@@ -212,6 +226,7 @@ fun LiveMap(
     var holdUntil by remember { mutableLongStateOf(0L) }
     val zoomKmh = remember { doubleArrayOf(0.0) }   // a követett személy simított sebessége (km/h) a dinamikus követési zoomhoz
     val onUserTouchNow by rememberUpdatedState(onUserTouch)
+    val onPickRouteNow by rememberUpdatedState(onPickRoute)
     val peopleNow by rememberUpdatedState(people); val followNow by rememberUpdatedState(follow); val orientNow by rememberUpdatedState(orientation)
     val selectedNow by rememberUpdatedState(selected)
     // Rögzített útvonalak: kijelölt útvonal (id + a koppintás helye), annak adatlapja és a két végpont-buborék helye
@@ -242,12 +257,8 @@ fun LiveMap(
             false
         }
         view.getMapAsync { m ->
-            m.uiSettings.apply { isRotateGesturesEnabled = false; isTiltGesturesEnabled = false; isCompassEnabled = false; isLogoEnabled = false; isAttributionEnabled = true
-                // (i) gomb: a térképkártya jobb alsó sarkában, a jobb és az alsó széltől egyenlő belső margóval
-                val edge = (16 * ctx.resources.displayMetrics.density).toInt()
-                attributionGravity = android.view.Gravity.BOTTOM or android.view.Gravity.END
-                setAttributionMargins(0, 0, edge, edge)
-            }
+            // A forrásmegjelölés (i) a Beállítások → Térkép forrás alatt van; a sarokban a nagyítós (útvonaltervező) buborék ül
+            m.uiSettings.apply { isRotateGesturesEnabled = false; isTiltGesturesEnabled = false; isCompassEnabled = false; isLogoEnabled = false; isAttributionEnabled = false }
             m.setMinZoomPreference(2.0)
             // Kezdő kamera: az utolsó mentett saját hely (ha van), így nem Budapestről indul; a pontos fix után a MapScreen ugrat rá
             val lk = engine.lastKnown
@@ -267,6 +278,9 @@ fun LiveMap(
                 selected = null
                 // Az útvonal-vonalra koppintás: a vonal körüli ±24 dp-s sávban keresünk (ujjal nehéz a 5 px-es vonalat eltalálni)
                 val pt = m.projection.toScreenLocation(ll); val r = 24 * ctx.resources.displayMetrics.density
+                // Alternatív útvonalra koppintás: azt választja
+                val alt = runCatching { m.queryRenderedFeatures(RectF(pt.x - r, pt.y - r, pt.x + r, pt.y + r), "nav-alt").firstOrNull()?.getNumberProperty("i")?.toInt() }.getOrNull()
+                if (alt != null) { onPickRouteNow(alt); return@addOnMapClickListener true }
                 val hit = runCatching { m.queryRenderedFeatures(RectF(pt.x - r, pt.y - r, pt.x + r, pt.y + r), "recs").firstOrNull()?.getStringProperty("id") }.getOrNull()
                 selRec = if (hit != null && recsNow.any { it.id == hit }) hit to ll else null
                 true
@@ -293,6 +307,24 @@ fun LiveMap(
                 .withProperties(lineColor(get("color")), lineWidth(4f), lineDasharray(arrayOf(1.5f, 1.8f)), lineCap("butt")))
             style.addLayer(LineLayer("route-road", "route").withFilter(Expression.eq(get("road"), Expression.literal(true)))
                 .withProperties(lineColor(get("color")), lineWidth(5f), lineCap("round"), lineJoin("round")))
+            // Navigáció: társak útvonala (szaggatott, a színükkel) és úticélja, a tervező változatai, a kiválasztott / aktív útvonal, megállók
+            style.addSource(GeoJsonSource("nav-peer"))
+            style.addLayer(LineLayer("nav-peer", "nav-peer").withFilter(Expression.eq(Expression.geometryType(), Expression.literal("LineString")))
+                .withProperties(lineColor(get("color")), lineWidth(4f), lineOpacity(0.8f), lineDasharray(arrayOf(1.2f, 1.2f)), lineCap("round"), lineJoin("round")))
+            style.addLayer(CircleLayer("nav-peer-dest", "nav-peer").withFilter(Expression.eq(Expression.geometryType(), Expression.literal("Point")))
+                .withProperties(circleRadius(7f), circleColor(get("color")), circleStrokeColor("#FFFFFF"), circleStrokeWidth(2.5f)))
+            style.addSource(GeoJsonSource("nav-alt"))
+            style.addLayer(LineLayer("nav-alt-casing", "nav-alt").withProperties(lineColor("#0B0F14"), lineWidth(11f), lineOpacity(0.45f), lineCap("round"), lineJoin("round")))
+            style.addLayer(LineLayer("nav-alt", "nav-alt").withProperties(lineColor("#8A93A0"), lineWidth(6f), lineOpacity(0.85f), lineCap("round"), lineJoin("round")))
+            style.addSource(GeoJsonSource("nav"))
+            style.addLayer(LineLayer("nav-casing", "nav").withProperties(lineColor("#0B0F14"), lineWidth(12f), lineOpacity(0.55f), lineCap("round"), lineJoin("round")))
+            style.addLayer(LineLayer("nav-glow", "nav").withProperties(lineColor(hex(palette.primary)), lineWidth(16f), lineOpacity(0.25f), lineBlur(6f), lineCap("round"), lineJoin("round")))
+            style.addLayer(LineLayer("nav", "nav").withProperties(lineColor(hex(palette.primary)), lineWidth(7f), lineCap("round"), lineJoin("round")))
+            style.addSource(GeoJsonSource("nav-stops"))
+            style.addLayer(CircleLayer("nav-stops", "nav-stops").withProperties(
+                circleRadius(Expression.switchCase(get("last"), Expression.literal(9f), Expression.literal(6.5f))),
+                circleColor(Expression.switchCase(get("last"), Expression.literal(hex(palette.primary)), Expression.literal("#FFFFFF"))),
+                circleStrokeColor(Expression.switchCase(get("last"), Expression.literal("#FFFFFF"), Expression.literal(hex(palette.primary)))), circleStrokeWidth(3f)))
             ready = true
         }
     }
@@ -372,6 +404,39 @@ fun LiveMap(
                 .onFailure { roadFailed = true }
             roadBusy = false
         }
+    }
+    // ── Navigáció rajzolása ──
+    val primaryHex = hex(palette.primary)
+    LaunchedEffect(nav.routes, nav.selected, nav.active, nav.activeFrom, nav.stops, nav.peers, ready, primaryHex) {
+        val m = map ?: return@LaunchedEffect; if (!ready) return@LaunchedEffect
+        val style = m.style ?: return@LaunchedEffect
+        // a színtéma változhat a stílus újraépítése nélkül
+        (style.getLayer("nav") as? LineLayer)?.setProperties(lineColor(primaryHex)); (style.getLayer("nav-glow") as? LineLayer)?.setProperties(lineColor(primaryHex))
+        (style.getLayer("nav-stops") as? CircleLayer)?.setProperties(
+            circleColor(Expression.switchCase(get("last"), Expression.literal(primaryHex), Expression.literal("#FFFFFF"))),
+            circleStrokeColor(Expression.switchCase(get("last"), Expression.literal("#FFFFFF"), Expression.literal(primaryHex))))
+        val main = nav.active?.points?.drop(nav.activeFrom.coerceAtLeast(0))?.takeIf { it.size >= 2 } ?: nav.routes.getOrNull(nav.selected)?.points
+        (style.getSource("nav") as? GeoJsonSource)?.setGeoJson(fc(listOfNotNull(main?.let { JSONObject().put("type", "Feature").put("properties", JSONObject()).put("geometry", line(it)) })))
+        val alts = if (nav.active != null) emptyList() else nav.routes.mapIndexedNotNull { i, r -> if (i == nav.selected) null else
+            JSONObject().put("type", "Feature").put("properties", JSONObject().put("i", i)).put("geometry", line(r.points)) }
+        (style.getSource("nav-alt") as? GeoJsonSource)?.setGeoJson(fc(alts))
+        (style.getSource("nav-stops") as? GeoJsonSource)?.setGeoJson(fc(nav.stops.mapIndexed { i, w ->
+            JSONObject().put("type", "Feature").put("properties", JSONObject().put("last", i == nav.stops.lastIndex)).put("geometry", pointGeom(w.lat, w.lng)) }))
+        (style.getSource("nav-peer") as? GeoJsonSource)?.setGeoJson(fc(nav.peers.flatMap { (c, n) -> listOf(
+            JSONObject().put("type", "Feature").put("properties", JSONObject().put("color", c)).put("geometry", line(n.line)),
+            JSONObject().put("type", "Feature").put("properties", JSONObject().put("color", c)).put("geometry", pointGeom(n.lat, n.lng))) }))
+    }
+    // A kamera a tervezett / aktív útvonalat mutatja (a tervező lap által takart alsó részt kihagyva)
+    LaunchedEffect(nav.fitN) {
+        if (nav.fitN == 0) return@LaunchedEffect
+        val m = map ?: return@LaunchedEffect; if (!ready) return@LaunchedEffect
+        val pts = (nav.active?.points ?: nav.routes.getOrNull(nav.selected)?.points ?: return@LaunchedEffect)
+        val d = ctx.resources.displayMetrics.density
+        val b = org.maplibre.android.geometry.LatLngBounds.Builder().also { bb -> pts.forEach { bb.include(MLatLng(it.lat, it.lng)) }; nav.stops.forEach { bb.include(MLatLng(it.lat, it.lng)) } }
+        val h = view.height.coerceAtLeast(1)
+        flying = true
+        runCatching { m.animateCamera(CameraUpdateFactory.newLatLngBounds(b.build(), (36 * d).toInt(), (70 * d).toInt(), (36 * d).toInt(), (h * nav.bottomFrac + 36 * d).toInt().coerceAtMost((h * 0.8).toInt())), 900) }
+            .onFailure { flying = false }
     }
     // Kívülről kért kijelölés („Út hozzá” a kapszula menüjéből): a buborék megnyílik, a kamera a két embert együtt mutatja
     LaunchedEffect(select?.n) {

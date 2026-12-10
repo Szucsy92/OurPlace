@@ -229,6 +229,7 @@ fun PillInput(value: String, onChange: (String) -> Unit, placeholder: String, mo
     val f = LocalFonts.current
     val shape = RoundedCornerShape(50)
     BasicTextField(value, { onChange(it.take(max)) }, singleLine = true, keyboardOptions = keyboardOptions,
+        keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { onDone?.invoke() }, onSearch = { onDone?.invoke() }, onGo = { onDone?.invoke() }),
         textStyle = TextStyle(color = pal.foreground, fontSize = 16.sp, fontFamily = f.body), cursorBrush = SolidColor(pal.primary),
         modifier = modifier.fillMaxWidth().height(height).clip(shape).background(if (glass) pal.fieldBg else Color.Transparent, shape)
             .border(1.dp, pal.tint.copy(alpha = .12f), shape).padding(horizontal = 16.dp),
