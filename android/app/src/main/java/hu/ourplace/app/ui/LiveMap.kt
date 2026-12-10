@@ -423,8 +423,9 @@ fun LiveMap(
             style.addLayer(LineLayer("nav-alt", "nav-alt").withProperties(lineColor("#8A93A0"), lineWidth(6f), lineOpacity(0.85f), lineCap("round"), lineJoin("round")))
             style.addSource(GeoJsonSource("nav"))
             style.addLayer(LineLayer("nav-casing", "nav").withProperties(lineColor("#0B0F14"), lineWidth(12f), lineOpacity(0.55f), lineCap("round"), lineJoin("round")))
-            style.addLayer(LineLayer("nav-glow", "nav").withProperties(lineColor(hex(palette.primary)), lineWidth(16f), lineOpacity(0.25f), lineBlur(6f), lineCap("round"), lineJoin("round")))
-            style.addLayer(LineLayer("nav", "nav").withProperties(lineColor(hex(palette.primary)), lineWidth(7f), lineCap("round"), lineJoin("round")))
+            // Az útvonal a téma kiegészítő színében (lilához zöld, kékhez sárga, sárgához kék, zöldhöz bíbor, korallhoz türkiz)
+            style.addLayer(LineLayer("nav-glow", "nav").withProperties(lineColor(hex(palette.route)), lineWidth(16f), lineOpacity(0.28f), lineBlur(6f), lineCap("round"), lineJoin("round")))
+            style.addLayer(LineLayer("nav", "nav").withProperties(lineColor(hex(palette.route)), lineWidth(8f), lineCap("round"), lineJoin("round")))
             // Útszámok (M5, 7…) táblaszerűen a vonal mentén, közelítve az utcanevek is végig
             style.addSource(GeoJsonSource("nav-labels"))
             style.addLayer(SymbolLayer("nav-names", "nav-labels").withFilter(Expression.has("name")).withProperties(
@@ -441,8 +442,8 @@ fun LiveMap(
             style.addSource(GeoJsonSource("nav-stops"))
             style.addLayer(CircleLayer("nav-stops", "nav-stops").withProperties(
                 circleRadius(Expression.switchCase(get("last"), Expression.literal(9f), Expression.literal(6.5f))),
-                circleColor(Expression.switchCase(get("last"), Expression.literal(hex(palette.primary)), Expression.literal("#FFFFFF"))),
-                circleStrokeColor(Expression.switchCase(get("last"), Expression.literal("#FFFFFF"), Expression.literal(hex(palette.primary)))), circleStrokeWidth(3f)))
+                circleColor(Expression.switchCase(get("last"), Expression.literal(hex(palette.route)), Expression.literal("#FFFFFF"))),
+                circleStrokeColor(Expression.switchCase(get("last"), Expression.literal("#FFFFFF"), Expression.literal(hex(palette.route)))), circleStrokeWidth(3f)))
             runCatching { applyRoadTint(style, roadTint(palette.primary, dark)) }
             ready = true
         }
@@ -528,14 +529,15 @@ fun LiveMap(
     val primaryHex = hex(palette.primary)
     // Színtéma-váltás: az utak a stílus újratöltése nélkül kapják az új árnyalatokat
     LaunchedEffect(primaryHex, ready) { if (ready) map?.style?.let { runCatching { applyRoadTint(it, roadTint(palette.primary, dark)) } } }
-    LaunchedEffect(nav.routes, nav.selected, nav.active, nav.activeFrom, nav.stops, nav.peers, ready, primaryHex) {
+    val routeHex = hex(palette.route)       // az útvonal a téma kiegészítő színében (erős kontraszt)
+    LaunchedEffect(nav.routes, nav.selected, nav.active, nav.activeFrom, nav.stops, nav.peers, ready, routeHex) {
         val m = map ?: return@LaunchedEffect; if (!ready) return@LaunchedEffect
         val style = m.style ?: return@LaunchedEffect
         // a színtéma változhat a stílus újraépítése nélkül
-        (style.getLayer("nav") as? LineLayer)?.setProperties(lineColor(primaryHex)); (style.getLayer("nav-glow") as? LineLayer)?.setProperties(lineColor(primaryHex))
+        (style.getLayer("nav") as? LineLayer)?.setProperties(lineColor(routeHex)); (style.getLayer("nav-glow") as? LineLayer)?.setProperties(lineColor(routeHex))
         (style.getLayer("nav-stops") as? CircleLayer)?.setProperties(
-            circleColor(Expression.switchCase(get("last"), Expression.literal(primaryHex), Expression.literal("#FFFFFF"))),
-            circleStrokeColor(Expression.switchCase(get("last"), Expression.literal("#FFFFFF"), Expression.literal(primaryHex))))
+            circleColor(Expression.switchCase(get("last"), Expression.literal(routeHex), Expression.literal("#FFFFFF"))),
+            circleStrokeColor(Expression.switchCase(get("last"), Expression.literal("#FFFFFF"), Expression.literal(routeHex))))
         val main = nav.active?.points?.drop(nav.activeFrom.coerceAtLeast(0))?.takeIf { it.size >= 2 } ?: nav.routes.getOrNull(nav.selected)?.points
         (style.getSource("nav") as? GeoJsonSource)?.setGeoJson(fc(listOfNotNull(main?.let { JSONObject().put("type", "Feature").put("properties", JSONObject()).put("geometry", line(it)) })))
         val alts = if (nav.active != null) emptyList() else nav.routes.mapIndexedNotNull { i, r -> if (i == nav.selected) null else

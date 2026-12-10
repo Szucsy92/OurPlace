@@ -55,16 +55,20 @@ data class Palette(
     val glowA: Color = Color.Transparent,
     val glowB: Color = Color.Transparent,
     val glowC: Color = Color.Transparent,
+    /** A navigációs útvonal színe: a téma színével erősen kontrasztos (kiegészítő) szín, hogy a térképen kiugorjon. */
+    val route: Color = Color(0xFFFF4FD8),
 )
 
 /** A színtémák. A sorrend a váltás sorrendje; az `alias` az indítóikon activity-aliasa (AndroidManifest). lPrimary: világos alapon. */
 enum class ThemeId(val key: String, val alias: String, val brand: Long, val primary: Long, val primaryFg: Long, val accent: Long,
-                   val glowA: Long, val glowB: Long, val glowC: Long, val lPrimary: Long) {
-    DEFAULT("default", "IconDefault", 0xFF3EE07A, 0xFF75E07C, 0xFF0A120A, 0xFF1B281B, 0x4C008B5B, 0x420C60A3, 0x38278733, 0xFF1E8A47),
-    CORAL("coral", "IconCoral", 0xFFFF6F61, 0xFFFF7B6A, 0xFF22110E, 0xFF3A1D19, 0x4CB94642, 0x428B3B74, 0x38B64E10, 0xFFC8483B),
-    SKY("sky", "IconSky", 0xFF4CC3FF, 0xFF67CAFF, 0xFF071822, 0xFF112937, 0x4C007CBB, 0x424A54A6, 0x3800889B, 0xFF0B7DB5),
-    SUN("sun", "IconSun", 0xFFFFD23F, 0xFFFDD343, 0xFF211A03, 0xFF322807, 0x4C996700, 0x42954200, 0x38787700, 0xFFA87204),
-    VIOLET("violet", "IconViolet", 0xFF9B6BFF, 0xFFA06CFF, 0xFFF9F7FF, 0xFF2C2047, 0x4C795BBF, 0x422E5BA6, 0x389C4EA1, 0xFF6D4BD8);
+                   val glowA: Long, val glowB: Long, val glowC: Long, val lPrimary: Long,
+                   /** Útvonal-szín (sötét / világos térképen): a téma kiegészítő színe – zöldhöz rózsaszín-bíbor, kékhez sárga, sárgához kék, lilához zöld, korallhoz türkiz. */
+                   val routeD: Long, val routeL: Long) {
+    DEFAULT("default", "IconDefault", 0xFF3EE07A, 0xFF75E07C, 0xFF0A120A, 0xFF1B281B, 0x4C008B5B, 0x420C60A3, 0x38278733, 0xFF1E8A47, 0xFFFF4FD8, 0xFFD6249F),
+    CORAL("coral", "IconCoral", 0xFFFF6F61, 0xFFFF7B6A, 0xFF22110E, 0xFF3A1D19, 0x4CB94642, 0x428B3B74, 0x38B64E10, 0xFFC8483B, 0xFF22E3D0, 0xFF0E9C8F),
+    SKY("sky", "IconSky", 0xFF4CC3FF, 0xFF67CAFF, 0xFF071822, 0xFF112937, 0x4C007CBB, 0x424A54A6, 0x3800889B, 0xFF0B7DB5, 0xFFFFD60A, 0xFFE07B00),
+    SUN("sun", "IconSun", 0xFFFFD23F, 0xFFFDD343, 0xFF211A03, 0xFF322807, 0x4C996700, 0x42954200, 0x38787700, 0xFFA87204, 0xFF3D8BFF, 0xFF1D5FD6),
+    VIOLET("violet", "IconViolet", 0xFF9B6BFF, 0xFFA06CFF, 0xFFF9F7FF, 0xFF2C2047, 0x4C795BBF, 0x422E5BA6, 0x389C4EA1, 0xFF6D4BD8, 0xFF39E97B, 0xFF14A04B);
 
     fun next(): ThemeId = entries[(ordinal + 1) % entries.size]
 
@@ -75,7 +79,7 @@ enum class ThemeId(val key: String, val alias: String, val brand: Long, val prim
 fun paletteFor(t: ThemeId, dark: Boolean = true): Palette {
     if (!dark) {
         val p = Color(t.lPrimary)
-        return LightPalette.copy(primary = p, ring = p, live = p, signal = p, glow = p.copy(alpha = .38f), brand = p,
+        return LightPalette.copy(primary = p, ring = p, live = p, signal = p, glow = p.copy(alpha = .38f), brand = p, route = Color(t.routeL),
             glowA = Color(t.glowA).copy(alpha = .16f), glowB = Color(t.glowB).copy(alpha = .14f), glowC = Color(t.glowC).copy(alpha = .12f))
     }
     val primary = Color(t.primary)
@@ -112,6 +116,7 @@ fun paletteFor(t: ThemeId, dark: Boolean = true): Palette {
         dark = true,
         brand = Color(t.brand),
         glowA = Color(t.glowA), glowB = Color(t.glowB), glowC = Color(t.glowC),
+        route = Color(t.routeD),
     )
 }
 
