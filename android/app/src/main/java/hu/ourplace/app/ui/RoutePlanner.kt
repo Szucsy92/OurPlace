@@ -49,6 +49,12 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.onSizeChanged
+import kotlinx.coroutines.launch
 import hu.ourplace.app.OurPlaceApp
 import hu.ourplace.app.data.PlaceHit
 import hu.ourplace.app.data.searchPlaces
@@ -62,6 +68,9 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
+
+/** A teljes lap becsült magassága pixelben, amíg még nem mértük. */
+private fun estFullHeightPx(d: androidx.compose.ui.unit.Density): Int = (d.density * 520).toInt()
 
 /** Úticél-jelölt a szobatársak közül (név, szín, pillanatnyi hely). */
 data class PersonTarget(val name: String, val color: String, val at: LatLng)
@@ -103,8 +112,41 @@ fun RoutePlannerSheet(people: List<PersonTarget>, compact: Boolean, onCompact: (
     // Üres tervezőt nincs mit összecsukni
     LaunchedEffect(plan.stops.isEmpty()) { if (plan.stops.isEmpty() && compact) onCompact(false) }
     val canCompact = plan.stops.isNotEmpty()
-    var dragDy by remember { mutableFloatStateOf(0f) }
-    val dragPx = with(LocalDensity.current) { 36.dp.toPx() }
+    // ── Valós idejű húzás: a lap követi az ujjat; elengedéskor (vagy suhintásra) kompaktba csukódik / kinyílik ──
+    val scope = rememberCoroutineScope()
+    val dens = LocalDensity.current
+    val offset = remember { Animatable(0f) }                     // a lap lefelé tolása (px)
+    var fullH by remember { mutableIntStateOf(0) }; var compactH by remember { mutableIntStateOf(0) }
+    var pullUp by remember { mutableStateOf(false) }             // kompaktból felfelé húzás: közben a teljes lap látszik
+    var dragging by remember { mutableStateOf(false) }
+    val showFull = !compact || pullUp
+    fun span() = ((if (fullH > 0) fullH else (estFullHeightPx(dens))) - (if (compactH > 0) compactH else with(dens) { 76.dp.roundToPx() })).toFloat().coerceAtLeast(1f)
+    val tracker = remember { VelocityTracker() }
+    var total by remember { mutableFloatStateOf(0f) }
+    val dragMod = Modifier.pointerInput(canCompact, compact) {
+        if (!canCompact) return@pointerInput
+        detectVerticalDragGestures(
+            onDragStart = {
+                tracker.resetTracking(); total = 0f; dragging = true; focus.clearFocus()
+                scope.launch { if (compact) { pullUp = true; offset.snapTo(span()) } else offset.snapTo(0f) }
+            },
+            onDragEnd = {
+                val v = tracker.calculateVelocity().y; val d = span()
+                // suhintás (gyors mozdulat) az iránya szerint dönt; lassú húzásnál a megtett út
+                val toCompact = when { v > 1100f -> true; v < -1100f -> false; else -> offset.value > d * (if (compact) 0.7f else 0.35f) }
+                scope.launch {
+                    if (toCompact) { offset.animateTo(d, spring(dampingRatio = .9f, stiffness = 500f)); onCompact(true); pullUp = false; offset.snapTo(0f) }
+                    else { offset.animateTo(0f, spring(dampingRatio = .85f, stiffness = 500f)); onCompact(false); pullUp = false }
+                    dragging = false
+                }
+            },
+            onDragCancel = { scope.launch { offset.animateTo(if (compact) span() else 0f); if (compact) { pullUp = false; offset.snapTo(0f) }; dragging = false } },
+        ) { ch, dy ->
+            ch.consume(); total += dy
+            tracker.addPosition(ch.uptimeMillis, androidx.compose.ui.geometry.Offset(0f, total))
+            scope.launch { offset.snapTo((offset.value + dy).coerceIn(0f, span() + with(dens) { 24.dp.toPx() })) }
+        }
+    }
     // Keresés gépelés közben (350 ms szünet után; a szolgáltatót nem terheljük minden betűvel)
     LaunchedEffect(query) {
         val q = query.trim(); searchErr = null; linkHit = null
@@ -129,26 +171,25 @@ fun RoutePlannerSheet(people: List<PersonTarget>, compact: Boolean, onCompact: (
     }
     fun coordName(h: CoordHit) = h.name ?: String.format(Locale.US, "%.5f, %.5f", h.lat, h.lng)
 
-    Column(modifier.fillMaxWidth().heightIn(max = maxH).shadow(28.dp, shape, ambientColor = pal.shade.copy(.9f), spotColor = pal.shade.copy(.9f))
-        .clip(shape).background(pal.glassStrong, shape).topHighlight(.10f).border(1.dp, pal.glassEdge, shape).animateContentSize(harmonika())) {
+    Column(modifier.fillMaxWidth().graphicsLayer { translationY = offset.value }.heightIn(max = maxH)
+        .onSizeChanged { if (!dragging && !offset.isRunning) { if (showFull) fullH = it.height else compactH = it.height } }
+        .shadow(28.dp, shape, ambientColor = pal.shade.copy(.9f), spotColor = pal.shade.copy(.9f))
+        .clip(shape).background(pal.glassStrong, shape).topHighlight(.10f).border(1.dp, pal.glassEdge, shape)
+        .then(if (dragging || offset.isRunning || pullUp) Modifier else Modifier.animateContentSize(harmonika()))
+        .then(if (compact) dragMod else Modifier)) {
         // ── Fogantyú + fejléc: lefelé húzva kompakt nézet (a térkép nagy része látszik), felfelé / koppintásra vissza ──
-        Column(Modifier.fillMaxWidth().pointerInput(canCompact) {
-            if (!canCompact) return@pointerInput
-            detectVerticalDragGestures(onDragStart = { dragDy = 0f }, onDragEnd = {
-                if (dragDy > dragPx && !compact) { focus.clearFocus(); onCompact(true) } else if (dragDy < -dragPx && compact) onCompact(false)
-                dragDy = 0f
-            }, onDragCancel = { dragDy = 0f }) { ch, d -> ch.consume(); dragDy += d }
-        }) {
+        Column(Modifier.fillMaxWidth().then(if (!compact) dragMod else Modifier)) {
             Box(Modifier.fillMaxWidth().padding(top = 8.dp), contentAlignment = Alignment.Center) {
                 Box(Modifier.size(width = 40.dp, height = 4.dp).clip(RoundedCornerShape(50)).background(pal.tint.copy(alpha = if (canCompact) .28f else .12f)))
             }
-            if (!compact) Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (showFull) Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                 Txt("Útvonaltervező", Modifier.weight(1f), size = 16f, weight = 700, display = true)
-                if (canCompact) IconBtn("chevron-down", "Összecsukás", { focus.clearFocus(); onCompact(true) }, size = 36.dp, iconSize = 18.dp)
+                if (canCompact) IconBtn("chevron-down", "Összecsukás", { focus.clearFocus()
+                    scope.launch { dragging = true; offset.animateTo(span(), spring(dampingRatio = .9f, stiffness = 500f)); onCompact(true); offset.snapTo(0f); dragging = false } }, size = 36.dp, iconSize = 18.dp)
                 IconBtn("x", "Bezárás", onClose, size = 36.dp, iconSize = 18.dp)
             }
         }
-        if (compact) {
+        if (!showFull) {
             CompactPlan(plan, onExpand = { onCompact(false) }, onClose = onClose, onStart = onStart)
         } else {
         // ── Keresés ──
