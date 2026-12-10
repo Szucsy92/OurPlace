@@ -1,7 +1,7 @@
 // ══════════════════════════════════════════════════════════════════════
 // build.gradle.kts (app) — az Android-alkalmazás buildje
 // Részei: alapadatok és verzió (a CI adja), BuildConfig-mezők (kiadási tároló, Nostr-relék, TURN),
-// kiadási aláírás (állandó kulcs), csomagolás, függőségek (Compose, MapLibre, WebRTC, OkHttp, CameraX, ZXing, BouncyCastle).
+// kiadási aláírás (állandó kulcs), csomagolás, függőségek (Compose, MapLibre, WebRTC, OkHttp, CameraX, ZXing); csak arm64, tömörített natív könyvtárak.
 // ══════════════════════════════════════════════════════════════════════
 
 plugins {
@@ -19,6 +19,9 @@ android {
         targetSdk = 35
         // A CI adja: versionCode = futás sorszáma (+ eltolás), versionName = a workflow APP_VERSION értéke (pl. 3.0.0)
         versionCode = System.getenv("APP_VERSION_CODE")?.toIntOrNull() ?: (project.findProperty("versionCode") as String?)?.toInt() ?: 1
+        // Csak 64 bites ARM (minden mai telefon): a WebRTC és a MapLibre natív könyvtárai ABI-nként ~10 MB-osak, a 4 ABI
+        // együtt tette ~100 MB-ossá az APK-t. 32 bites vagy x86 eszközre így nem telepíthető.
+        ndk { abiFilters += setOf("arm64-v8a") }
         versionName = System.getenv("APP_VERSION_NAME") ?: (project.findProperty("versionName") as String?) ?: "3.0.0"
         // Az OTA-frissítő ebből a GitHub-tárolóból keresi a legújabb kiadást
         buildConfigField("String", "RELEASE_REPOSITORY", "\"${System.getenv("GITHUB_REPOSITORY") ?: project.findProperty("releaseRepo") ?: ""}\"")
@@ -42,7 +45,11 @@ android {
         }
     }
     buildTypes { release { isMinifyEnabled = false; signingConfig = signingConfigs.getByName("release") } }
-    packaging { resources.excludes += setOf("META-INF/versions/**", "META-INF/*.kotlin_module") }
+    packaging {
+        resources.excludes += setOf("META-INF/versions/**", "META-INF/*.kotlin_module")
+        // A natív könyvtárak tömörítve kerülnek az APK-ba (kisebb letöltés; telepítéskor kicsomagolódnak)
+        jniLibs.useLegacyPackaging = true
+    }
 }
 
 dependencies {
@@ -59,7 +66,6 @@ dependencies {
     implementation("org.maplibre.gl:android-sdk:11.5.2")
     implementation("io.getstream:stream-webrtc-android:1.3.8")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
-    implementation("org.bouncycastle:bcprov-jdk18on:1.78.1")
     implementation("com.google.zxing:core:3.5.3")
     val camerax = "1.3.4"
     implementation("androidx.camera:camera-core:$camerax"); implementation("androidx.camera:camera-camera2:$camerax")

@@ -105,6 +105,10 @@ A natív UI az eredeti (webes) app felülete alapján készült, nem szabad ért
 
 **Eltérések** (őszintén): Androidon a valódi háttér-elmosás Android 12-től működik (régebbin csak árnyalás); a „hibakereső réteg” és a naplóküldés nincs portolva; a térképes jelölők betűtípusa a rendszer betűje; iOS-en a blur a rendszer `UIBlurEffect`-je (nem azonos sugár).
 
+## APK-méret
+
+Csak `arm64-v8a` natív könyvtárak kerülnek az APK-ba (minden mai telefon ilyen; 32 bites és x86 eszközre nem telepíthető), tömörítve (`useLegacyPackaging`). A Nostr-aláírás (BIP-340) saját secp256k1-kóddal megy, a BouncyCastle kikerült. A legnagyobb tétel a WebRTC és a MapLibre natív könyvtára.
+
 ## Név: OurPlace
 
 Az app minden szinten **OurPlace** (korábban Private Place): `applicationId` / Kotlin-csomag / iOS bundle ID `hu.ourplace.app`, saját aláírókulcs (`signing` ág), meghívó-link `ourplace://`, titkosítási címkék `ourplace/v1/…`, név, fejléc, ikon, fájlnevek, kiadáscím, iOS-projekt (`ios/OurPlace`). Új appként települ a régi Private Place mellé; a két app szobái nem látják egymást (más titkosítási címke), ezért mindenkinek az OurPlace-re kell váltania.
