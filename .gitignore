@@ -1,0 +1,10 @@
+# ══════════════════════════════════════════════════════════════════════
+# .gitignore — build-kimenetek, helyi beállítások, letöltött betűk/ikonok
+# ══════════════════════════════════════════════════════════════════════
+.gradle/
+build/
+local.properties
+*.xcodeproj
+xcuserdata/
+DerivedData/
+.DS_Store

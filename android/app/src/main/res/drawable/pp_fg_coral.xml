@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Az indítóikon jele (teli, középen lyukas helyjelölő) a(z) „coral” téma márkaszínében; ugyanaz, mint a Brand.kt BrandMark-ja. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <group android:translateX="34.2" android:translateY="29.7" android:scaleX="0.9" android:scaleY="0.9">
+        <path android:fillColor="#FFFF6F61" android:fillType="evenOdd" android:pathData="M22,54 L6.02,37.11 A22,22 0 1 1 37.98,37.11 Z M22,13 A9,9 0 1 0 22,31 A9,9 0 1 0 22,13 Z"/>
+    </group>
+</vector>

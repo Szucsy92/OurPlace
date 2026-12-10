@@ -1,0 +1,106 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  AndroidManifest.xml — az app leírója
+  Engedélyek (hely, háttérhely, értesítés, kamera, mozgás, közeli eszközök, Wi-Fi, csomagtelepítés),
+  az Application, a fő Activity (meghívó-linkek: ourplace://), a színtémánkénti indítóikonok (activity-alias),
+  a helymegosztó előtér-szolgáltatás
+  és a FileProvider (OTA-frissítés, mérés megosztása).
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION"/>
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <uses-permission android:name="android.permission.WAKE_LOCK"/>
+    <uses-permission android:name="android.permission.CAMERA"/>
+    <uses-permission android:name="android.permission.VIBRATE"/>
+    <!-- Testmozgás: lépésérzékelő (Android 10+: futásidejű engedély) -->
+    <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION"/>
+    <!-- Wi-Fi / mobiladat: hálózatváltás figyelése, hozzáférési pontok és cellák ujjlenyomata (csak az eszközön) -->
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE"/>
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE"/>
+    <!-- Közeli eszközök (Bluetooth LE ablakos pásztázás): Android 12+: BLUETOOTH_SCAN, régebbin BLUETOOTH + helyengedély -->
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30"/>
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30"/>
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN"/>
+    <uses-feature android:name="android.hardware.sensor.stepdetector" android:required="false"/>
+    <uses-feature android:name="android.hardware.sensor.accelerometer" android:required="false"/>
+    <uses-feature android:name="android.hardware.sensor.compass" android:required="false"/>
+    <uses-feature android:name="android.hardware.bluetooth_le" android:required="false"/>
+    <uses-feature android:name="android.hardware.wifi" android:required="false"/>
+    <uses-feature android:name="android.hardware.telephony" android:required="false"/>
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+    <uses-feature android:name="android.hardware.camera" android:required="false"/>
+    <uses-feature android:name="android.hardware.location.gps" android:required="false"/>
+
+    <application
+        android:name=".OurPlaceApp"
+        android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:label="OurPlace"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.OurPlace">
+
+        <activity android:name=".ui.MainActivity" android:exported="true" android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout|uiMode|locale|layoutDirection"
+            android:windowSoftInputMode="adjustResize">
+            <!-- Meghívó linkek: https://…/#szoba=… (a # utáni rész a Uri.fragment) -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="ourplace"/>
+            </intent-filter>
+        </activity>
+
+        <!-- Indítóikon a színtéma szerint: témánként egy activity-alias, mindig pontosan egy engedélyezett (MainActivity.syncLauncherIcon) -->
+        <activity-alias android:name=".IconDefault" android:targetActivity=".ui.MainActivity" android:enabled="true" android:exported="true"
+            android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round" android:label="OurPlace">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".IconCoral" android:targetActivity=".ui.MainActivity" android:enabled="false" android:exported="true"
+            android:icon="@mipmap/pp_icon_coral" android:roundIcon="@mipmap/pp_icon_coral" android:label="OurPlace">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".IconSky" android:targetActivity=".ui.MainActivity" android:enabled="false" android:exported="true"
+            android:icon="@mipmap/pp_icon_sky" android:roundIcon="@mipmap/pp_icon_sky" android:label="OurPlace">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".IconSun" android:targetActivity=".ui.MainActivity" android:enabled="false" android:exported="true"
+            android:icon="@mipmap/pp_icon_sun" android:roundIcon="@mipmap/pp_icon_sun" android:label="OurPlace">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".IconViolet" android:targetActivity=".ui.MainActivity" android:enabled="false" android:exported="true"
+            android:icon="@mipmap/pp_icon_violet" android:roundIcon="@mipmap/pp_icon_violet" android:label="OurPlace">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity-alias>
+
+        <!-- OTA: a letöltött APK-t ezen át adjuk át a csomagtelepítőnek; a mérés megosztása is ezt használja -->
+        <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.updates"
+            android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/file_paths"/>
+        </provider>
+
+        <service android:name=".location.SharingService" android:exported="false" android:foregroundServiceType="location"/>
+    </application>
+</manifest>

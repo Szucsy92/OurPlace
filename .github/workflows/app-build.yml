@@ -1,0 +1,216 @@
+# ══════════════════════════════════════════════════════════════════════
+# app-build.yml — APK + IPA build és kiadás
+# Részei: stamp (verzió, build-szám, dátumjelző) → android (aláírókulcs a signing ágról, aláírt APK + ellenőrzés) → ios (aláíratlan IPA)
+# → release (GitHub kiadás; ebből frissít az app). Verzió: lent az APP_VERSION.
+# ══════════════════════════════════════════════════════════════════════
+name: OurPlace build
+
+# Minden main-re érkező commit után (vagy kézzel) APK-t és IPA-t épít, és kiadást készít belőlük (az app innen frissít).
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "**.md"
+  workflow_dispatch:
+
+# Alapból csak olvasás; írási jog csak a kiadást készítő lépésnek van.
+permissions:
+  contents: read
+
+# Az app verziószáma (Android versionName, iOS MARKETING_VERSION, kiadás címe). Új verzióhoz csak ezt kell átírni.
+env:
+  APP_VERSION: "3.0.0"
+
+jobs:
+  stamp:
+    runs-on: ubuntu-latest
+    outputs:
+      stamp: ${{ steps.s.outputs.stamp }}
+      version: ${{ steps.s.outputs.version }}
+      code: ${{ steps.s.outputs.code }}
+      title: ${{ steps.s.outputs.title }}
+    steps:
+      - id: s
+        run: |
+          # Dátumjelző (budapesti idő): fájlnevekben és a kiadáscímkében; a verzió a fenti APP_VERSION.
+          # A versionCode = futás sorszáma (+ eltolás: Settings → Variables → VERSION_CODE_OFFSET, ha valaha kell).
+          CODE=$(( ${{ github.run_number }} + ${{ vars.VERSION_CODE_OFFSET || 0 }} ))
+          echo "stamp=$(TZ=Europe/Budapest date +%Y-%m-%d_%H%M)" >> "$GITHUB_OUTPUT"
+          echo "version=$APP_VERSION" >> "$GITHUB_OUTPUT"
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+          echo "title=OurPlace $APP_VERSION (#$CODE)" >> "$GITHUB_OUTPUT"
+
+  android:
+    needs: [stamp]
+    runs-on: ubuntu-latest
+    # Írási jog: az első futáskor az aláírókulcs a `signing` ágra kerül
+    permissions:
+      contents: write
+    env:
+      BUILD_STAMP: ${{ needs.stamp.outputs.stamp }}
+      APP_VERSION_NAME: ${{ needs.stamp.outputs.version }}
+      APP_VERSION_CODE: ${{ needs.stamp.outputs.code }}
+      TURN_URLS: ${{ secrets.TURN_URLS }}
+      TURN_USERNAME: ${{ secrets.TURN_USERNAME }}
+      TURN_CREDENTIAL: ${{ secrets.TURN_CREDENTIAL }}
+      KS_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      KS_ALIAS: ourplace
+    steps:
+      - uses: actions/checkout@v4
+
+      # Saját OurPlace-kulcs, mint a RepoPush-ban: titkosítva a `signing` ágon. Az első futáskor egyszer készül
+      # (jelszóval együtt, ha nincs ANDROID_KEYSTORE_PASSWORD secret), utána mindig ugyanez töltődik vissza.
+      # A `signing` ágat ne töröld: új kulccsal az app nem frissül a meglévő fölé.
+      - name: Aláírókulcs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          KS="$RUNNER_TEMP/ourplace.keystore"
+          ENC="$RUNNER_TEMP/release.keystore.enc"
+          HAS_BRANCH=0
+          if git ls-remote --exit-code --heads origin signing >/dev/null 2>&1; then
+            HAS_BRANCH=1
+            git fetch --depth=1 origin signing
+          fi
+          HAS_PASSFILE=0
+          if [ "$HAS_BRANCH" = 1 ] && git cat-file -e FETCH_HEAD:keystore.pass 2>/dev/null; then HAS_PASSFILE=1; fi
+
+          # Jelszó: az ANDROID_KEYSTORE_PASSWORD secret, ha van; különben a signing ágon tárolt keystore.pass.
+          # Figyelem: a keystore.pass a repó olvasói számára látható (privát repóban csak neked).
+          PASSFILE=""
+          if [ -z "${KS_PASSWORD:-}" ]; then
+            if [ "$HAS_PASSFILE" = 1 ]; then
+              KS_PASSWORD="$(git show FETCH_HEAD:keystore.pass)"
+              echo "A kulcs jelszava a signing ágról (keystore.pass)."
+            elif [ "$HAS_BRANCH" = 1 ]; then
+              echo "::error::A signing ágon van kulcs, de jelszó nincs hozzá (se secret, se keystore.pass)."
+              exit 1
+            else
+              KS_PASSWORD="$(openssl rand -hex 24)"
+              PASSFILE="$KS_PASSWORD"
+            fi
+            echo "::add-mask::$KS_PASSWORD"
+          fi
+          if [ "${#KS_PASSWORD}" -lt 12 ]; then
+            echo "::error::Az ANDROID_KEYSTORE_PASSWORD túl rövid (legalább 12 karakter)."
+            exit 1
+          fi
+          export KS_PASSWORD
+          if [ "$HAS_BRANCH" = 1 ]; then
+            git show FETCH_HEAD:release.keystore.enc > "$ENC"
+            openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:KS_PASSWORD -in "$ENC" -out "$KS" \
+              || { echo "::error::A kulcs nem fejthető vissza (nem ugyanaz a jelszó, mint a generáláskor)."; exit 1; }
+            echo "Meglévő OurPlace-kulcs visszatöltve."
+          else
+            keytool -genkeypair -keystore "$KS" -storetype PKCS12 -alias "$KS_ALIAS" \
+              -keyalg RSA -keysize 2048 -validity 36500 \
+              -storepass:env KS_PASSWORD -keypass:env KS_PASSWORD \
+              -dname "CN=OurPlace, O=Szucsy92, C=HU"
+            openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:KS_PASSWORD -in "$KS" -out "$ENC"
+            d="$(mktemp -d)"
+            cp "$ENC" "$d/release.keystore.enc"
+            if [ -n "$PASSFILE" ]; then printf '%s' "$PASSFILE" > "$d/keystore.pass"; fi
+            (
+              cd "$d"
+              git init -q -b signing
+              git config user.name "github-actions"
+              git config user.email "github-actions@users.noreply.github.com"
+              git add release.keystore.enc
+              if [ -n "$PASSFILE" ]; then git add keystore.pass; fi
+              git commit -q -m "OurPlace signing key (encrypted, generated once)"
+              git push -q "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" signing
+            )
+            echo "::notice::Új OurPlace aláírókulcs a signing ágon."
+          fi
+          echo "KS_FILE=$KS" >> "$GITHUB_ENV"
+          echo "KS_PASSWORD=$KS_PASSWORD" >> "$GITHUB_ENV"
+
+      - name: Betűtípusok és ikonok
+        run: python3 scripts/fetch-assets.py
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: "8.9" }
+
+      - name: Android APK
+        working-directory: android
+        run: |
+          mkdir -p ../out
+          gradle --no-daemon :app:assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk "../out/ourplace-${BUILD_STAMP}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "../out/ourplace-latest.apk"
+
+      - name: Aláírás ellenőrzése
+        run: |
+          APKSIGNER=$(printf '%s\n' "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n1)
+          test -n "$APKSIGNER"
+          "$APKSIGNER" verify --verbose "out/ourplace-${BUILD_STAMP}.apk"
+          "$APKSIGNER" verify --print-certs "out/ourplace-${BUILD_STAMP}.apk" > "$RUNNER_TEMP/apk-certs.txt"
+          ACTUAL=$(sed -n 's/^.*certificate SHA-256 digest: //p' "$RUNNER_TEMP/apk-certs.txt" | head -n1 | tr -d ':[:space:]' | tr '[:upper:]' '[:lower:]')
+          EXPECTED=$(keytool -exportcert -keystore "$KS_FILE" -storepass:env KS_PASSWORD -alias "$KS_ALIAS" | sha256sum | cut -d ' ' -f 1)
+          echo "APK tanúsítvány SHA-256: $ACTUAL"
+          test -n "$ACTUAL"
+          test "$ACTUAL" = "$EXPECTED"
+
+      - name: Kulcs törlése
+        if: always()
+        run: rm -f "$RUNNER_TEMP/ourplace.keystore" "$RUNNER_TEMP/release.keystore.enc"
+
+      - uses: actions/upload-artifact@v4
+        with: { name: android-apk, path: out/*, if-no-files-found: error }
+
+  ios:
+    needs: [stamp]
+    runs-on: macos-14
+    env:
+      BUILD_STAMP: ${{ needs.stamp.outputs.stamp }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Betűtípusok és ikonok
+        run: python3 scripts/fetch-assets.py
+      - name: Xcode projekt
+        working-directory: ios
+        run: brew install xcodegen && xcodegen generate
+
+      - name: iOS IPA
+        working-directory: ios
+        run: |
+          set -o pipefail
+          xcodebuild -project OurPlace.xcodeproj -scheme OurPlace -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            MARKETING_VERSION="${{ needs.stamp.outputs.version }}" CURRENT_PROJECT_VERSION="${{ needs.stamp.outputs.code }}" \
+            TURN_URLS="${{ secrets.TURN_URLS }}" TURN_USERNAME="${{ secrets.TURN_USERNAME }}" TURN_CREDENTIAL="${{ secrets.TURN_CREDENTIAL }}" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build | tail -n 40
+          APP=$(ls -d build/Build/Products/Release-iphoneos/*.app | head -n1)
+          test -d "$APP"
+          mkdir -p Payload ../out
+          cp -R "$APP" Payload/
+          zip -qry "../out/ourplace-${BUILD_STAMP}.ipa" Payload
+
+      - uses: actions/upload-artifact@v4
+        with: { name: ios-ipa, path: out/*.ipa, if-no-files-found: error }
+
+  release:
+    needs: [stamp, android, ios]
+    # Csak sikeres Android build után (APK nélküli kiadás elrejtené a frissítést).
+    if: ${{ always() && needs.android.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: out, merge-multiple: true }
+      - name: Verzióadatok
+        run: |
+          printf '{"versionCode":%s,"version":"%s"}\n' '${{ needs.stamp.outputs.code }}' '${{ needs.stamp.outputs.version }}' > out/ourplace-release.json
+      - name: Kiadás
+        uses: softprops/action-gh-release@v2
+        with:
+          # A címke a versionCode-dal végződik (v3.0.0-2026-12-09_1530-42): az OTA-frissítő ebből ismeri fel az újabb verziót.
+          tag_name: v${{ needs.stamp.outputs.version }}-${{ needs.stamp.outputs.stamp }}-${{ needs.stamp.outputs.code }}
+          name: ${{ needs.stamp.outputs.title }}
+          body: |
+            ${{ needs.stamp.outputs.version }} (#${{ needs.stamp.outputs.code }}) · Android: ${{ needs.android.result == 'success' && 'APK' || 'hiba' }} · iOS: ${{ needs.ios.result == 'success' && 'IPA (aláíratlan)' || 'hiba' }}
+          files: out/*

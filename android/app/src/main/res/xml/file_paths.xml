@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  file_paths.xml — a FileProvider által megosztható mappák
+  updates/ (files): a letöltött OTA-APK – megmarad, amíg telepítésre nem kerül; measure/: anonimizált mérés megosztáshoz.
+-->
+<paths><files-path name="ota" path="updates/"/><cache-path name="updates" path="updates/"/><cache-path name="measure" path="measure/"/></paths>

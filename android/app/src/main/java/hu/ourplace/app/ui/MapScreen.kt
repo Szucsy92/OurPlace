@@ -1,0 +1,721 @@
+// ══════════════════════════════════════════════════════════════════════════════
+// MapScreen.kt — Fő képernyő
+//
+// A térképes főképernyő: fejléc, térképablak, személysáv, buborékok, súgó, értesítések, ablakok.
+//
+// Részei:
+//   • ToastMsg / DialogKind / SELF / óra
+//   • AppRoot
+//   • MapScreen: állapot, mellékhatások, térkép-adatok, elrendezés
+//   • Megosztás-kapcsoló (dinamikus kapszula, pulzálással)
+//   • Közlekedés-választó
+//   • Személykapszula
+//   • Térképes pont-kijelölés
+//   • Személy-buborék
+//   • Súgóbuborékok
+//   • Értesítések
+// ══════════════════════════════════════════════════════════════════════════════
+
+package hu.ourplace.app.ui
+
+import androidx.compose.animation.*
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.layout.findRootCoordinates
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import hu.ourplace.app.BuildConfig
+import hu.ourplace.app.OurPlaceApp
+import hu.ourplace.app.data.LocalProfile
+import hu.ourplace.app.data.lookupAddress
+import hu.ourplace.app.domain.*
+import hu.ourplace.app.p2p.RemotePerson
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.text.Collator
+import java.util.Locale
+
+data class ToastMsg(val kind: String, val text: String, val description: String? = null, val action: Pair<String, () -> Unit>? = null, val ms: Long = 4000)
+enum class DialogKind { WELCOME, PERMISSIONS, VIEWERS, ROOMS, SETTINGS, SHARE, JOIN, TRACKS }
+const val SELF = "self"
+
+@Composable
+fun rememberClock(): State<Long> = produceState(System.currentTimeMillis()) { while (true) { delay(1000); value = System.currentTimeMillis() } }
+
+@Composable
+fun AppRoot(actions: PermissionActions, invite: Invitation?, onInviteDone: () -> Unit, permTick: Int, onExit: () -> Unit) {
+    val ctx = LocalContext.current; val g = (ctx.applicationContext as OurPlaceApp).graph
+    val prefs by g.prefs.collectAsState()
+    val fonts = remember { loadFonts(ctx) }
+    val palette = remember(prefs.mapTheme, prefs.colorTheme) { paletteFor(ThemeId.of(prefs.colorTheme), prefs.mapTheme == "dark") }
+    CompositionLocalProvider(LocalPalette provides palette, LocalFonts provides fonts) {
+        MapScreen(actions, invite, onInviteDone, permTick, onExit)
+    }
+}
+
+private fun kmh(speed: Double?) = if (speed == null || speed.isNaN()) "– km/h" else "${maxOf(0, Math.round(speed * 3.6).toInt())} km/h"
+private fun personStatus(p: RemotePerson, now: Long): String {
+    if (!p.online) return ""
+    if (!p.sharing) return "nem oszt meg"
+    if (p.meeting) return "Találj meg!"
+    val at = p.at ?: return ""
+    if (p.stoppedSince != null) return kmh(0.0)
+    if (now - at >= 15000) return kmh(null)
+    return kmh(p.speed)
+}
+
+@Composable
+fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () -> Unit, permTick: Int, onExit: () -> Unit) {
+    // ───────── Állapot ─────────
+    val ctx = LocalContext.current; val g = (ctx.applicationContext as OurPlaceApp).graph
+    val scope = rememberCoroutineScope()
+    val self by g.engine.state.collectAsState(); val net by g.peers.state.collectAsState()
+    val prefs by g.prefs.collectAsState(); val rooms by g.rooms.collectAsState(); val colors by g.personColors.collectAsState(); val profile by g.profile.collectAsState()
+    val clock by rememberClock()
+    var dialog by remember { mutableStateOf<DialogKind?>(when { g.profile.value == null -> DialogKind.WELCOME; invite != null -> DialogKind.JOIN; else -> null }) }
+    var settingsView by remember { mutableStateOf("main") }
+    var shareToken by remember { mutableStateOf<String?>(null) }
+    var pendingJoin by remember { mutableStateOf(invite) }
+    var follow by remember { mutableStateOf<FollowReq?>(null) }
+    var focusReq by remember { mutableStateOf<FocusReq?>(null) }
+    // Nyitáskor (minden előtérbe lépésnél): 1 = pontos fixre vár, 2 = hozzávetőlegesen odaugrott, a pontosabbra vár, 0 = kész
+    var openJump by remember { mutableIntStateOf(1) }
+    var openAt by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    val lifeOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    DisposableEffect(lifeOwner) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e -> if (e == androidx.lifecycle.Lifecycle.Event.ON_START) { openJump = 1; openAt = System.currentTimeMillis() } }
+        lifeOwner.lifecycle.addObserver(obs)
+        onDispose { lifeOwner.lifecycle.removeObserver(obs) }
+    }
+    var exitConfirm by remember { mutableStateOf(false) }
+    var addressAskHidden by remember { mutableStateOf(false) }
+    // Útvonal-rögzítés és „Találjanak el hozzám”
+    val allRecs by g.recorder.all.collectAsState(); val shownIds by g.recorder.shown.collectAsState(); val meeting by g.meeting.collectAsState()
+    val recsShown = remember(allRecs, shownIds) { allRecs.filter { it.id in shownIds } }
+    val recordingIds = remember(allRecs) { allRecs.filter { it.active }.map { it.personId }.toSet() }
+    var menuFor by remember { mutableStateOf<String?>(null) }
+    var selectReq by remember { mutableStateOf<SelectReq?>(null) }
+    var fitReq by remember { mutableStateOf<FitReq?>(null) }
+    val recActions = remember { RecActions(
+        stop = { id -> g.recorder.stop(id); fitReq = FitReq(id, (fitReq?.n ?: 0) + 1) },
+        save = { id -> g.recorder.save(id); g.toast("success", "Útvonal mentve a listába.") },
+        discard = { id -> g.recorder.discard(id); g.toast("success", "Útvonal törölve.") },
+        hide = { id -> g.recorder.hide(id) }) }
+    val selfTrack by g.engine.track.collectAsState()
+    var compassRot by remember { mutableFloatStateOf(0f) }
+    val cam = remember { SharedCamera() }
+    var window by remember { mutableStateOf<IntArray?>(null) }
+    var transportDemo by remember { mutableStateOf(false) }
+    val toasts = remember { mutableStateListOf<ToastMsg>() }
+    var pickTarget by remember { mutableStateOf<Pair<String, String?>?>(null) }
+    val centerRef = remember { mutableStateOf<(() -> org.maplibre.android.geometry.LatLng?)?>(null) }
+    val selfColor = colors[SELF_COLOR_KEY] ?: SELF_COLOR
+    val addressAllowed = prefs.addressConsent == "yes"
+
+    // ───────── Mellékhatások: meghívó, frissítés, pontos hely, értesítések ─────────
+    // Meghívó nyitása közben (új intent) a csatlakozás ablak jelenik meg
+    LaunchedEffect(invite) { if (invite != null) { pendingJoin = invite; if (profile != null) dialog = DialogKind.JOIN } }
+    LaunchedEffect(permTick) { g.checkForUpdate(false) }
+    // Csak „hozzávetőleges” helyengedély: a jelölő több száz métert is tévedhet. Először a rendszer pontosító ablakát kéri, másodszor a beállításokat nyitja (legfeljebb kétszer szól).
+    var preciseAsked by remember { mutableStateOf(false) }; var preciseNags by remember { mutableIntStateOf(0) }
+    LaunchedEffect(permTick, dialog) {
+        if (dialog != null || !Perms.anyLocation(ctx) || Perms.fine(ctx) || preciseNags >= 2) return@LaunchedEffect
+        preciseNags++
+        toasts.add(ToastMsg("warning", "Csak hozzávetőleges a helyzeted", "A „Pontos hely” ki van kapcsolva, ezért a jelölőd akár több száz métert is tévedhet.",
+            "Pontosítás" to { if (preciseAsked) Perms.openSettings(ctx) else { preciseAsked = true; actions.requestLocation() } }, 12000))
+    }
+    LaunchedEffect(Unit) { g.toasts.collect { toasts.add(it) } }
+    LaunchedEffect(Unit) { g.shareRequests.collect { dev ->
+        val who = g.peers.state.value.people[dev]?.name ?: "Egy szobatársad"
+        if (g.engine.state.value.sharing) toasts.add(ToastMsg("info", "$who kérte a helyzetedet – a megosztás már be van kapcsolva."))
+        else toasts.add(ToastMsg("info", "$who szeretné látni, merre vagy", "Egy koppintással bekapcsolhatod a megosztást.", "Megosztás" to { g.engine.setPermissionGranted(Perms.anyLocation(ctx)); g.engine.setSharing(true) }, 15000))
+    } }
+    val askAddress = dialog == null && prefs.addressConsent == "ask" && !addressAskHidden && profile != null
+    LaunchedEffect(askAddress) { if (askAddress) { delay(30000); addressAskHidden = true } }
+
+    // ───────── Térkép-adatok, nyitási ugrás, megosztás-állapot ─────────
+    val remote = remember(net.people, colors) {
+        val coll = Collator.getInstance(Locale("hu"))
+        net.people.values.map { p -> colors[p.deviceId]?.let { p.copy(color = it) } ?: p }.sortedWith(compareBy<RemotePerson>({ !it.online }).thenComparator { a, b -> coll.compare(a.name, b.name) })
+    }
+    val mapPeople = remember(profile, selfTrack, remote, self.heading, self.battery, self.speed, selfColor, self.stoppedSince, meeting) {
+        buildList {
+            if (profile != null && selfTrack.isNotEmpty()) add(MapPerson(SELF, profile!!.name, profile!!.avatar, selfColor, selfTrack, true, self.heading, self.battery, self.stoppedSince, self.speed, meeting))
+            for (p in remote) if (p.sharing && p.points.isNotEmpty()) add(MapPerson(p.deviceId, p.name, p.avatar, p.color, p.points, false, p.heading, p.battery?.toInt(), p.stoppedSince, p.speed, p.meeting && p.online))
+        }
+    }
+    fun hasPosition(id: String) = mapPeople.any { it.id == id }
+    // Nyitási ugrás: előbb pontosít (acc ≤ 25 m, friss fix), csak utána ugrik rám, vagy a követett személyre. 8 mp után a hozzávetőleges
+    // fixre is odaugrik, de a pontosabb fixet még 25 mp-ig megvárja, és arra finomít. Érintésre / kapszulaválasztásra azonnal leáll.
+    val selfHas = hasPosition(SELF); val followHas = follow?.let { hasPosition(it.id) } == true
+    LaunchedEffect(openJump, clock, self.at, self.acc, selfHas, followHas, follow?.id) {
+        if (openJump == 0) return@LaunchedEffect
+        val now = System.currentTimeMillis(); val waited = now - openAt
+        val f = follow
+        if (f != null && f.id != SELF) {
+            if (followHas) { follow = FollowReq(f.id, f.request + 1); openJump = 0 } else if (waited > 8000) openJump = 0
+            return@LaunchedEffect
+        }
+        val at = self.at
+        if (!selfHas || at == null) { if (waited > 30_000) openJump = 0; return@LaunchedEffect }
+        val fresh = now - at < 10_000
+        val precise = self.acc?.let { it <= 25.0 } == true
+        fun jump() { if (f != null) { follow = FollowReq(SELF, f.request + 1) } else { focusReq = FocusReq(SELF, (focusReq?.n ?: 0) + 1) } }
+        when {
+            fresh && precise -> { jump(); openJump = 0 }
+            fresh && openJump == 1 && waited > 8000 -> { jump(); openJump = 2 }
+            openJump == 2 && waited > 25_000 -> openJump = 0
+        }
+    }
+    val onlineCount = remote.count { it.online }
+    val selfFresh = self.at?.let { clock - it < 15000 } ?: false
+    val sharingStatus = if (!self.sharing) "off" else if (self.error != null) "lost" else if (!selfFresh) "search" else "live"
+    fun askToShare(dev: String) {
+        val p = net.people[dev]
+        if (p?.online != true) { g.toast("info", "Ő most nincs online, ezért nem tudod megkérni."); return }
+        if (g.peers.requestShare(dev)) g.toast("success", "Kérés elküldve ${p.name} részére.")
+    }
+    fun toggleFollow(id: String) {
+        openJump = 0   // a felhasználó maga választott: a nyitási ugrás már nem írhatja felül
+        if (follow?.id == id) { follow = null; return }
+        if (!hasPosition(id)) {
+            if (id == SELF) {
+                if (self.error == "denied") dialog = DialogKind.PERMISSIONS
+                else { g.engine.setPermissionGranted(Perms.anyLocation(ctx)); g.engine.evaluate(); g.toast("info", "Újra keresem a helyzetedet. Ellenőrizd, hogy a telefon helymeghatározása be van-e kapcsolva.") }
+            } else toasts.add(ToastMsg("info", "${net.people[id]?.name ?: "Ő"} most nem osztja meg a helyzetét", null, "Kérés" to { askToShare(id) }))
+            return
+        }
+        follow = FollowReq(id, (follow?.request ?: 0) + 1)
+    }
+    fun setSharing(v: Boolean) {
+        if (v && !Perms.anyLocation(ctx)) { dialog = DialogKind.PERMISSIONS; return }
+        g.engine.setPermissionGranted(Perms.anyLocation(ctx)); g.engine.setSharing(v)
+        if (v && !Perms.notifications(ctx)) actions.requestNotifications()
+    }
+    fun toggleMeeting() {
+        if (meeting) { g.setMeeting(false); g.toast("info", "Kikapcsoltam: már nem kérhetnek utat hozzád."); return }
+        if (!self.sharing && !Perms.anyLocation(ctx)) { dialog = DialogKind.PERMISSIONS; return }
+        if (!self.sharing) setSharing(true)
+        g.setMeeting(true)
+        g.toast("success", "Bekapcsolva: a szobatársak a jelölődre koppintva útvonalat kapnak hozzád.")
+    }
+    fun toggleRecording(id: String) {
+        val act = g.recorder.activeFor(id)
+        if (act != null) { g.recorder.stop(act.id); fitReq = FitReq(act.id, (fitReq?.n ?: 0) + 1); return }
+        val name: String; val avatar: String?; val color: String
+        if (id == SELF) { val pr = profile ?: return; name = pr.name; avatar = pr.avatar; color = selfColor }
+        else { val rp = remote.firstOrNull { it.deviceId == id } ?: return; name = rp.name; avatar = rp.avatar; color = rp.color }
+        val cur = mapPeople.firstOrNull { it.id == id }?.points?.lastOrNull()
+        g.recorder.start(id, name, avatar, color, cur)
+        when {
+            id == SELF && !self.sharing -> g.toast("info", "Rögzítés elindult. Zárolt képernyőnél csak bekapcsolt megosztással megy tovább.")
+            id != SELF && cur == null -> g.toast("info", "$name most nem oszt meg helyzetet: a rögzítés az első pontnál kezdődik.")
+            else -> g.toast("success", "Rögzítés elindult: $name")
+        }
+    }
+    BackHandlerCompat(dialog, exitConfirm, { dialog = null; pendingJoin = null; onInviteDone() }, { exitConfirm = true })
+
+    // ───────── Elrendezés ─────────
+    val density = LocalDensity.current
+    Box(Modifier.fillMaxSize().background(pal.background)) {
+        // Elmosott háttér a térképablakon kívül (veil)
+        Box(Modifier.fillMaxSize()) {
+            BlurredBackdrop(cam, prefs.mapTheme == "dark", window, Modifier.fillMaxSize().then(if (android.os.Build.VERSION.SDK_INT >= 31) Modifier.blur(10.5.dp) else Modifier))
+            Box(Modifier.fillMaxSize().background(pal.veilColor.copy(alpha = .38f)))
+            Backdrop()                                   // az AudioPull háttere: három témaszínű fény + finom szemcse
+        }
+
+        val land = isLandscapeLayout(); val narrow = isNarrow()
+        val panelShape = RoundedCornerShape(28.dp)
+        val mapPanelBody: @Composable (Modifier) -> Unit = { mod ->
+            Box(mod.shadow(10.dp, panelShape, ambientColor = pal.shade.copy(.4f), spotColor = pal.shade.copy(.4f)).clip(panelShape).border(1.dp, pal.glassEdge, panelShape)
+                .onGloballyPositioned { c ->
+                    val pos = c.positionInRoot(); val root = c.findRootCoordinates().size
+                    window = intArrayOf(pos.x.toInt(), pos.y.toInt(), maxOf(0, root.width - pos.x.toInt() - c.size.width), maxOf(0, root.height - pos.y.toInt() - c.size.height))
+                }) {
+                LiveMap(mapPeople, follow, prefs.showTrails, prefs.trailIds, prefs.orientation, prefs.mapTheme == "dark", cam, { compassRot = it }, addressAllowed,
+                    { g.updatePrefs { it.copy(addressConsent = "yes") } }, recsShown, recActions, selectReq, fitReq, Modifier.fillMaxSize(), centerRef,
+                    focus = focusReq, onUserTouch = { openJump = 0 })
+                // belső árnyék-gyűrű
+                Box(Modifier.fillMaxSize().innerGlow(pal.shade.copy(alpha = .30f)).border(1.dp, pal.tint.copy(alpha = .06f), panelShape))
+
+                // Iránytű
+                Box(Modifier.align(Alignment.TopEnd).padding(top = 12.dp, end = 12.dp).size(44.dp).glass(shape = CircleShape).indicator(prefs.orientation == "heading").clip(CircleShape)
+                    .clickable {
+                        val next = if (prefs.orientation == "north") "heading" else "north"
+                        g.updatePrefs { it.copy(orientation = next) }
+                        if (next == "heading" && follow == null && hasPosition(SELF)) follow = FollowReq(SELF, (follow?.request ?: 0) + 1)
+                    }, contentAlignment = Alignment.Center) {
+                    Box(Modifier.rotate(compassRot)) {
+                        if (prefs.orientation == "heading") LIcon("navigation-2", size = 20.dp, tint = pal.primary) else Txt("N", size = 14f, weight = 700, display = true)
+                    }
+                }
+                // Téma
+                Box(Modifier.align(Alignment.TopEnd).padding(top = 64.dp, end = 12.dp).size(44.dp).glass(shape = CircleShape).clip(CircleShape)
+                    .clickable { g.updatePrefs { it.copy(mapTheme = if (it.mapTheme == "dark") "light" else "dark") } }, contentAlignment = Alignment.Center) {
+                    LIcon(if (prefs.mapTheme == "dark") "sun" else "moon", size = 16.dp) }
+
+                // Közlekedés
+                key(follow?.id ?: SELF) {
+                    val own = follow == null || follow?.id == SELF
+                    TransportControl(if (!own) net.people[follow!!.id]?.transport?.wire?.let { TransportMode.fromWire(it) } else self.transport, own, self.manualTransport != null, transportDemo,
+                        Modifier.align(Alignment.BottomStart).padding(bottom = 16.dp, start = 12.dp)) { mode -> g.engine.setManualTransport(mode) }
+                }
+                // Cím-kérdés
+                if (askAddress) Row(Modifier.align(Alignment.BottomStart).padding(bottom = 16.dp, start = 72.dp, end = 64.dp).fillMaxWidth().heightIn(min = 48.dp).glass(shape = CircleShape).padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {
+                    Txt("Cím megjelenítése?", Modifier.weight(1f), size = 12f, weight = 600, lineHeight = 15f)
+                    PPButton({ g.updatePrefs { it.copy(addressConsent = "no") } }, variant = Variant.Ghost, small = true) { BtnText("Nem", it, true) }
+                    PPButton({ g.updatePrefs { it.copy(addressConsent = "yes") } }, Modifier.indicator(true), variant = Variant.Ghost, small = true) { BtnText("Igen", pal.primary, true) }
+                }
+                // Mérés: jelölés egy koppintással (a célkereszt alatt nem látszik)
+                if (pickTarget == null) MeasureBar(Modifier.align(Alignment.TopStart).padding(top = 12.dp, start = 12.dp, end = 64.dp).fillMaxWidth())
+                // Térképes kijelölés (saját helyek)
+                pickTarget?.let { t -> PickOverlay({ pickTarget = null; dialog = DialogKind.SETTINGS; settingsView = "places" }) {
+                    val c = centerRef.value?.invoke()
+                    if (c != null) {
+                        val places = g.places.value
+                        g.savePlaces(places.map { p -> if (p.id != t.first) p else if (t.second == null) p.copy(spots = p.spots + newSpot(LatLng(c.latitude, c.longitude), "Pont ${p.spots.size + 1}"))
+                            else p.copy(spots = p.spots.map { s -> if (s.id == t.second) s.copy(lat = c.latitude, lng = c.longitude, bias = null, learnedAt = null, samples = 0) else s }) })
+                    } else g.toast("warning", "A térkép még nem áll készen.")
+                    pickTarget = null; dialog = DialogKind.SETTINGS; settingsView = "places"
+                } }
+            }
+        }
+        // A térképpanel mozgatható tartalom: állóról fekvőre váltva a LiveMap (és a MapView) nem épül újra, csak átkerül az új helyére,
+        // így forgatáskor nem tölti újra a térképet, csak elfordul a kép. A tartalom mindig a legfrissebb lambdát futtatja.
+        val mapPanelState = rememberUpdatedState(mapPanelBody)
+        val mapPanel = remember { movableContentOf<Modifier> { mod -> val body = mapPanelState.value; body(mod) } }
+        // Az emberek listája: ugyanaz a tartalom a vízszintes (álló) és a függőleges (fekvő) sávban
+        val railContent: LazyListScope.() -> Unit = {
+            if (profile != null) item { PersonCapsule("Én", profile!!.avatar, profile!!.name, selfColor, follow?.id == SELF,
+                if (selfFresh) "on" else if (self.error != null) "warn" else "wait", if (meeting) "Találj meg!" else if (self.at != null) kmh(self.speed) else "",
+                recording = SELF in recordingIds, onLongPress = { menuFor = SELF }) { toggleFollow(SELF) } }
+            items(remote, key = { it.deviceId }) { p ->
+                PersonCapsule(p.name, p.avatar, p.name, p.color, follow?.id == p.deviceId,
+                    if (!p.online) "warn" else if (!p.sharing) "off" else if (p.at != null && clock - p.at < 15000) "on" else "wait", personStatus(p, clock), recording = p.deviceId in recordingIds, onLongPress = { menuFor = p.deviceId }) { toggleFollow(p.deviceId) }
+            }
+            if (remote.isEmpty()) item { PersonCapsule("Meghívó", null, "+", "", false, "none", "Szoba", invite = true) { dialog = DialogKind.ROOMS } }
+        }
+        val onRooms = { dialog = DialogKind.ROOMS }
+        val onSettings = { settingsView = "main"; dialog = DialogKind.SETTINGS }
+        val insBottom = with(density) { WindowInsets.safeDrawing.getBottom(this).toDp() }
+
+        // Alcím a márkanév alatt (mint az AudioPull-ban: monospace, 12 sp, halvány)
+        val subtitle = if (onlineCount > 0) "$onlineCount online · végpontig titkosítva" else "Titkosított helymegosztás"
+        // Margók az AudioPull szerint: a biztonságos terület + oldalt 9 dp, fent 12 dp, a sorok között 12 dp
+        if (!land) Column(Modifier.fillMaxSize().windowInsetsPadding(SafeInsets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)).padding(top = 12.dp, start = 9.dp, end = 9.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            // ── Fejléc: márkanév + alcím, jobbra a megosztás kapszulája és a 44 dp-s üveggombok ──
+            Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // Márkanév: dupla koppintás = következő színtéma
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Brand()
+                    Txt(subtitle, size = 12f, color = pal.mutedForeground, mono = true, maxLines = 1)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (narrow) 6.dp else 8.dp)) {
+                    SharingControl(sharingStatus, narrow = narrow) { setSharing(!self.sharing) }
+                    HeaderButton("users", onlineCount > 0, onlineCount, narrow, onRooms)
+                    HeaderButton("settings-2", dialog == DialogKind.SETTINGS, 0, narrow, onSettings)
+                }
+            }
+            mapPanel(Modifier.weight(1f).fillMaxWidth())
+            // ── Személysáv (vízszintes) ──
+            Box(Modifier.fillMaxWidth().layout { m, c -> val p = m.measure(c.copy(maxWidth = c.maxWidth + 18.dp.roundToPx())); layout(c.maxWidth, p.height) { p.place(-9.dp.roundToPx(), 0) } }) {
+                val fade = Brush.horizontalGradient(0f to Color.Transparent, 0.05f to Color.Black, 0.95f to Color.Black, 1f to Color.Transparent)
+                LazyRow(Modifier.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent { drawContent(); drawRect(fade, blendMode = BlendMode.DstIn) },
+                    contentPadding = PaddingValues(start = 21.dp, end = 21.dp, top = 10.dp, bottom = maxOf(15.2.dp, insBottom + 8.dp)),
+                    horizontalArrangement = Arrangement.spacedBy(9.6.dp), content = railContent)
+            }
+        } else Row(Modifier.fillMaxSize().windowInsetsPadding(SafeInsets).padding(horizontal = 9.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            // ── Fekvő mód: bal oldalt a térkép, jobb oldalt egy kapszula széles kezelősáv ──
+            mapPanel(Modifier.weight(1f).fillMaxHeight())
+            Column(Modifier.width(176.dp).fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.fillMaxWidth().padding(start = 4.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Brand()
+                        Txt(subtitle, size = 12f, color = pal.mutedForeground, mono = true, maxLines = 1)
+                    }
+                    SharingControl(sharingStatus, landscape = true) { setSharing(!self.sharing) }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        HeaderButton("users", onlineCount > 0, onlineCount, false, onRooms, landscape = true, modifier = Modifier.weight(1f))
+                        HeaderButton("settings-2", dialog == DialogKind.SETTINGS, 0, false, onSettings, landscape = true, modifier = Modifier.weight(1f))
+                    }
+                }
+                LandscapeRail(railContent)
+            }
+        }
+
+        // ── Súgóbuborékok ──
+        if (profile != null && dialog == null && prefs.hint < HINTS.size) HintBubbles(prefs.hint, { g.updatePrefs { it.copy(hint = prefs.hint + 1) } }, { g.updatePrefs { it.copy(hint = HINTS.size) } }, { transportDemo = it })
+
+        // ── Értesítések (sonner, üveg) ──
+        ToastHost(toasts)
+
+        // ── Hosszú nyomás a kapszulán: rögzítés, „találjanak el hozzám”, út hozzá, mentett útvonalak ──
+        menuFor?.let { id ->
+            val mp = if (id == SELF) null else remote.firstOrNull { it.deviceId == id }
+            val pr = profile
+            if ((id == SELF && pr != null) || mp != null) {
+                Box(Modifier.fillMaxSize().background(pal.dialogBackdrop))
+                CapsuleMenu(name = if (id == SELF) pr!!.name else mp!!.name, avatar = if (id == SELF) pr!!.avatar else mp!!.avatar, color = if (id == SELF) selfColor else mp!!.color,
+                    isSelf = id == SELF, recording = id in recordingIds, meeting = meeting, personMeeting = mp?.let { it.meeting && it.online && it.sharing } == true,
+                    onRecord = { menuFor = null; toggleRecording(id) }, onMeeting = { menuFor = null; toggleMeeting() },
+                    onRouteToHim = { menuFor = null; follow = null; selectReq = SelectReq(id, (selectReq?.n ?: 0) + 1) },
+                    onSaved = { menuFor = null; dialog = DialogKind.TRACKS }, onDismiss = { menuFor = null })
+            }
+        }
+
+        // ── Ablakok ──
+        DialogHost(dialog, settingsView, { settingsView = it }, shareToken, { shareToken = it }, pendingJoin, { pendingJoin = it }, exitConfirm, { exitConfirm = it }, actions, permTick,
+            onDialog = { dialog = it }, onPick = { t -> pickTarget = t; dialog = null }, onResetHints = { g.updatePrefs { it.copy(hint = 0) }; dialog = null }, onInviteDone = onInviteDone, onExit = onExit, selfColor = selfColor,
+            selfTrackClear = { g.engine.clearTrack() },
+            onShowTrack = { id -> g.recorder.show(id); fitReq = FitReq(id, (fitReq?.n ?: 0) + 1); dialog = null })
+    }
+}
+
+@Composable
+private fun BackHandlerCompat(dialog: DialogKind?, exitConfirm: Boolean, closeDialog: () -> Unit, askExit: () -> Unit) {
+    androidx.activity.compose.BackHandler(enabled = dialog == null) { askExit() }
+}
+
+// ───────── Megosztás-kapcsoló (SharingControl) ─────────
+/**
+ * Dinamikus megosztás-kapszula a fejlécben. Állapotváltáskor kinyílik (ikon + felirat), ~2,8 mp múlva rugósan
+ * visszahúzódik ikonná; fekvő módban mindig nyitva. Bekapcsolt megosztásnál a kapszula alakját követő gyűrű pulzál
+ * a téma jelzőszínében (keresés: sárga, gyorsabb; nincs jel: piros, lassú), kikapcsolva nincs pulzálás.
+ */
+@Composable
+fun SharingControl(status: String, narrow: Boolean = false, landscape: Boolean = false, onToggle: () -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    LaunchedEffect(status) { expanded = true; delay(2800); expanded = false }
+    val open = expanded || landscape
+    val on = status != "off"
+    val label = when (status) { "off" -> "Megosztás ki"; "live" -> "Megosztás be"; "search" -> "Helyzet keresése…"; "lost" -> "Nincs jel"; else -> "" }
+    val target = when (status) { "live" -> pal.signal; "search" -> pal.warn; "lost" -> pal.destructive; else -> pal.mutedForeground }
+    val color by animateColorAsState(target, tween(400), label = "scc")
+    val bg by animateColorAsState(if (on) lerp(pal.glassBg, target, .18f) else pal.glassBg, tween(400), label = "scb")
+    val edge by animateColorAsState(if (on) target.copy(alpha = .45f) else pal.glassEdge, tween(400), label = "sce")
+    // Pulzálás: a gyűrű a kapszula szélétől 7 dp-ig tágul és elhalványul; az ütem az állapottól függ
+    val period = when (status) { "search" -> 1200; "lost" -> 2600; else -> 2000 }
+    val t = rememberInfiniteTransition(label = "sig")
+    val k by t.animateFloat(0f, 1f, infiniteRepeatable(tween(period, easing = LinearEasing)), label = "k")
+    val h = 44.dp
+    Row(Modifier.then(if (landscape) Modifier.fillMaxWidth() else Modifier).height(h)
+        .drawBehind {
+            if (!on) return@drawBehind
+            val e = FastOutSlowInEasing.transform((k / .8f).coerceAtMost(1f))
+            val spread = 7.dp.toPx() * e
+            val a = .5f * (1f - e)
+            if (a > .01f) drawRoundRect(color.copy(alpha = a), Offset(-spread, -spread), Size(size.width + 2 * spread, size.height + 2 * spread),
+                CornerRadius(size.height / 2 + spread), style = Stroke(2.dp.toPx()))
+        }
+        .clip(CircleShape).background(bg, CircleShape).border(1.dp, edge, CircleShape).press(onClick = onToggle)
+        .padding(horizontal = if (landscape) 14.dp else 13.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = if (landscape) Arrangement.Center else Arrangement.Start) {
+        AnimatedContent(on, transitionSpec = { (fadeIn(tween(180)) + scaleIn(tween(220), .6f)) togetherWith (fadeOut(tween(120)) + scaleOut(tween(120), .6f)) }, label = "sci") { live ->
+            LIcon(if (live) "pause" else "play", size = 18.dp, tint = color)
+        }
+        AnimatedVisibility(open, enter = fadeIn(tween(200, delayMillis = 80)) + expandHorizontally(spring(dampingRatio = .8f, stiffness = Spring.StiffnessMediumLow)),
+            exit = fadeOut(tween(120)) + shrinkHorizontally(spring(dampingRatio = .9f, stiffness = Spring.StiffnessMediumLow)), label = "scl") {
+            AnimatedContent(label, transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(120)) }, label = "sct") { text ->
+                Txt(text, size = 12f, color = color, maxLines = 1, mono = true,
+                    modifier = Modifier.padding(start = if (landscape) 8.dp else 6.dp).then(if (landscape || !narrow) Modifier else Modifier.widthIn(max = 96.dp)))
+            }
+        }
+    }
+}
+
+// ───────── Közlekedés (TransportControl) ─────────
+@Composable
+fun TransportControl(mode: TransportMode?, own: Boolean, manual: Boolean, demo: Boolean, modifier: Modifier, onSelect: (TransportMode?) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val current = mode ?: TransportMode.WALK
+    val expanded = (open && own) || demo
+    val w by animateDpAsState(if (expanded) 128.dp else 48.dp, tween(220), label = "tc")
+    fun icon(m: TransportMode) = when (m) { TransportMode.WALK -> "footprints"; TransportMode.BIKE -> "bike"; TransportMode.CAR -> "car" }
+    Row(modifier.width(w).height(48.dp).glass(shape = CircleShape).padding(3.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        if (!expanded) Box(Modifier.size(36.dp).clip(CircleShape).clickable { if (own) open = true }, contentAlignment = Alignment.Center) { LIcon(icon(current), size = 16.dp) }
+        else TransportMode.values().forEach { m ->
+            Box(Modifier.size(36.dp).clip(CircleShape).clickable { onSelect(if (manual && current == m) null else m); open = false }, contentAlignment = Alignment.Center) {
+                LIcon(icon(m), size = 16.dp, tint = if (current == m) pal.primary else pal.foreground) }
+        }
+    }
+}
+
+// ───────── Személykapszula ─────────
+@Composable
+fun PersonCapsule(name: String, avatar: String?, fallback: String, color: String, active: Boolean, dot: String, status: String, invite: Boolean = false,
+                  recording: Boolean = false, onLongPress: (() -> Unit)? = null, onClick: () -> Unit) {
+    var pressed by remember { mutableStateOf(false) }
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val c = if (color.startsWith("#")) parseColor(color) else pal.mutedForeground
+    val shape = CircleShape
+    Row(Modifier.width(176.dp).height(72.dp).scale(if (pressed) .97f else 1f)
+        .shadow(11.dp, shape, ambientColor = pal.shade.copy(.45f), spotColor = pal.shade.copy(.45f))
+        .clip(shape).background(pal.glassBg, shape).background(if (active) SignalGreen.copy(alpha = .12f) else Color.Transparent, shape).topHighlight(.08f)
+        .then(if (invite) Modifier.dashedBorder(pal.glassEdge) else Modifier.border(1.dp, if (active) SignalGreen.copy(alpha = .55f) else pal.glassEdge, shape))
+        .pointerInput(Unit) { detectTapGestures(onPress = { pressed = true; tryAwaitRelease(); pressed = false }, onTap = { onClick() },
+            onLongPress = { onLongPress?.let { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); it() } }) }
+        .padding(start = 8.dp, end = 14.dp, top = 5.dp, bottom = 5.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.6.dp)) {
+        Box {
+            CapsuleAvatar(fallback, avatar, c, 54.dp, plus = invite, glow = active)
+            // Piros pont: éppen rögzítjük az útvonalát
+            if (recording) Box(Modifier.align(Alignment.TopEnd).size(14.dp).background(Color(0xFFEF4444), CircleShape).border(2.dp, pal.glassStrong, CircleShape))
+        }
+        Column(Modifier.weight(1f), horizontalAlignment = Alignment.Start) {
+            Txt(name, size = 14f, weight = 600, maxLines = 1, modifier = Modifier.fillMaxWidth())
+            if (status.isNotEmpty()) Txt(status, size = 11f, color = pal.mutedForeground, maxLines = 1, modifier = Modifier.fillMaxWidth(), lineHeight = 16f)
+            if (dot != "none") StatusDot(dot, Modifier.padding(top = 4.dp))
+        }
+    }
+}
+
+@Composable
+fun CapsuleAvatar(name: String, avatar: String?, color: Color, size: androidx.compose.ui.unit.Dp, plus: Boolean = false, glow: Boolean = false) {
+    val bmp = remember(avatar) { decodeDataUrl(avatar) }
+    // aktív (követett) állapot: 2 px-es zöld gyűrű + derengés (a webes .capsule[data-state="on"] .capsule-avatar)
+    Box(Modifier.size(size).then(if (glow) Modifier.shadow(14.dp, CircleShape, ambientColor = pal.glow, spotColor = pal.glow).border(2.dp, SignalGreen.copy(alpha = .35f), CircleShape) else Modifier)) {
+        Box(Modifier.fillMaxSize().padding(if (glow) 2.dp else 0.dp).clip(CircleShape).background(pal.surfaceStrong, CircleShape)
+            .then(if (plus) Modifier.dashedBorder(pal.mutedForeground, 3.dp) else Modifier.border(3.dp, color, CircleShape)), contentAlignment = Alignment.Center) {
+            when {
+                plus -> LIcon("plus", size = 24.dp, tint = pal.mutedForeground)
+                bmp != null -> androidx.compose.foundation.Image(bmp.asImageBitmap(), null, Modifier.fillMaxSize().padding(3.dp).clip(CircleShape), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                else -> Txt((name.ifBlank { "?" }).take(1).uppercase(), size = 18.4f, weight = 600)
+            }
+        }
+    }
+}
+
+fun decodeDataUrl(url: String?): android.graphics.Bitmap? = runCatching {
+    val b = android.util.Base64.decode(url!!.substringAfter("base64,"), android.util.Base64.DEFAULT); android.graphics.BitmapFactory.decodeByteArray(b, 0, b.size)
+}.getOrNull()
+
+// ───────── Térképes pont-kijelölés (célkereszt) ─────────
+@Composable
+fun BoxScope.PickOverlay(onCancel: () -> Unit, onConfirm: () -> Unit) {
+    Box(Modifier.align(Alignment.Center).size(40.dp)) {
+        Box(Modifier.align(Alignment.Center).width(2.dp).fillMaxHeight().background(Color(0xFFEF4444)))
+        Box(Modifier.align(Alignment.Center).height(2.dp).fillMaxWidth().background(Color(0xFFEF4444)))
+        Box(Modifier.align(Alignment.Center).size(8.dp).background(Color(0xFFEF4444), CircleShape).border(1.dp, Color.White, CircleShape))
+    }
+    Row(Modifier.align(Alignment.TopCenter).padding(top = 8.dp, start = 12.dp, end = 12.dp).fillMaxWidth().glass(Radius2xl).padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Txt("Told a térképet úgy, hogy a célkereszt a valódi helyed legyen, majd koppints az „Ide” gombra.", Modifier.weight(1f), size = 12f, lineHeight = 16f)
+        TextBtn("Mégse", onCancel, variant = Variant.Outline, small = true); TextBtn("Ide", onConfirm, small = true)
+    }
+}
+
+// ───────── Személy-buborék (PersonBubble) ─────────
+@Composable
+fun PersonBubbleHost(person: MapPerson, self: MapPerson?, at: IntOffset, below: Boolean, addressAllowed: Boolean, onAllow: () -> Unit,
+                     route: RouteInfo? = null, roadBusy: Boolean = false, roadFailed: Boolean = false, onRoad: () -> Unit = {}) =
+    BubbleHost(person.id, at, below) { PersonBubble(person, self, addressAllowed, onAllow, route, roadBusy, roadFailed, onRoad) }
+
+/** Általános térképes felugró: a megadott képernyőpont fölött (vagy alatt) lebeg, a széleken a képernyőn belül marad. */
+@Composable
+fun BubbleHost(key: Any, at: IntOffset, below: Boolean, content: @Composable () -> Unit) {
+    // Megjelenés: a webes bubble-open (160 ms: fade + 8 px csúszás + 90% → 100% méret)
+    var shown by remember(key) { mutableStateOf(false) }
+    LaunchedEffect(key) { shown = true }
+    val k by animateFloatAsState(if (shown) 1f else 0f, tween(160, easing = LinearOutSlowInEasing), label = "bubble")
+    Box(Modifier.layout { m, c ->
+        val p = m.measure(c.copy(minWidth = 0, minHeight = 0, maxWidth = minOf(c.maxWidth - 16.dp.roundToPx(), 320.dp.roundToPx())))
+        val minX = 8.dp.roundToPx(); val maxX = c.maxWidth - 8.dp.roundToPx() - p.width
+        val x = (at.x - p.width / 2).coerceIn(minX, maxOf(minX, maxX))
+        val y = if (below) at.y + 32.dp.roundToPx() else at.y - 32.dp.roundToPx() - p.height
+        layout(c.maxWidth, c.maxHeight) { p.place(x, y) }
+    }) {
+        Box(Modifier.graphicsLayer {
+            alpha = k; val sc = .9f + .1f * k; scaleX = sc; scaleY = sc
+            translationY = (1f - k) * 8.dp.toPx() * (if (below) -1f else 1f)
+            transformOrigin = TransformOrigin(.5f, if (below) 0f else 1f)
+        }) { content() }
+    }
+}
+
+@Composable
+fun PersonBubble(person: MapPerson, self: MapPerson?, addressAllowed: Boolean, onAllow: () -> Unit,
+                 route: RouteInfo? = null, roadBusy: Boolean = false, roadFailed: Boolean = false, onRoad: () -> Unit = {}) {
+    val clock by rememberClock()
+    val last = person.points.lastOrNull(); val own = self?.points?.lastOrNull()
+    // Gyorsítótárból azonnal: újranyitáskor / ugyanott nincs villanás és felesleges kérés
+    var address by remember { mutableStateOf(last?.let { hu.ourplace.app.data.cachedAddress(it.lat, it.lng) }) }
+    var done by remember { mutableStateOf(address != null) }; var err by remember { mutableStateOf<String?>(null) }
+    var addrAt by remember { mutableStateOf<LatLng?>(last?.takeIf { address != null }?.let { LatLng(it.lat, it.lng) }) }
+    var lastQuery by remember { mutableStateOf<Triple<Double, Double, Long>?>(null) }
+    var failed by remember { mutableStateOf(false) }
+    val lastNow by rememberUpdatedState(last)
+    // Egyetlen, végig élő ciklus: a korábbi, másodpercenként újraindított effekt megszakította a futó lekérést, és a megszakítást hibaként
+    // kezelte („Cím nem elérhető”), miközben a cím épp megérkezett volna.
+    LaunchedEffect(addressAllowed) {
+        if (!addressAllowed) return@LaunchedEffect
+        while (true) {
+            val p = lastNow
+            if (p != null) {
+                val q = lastQuery; val now = System.currentTimeMillis()
+                val moved = q == null || distanceMeters(LatLng(q.first, q.second), LatLng(p.lat, p.lng)) >= 25
+                if ((moved || failed) && (q == null || now - q.third >= (if (failed) 5000 else 15000))) {
+                    lastQuery = Triple(p.lat, p.lng, now)
+                    try {
+                        val a = hu.ourplace.app.data.lookupAddress(p.lat, p.lng)
+                        failed = false; err = null; address = a; addrAt = LatLng(p.lat, p.lng); done = true
+                    } catch (e: kotlinx.coroutines.CancellationException) { throw e
+                    } catch (e: Exception) {
+                        // Átmeneti hibánál a közelről (≤150 m) származó korábbi cím marad látható; „nincs adat” esetén nem próbálkozunk újra ugyanott
+                        failed = e !is hu.ourplace.app.data.NoAddress; err = e.message ?: "hiba"; done = true
+                        val at = addrAt
+                        if (e is hu.ourplace.app.data.NoAddress || at == null || distanceMeters(at, LatLng(p.lat, p.lng)) > 150) address = null
+                    }
+                }
+            }
+            delay(1000)
+        }
+    }
+    val moving = person.stoppedSince == null && person.speed != null
+    val distance = if (!person.isSelf && own != null && last != null) distanceMeters(LatLng(own.lat, own.lng), LatLng(last.lat, last.lng)) else null
+    Column(Modifier.widthIn(min = 144.dp).glass(12.dp).padding(horizontal = 10.dp, vertical = 8.dp).then(if (addressAllowed) Modifier else Modifier.clickable(onClick = onAllow)), horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            LIcon("battery", size = 12.dp); Txt(person.battery?.let { "$it%" } ?: "–", size = 11f)
+            if (!person.isSelf) { Txt("·", size = 11f); Txt(if (distance == null) "–" else if (distance < 1000) "${Math.round(distance)} m" else "%.1f km".format(Locale.US, distance / 1000).replace('.', ','), size = 11f) }
+        }
+        if (addressAllowed) {
+            Txt(address?.title ?: if (done) "Cím nem elérhető${err?.let { " ($it)" } ?: ""}" else "Cím keresése…", size = 12f, weight = 600, maxLines = 1, align = TextAlign.Center, lineHeight = 16f, modifier = Modifier.padding(vertical = 3.dp))
+            address?.near?.let { Txt(it, size = 11f, color = pal.mutedForeground, align = TextAlign.Center) }
+        } else PPButton(onAllow, variant = Variant.Ghost, small = true, height = 24.dp) { LIcon("map-pin", size = 12.dp, tint = it); Spacer(Modifier.width(4.dp)); BtnText("Cím lekérése", it, true) }
+        // „Találjanak el hozzám”: a személy kéri, hogy rátaláljunk – a legrövidebb út hozzá az ő színével rajzolódik
+        if (person.meeting && !person.isSelf) {
+            val c = parseColor(person.color); val box = RoundedCornerShape(10.dp)
+            Column(Modifier.padding(top = 6.dp).fillMaxWidth().background(c.copy(alpha = .16f), box).border(1.dp, c.copy(alpha = .5f), box).padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) { LIcon("route", size = 12.dp, tint = c); Txt("Találj meg!", size = 11f, weight = 700, color = c) }
+                Txt(if (route == null) "Várom a helyzeteket…" else "${formatMeters(route.meters)} · ${if (route.road) "gyalog, úton" else "légvonalban"}", size = 12f, weight = 600, align = TextAlign.Center)
+                if (route != null && !route.road) {
+                    PPButton(onRoad, Modifier.padding(top = 4.dp), variant = Variant.Outline, small = true, height = 24.dp, enabled = !roadBusy) {
+                        LIcon("footprints", size = 12.dp, tint = it); Spacer(Modifier.width(4.dp)); BtnText(if (roadBusy) "Keresem…" else "Gyalogút", it, true) }
+                    Txt("Az útkereséshez a két pont egy külső szerverre kerül.", size = 10f, color = pal.mutedForeground, align = TextAlign.Center, lineHeight = 13f, modifier = Modifier.padding(top = 3.dp))
+                }
+                if (roadFailed) Txt("Az útvonal most nem érhető el.", size = 10f, color = pal.mutedForeground, align = TextAlign.Center)
+            }
+        }
+        Txt(stopLabel(person.stoppedSince, clock, moving), size = 11f, color = pal.mutedForeground)
+    }
+}
+
+// ───────── Súgóbuborékok (kompakt, üveges, nyíllal) ─────────
+data class Hint(val text: String, val place: String)
+val HINTS = listOf(
+    Hint("Egy koppintás: megosztás be/ki. Leállítva kíméli az akkut.", "share"),
+    Hint("Közlekedési mód: magától vált, rábökve te is választhatsz.", "transport"),
+    Hint("Cím: csak a megnyitott jelölő helye megy a címkeresőhöz. A Beállításokban kapcsolható.", "address"),
+    Hint("Koppints egy jelölőre: akku, távolság, cím, mióta áll.", "marker"),
+    Hint("Koppints egy személyre a követéshez. Ha nem oszt meg, innen kérheted.", "rail"),
+    Hint("Megosztáskérésnél felül üzenet jön – a „Megosztás” gombbal azonnal bekapcsolod.", "share"),
+)
+
+@Composable
+fun BoxScope.HintBubbles(step: Int, onNext: () -> Unit, onSkip: () -> Unit, onDemo: (Boolean) -> Unit) {
+    val hint = HINTS.getOrNull(step) ?: return
+    LaunchedEffect(hint.place == "transport") {
+        if (hint.place != "transport") return@LaunchedEffect
+        try { while (true) { delay(750); onDemo(true); delay(1000); onDemo(false) } } finally { onDemo(false) }
+    }
+    val land = isLandscapeLayout()
+    val cfg = LocalConfiguration.current
+    val d = LocalDensity.current
+    val ld = androidx.compose.ui.unit.LayoutDirection.Ltr
+    val insT = with(d) { WindowInsets.safeDrawing.getTop(this).toDp() }; val insB = with(d) { WindowInsets.safeDrawing.getBottom(this).toDp() }
+    val insL = with(d) { WindowInsets.safeDrawing.getLeft(this, ld).toDp() }; val insR = with(d) { WindowInsets.safeDrawing.getRight(this, ld).toDp() }
+    val mT = maxOf(8.dp, insT); val mB = maxOf(8.dp, insB); val mL = maxOf(8.dp, insL); val mR = maxOf(8.dp, insR)
+    // Elhelyezés és nyíl a webes .hint-* szabályok szerint (álló és fekvő elrendezésben)
+    val place = hint.place
+    val align: Alignment; val pad: PaddingValues
+    var arrowAlign = Alignment.TopStart; var arrowX = 0.dp; var arrowY = 0.dp; var arrowDeg = 45f
+    when {
+        // a kapszula a fejléc jobb oldalán, a két 44 dp-s gomb előtt: a nyíl a közepére mutat
+        !land && place == "share" -> { align = Alignment.TopEnd; pad = PaddingValues(end = 16.dp, top = insT + 70.dp); arrowAlign = Alignment.TopEnd; arrowX = (-113).dp; arrowY = (-6.4).dp; arrowDeg = 45f }
+        !land && place == "transport" -> { align = Alignment.BottomStart; pad = PaddingValues(start = 16.dp, bottom = 168.dp); arrowAlign = Alignment.BottomStart; arrowX = 25.6.dp; arrowY = 6.4.dp; arrowDeg = 225f }
+        !land && place == "rail" -> { align = Alignment.BottomStart; pad = PaddingValues(start = 16.dp, bottom = 120.dp); arrowAlign = Alignment.BottomStart; arrowX = 32.dp; arrowY = 6.4.dp; arrowDeg = 225f }
+        !land && place == "address" -> { align = Alignment.BottomCenter; pad = PaddingValues(bottom = 128.dp); arrowAlign = Alignment.BottomCenter; arrowY = 6.4.dp; arrowDeg = 225f }
+        !land -> { align = Alignment.TopCenter; pad = PaddingValues(top = (cfg.screenHeightDp * 0.4f).dp); arrowAlign = Alignment.BottomCenter; arrowY = 6.4.dp; arrowDeg = 225f }
+        place == "share" -> { align = Alignment.TopEnd; pad = PaddingValues(top = mT + 4.dp, end = mR + 176.dp + 14.4.dp); arrowAlign = Alignment.TopEnd; arrowX = 6.4.dp; arrowY = 16.dp; arrowDeg = 135f }
+        place == "transport" -> { align = Alignment.BottomStart; pad = PaddingValues(start = mL + 12.dp, bottom = mB + 73.6.dp); arrowAlign = Alignment.BottomStart; arrowX = 25.6.dp; arrowY = 6.4.dp; arrowDeg = 225f }
+        place == "rail" -> { align = Alignment.BottomEnd; pad = PaddingValues(end = mR + 176.dp + 14.4.dp, bottom = mB + 16.dp); arrowAlign = Alignment.BottomEnd; arrowX = 6.4.dp; arrowY = (-38.4).dp; arrowDeg = 135f }
+        place == "address" -> { align = Alignment.BottomCenter; pad = PaddingValues(end = 192.dp, bottom = mB + 73.6.dp); arrowAlign = Alignment.BottomCenter; arrowY = 6.4.dp; arrowDeg = 225f }
+        else -> { align = Alignment.TopCenter; pad = PaddingValues(top = (cfg.screenHeightDp * 0.4f).dp, end = 192.dp); arrowAlign = Alignment.BottomCenter; arrowY = 6.4.dp; arrowDeg = 225f }
+    }
+    val shape = RoundedCornerShape(16.dp)
+    val maxW = minOf(240f, cfg.screenWidthDp - 32f).dp
+    Box(Modifier.align(align).padding(pad).widthIn(max = maxW)) {
+        AnimatedContent(step, transitionSpec = { (fadeIn(tween(260)) + scaleIn(tween(260), 0.98f)) togetherWith fadeOut(tween(120)) using SizeTransform(clip = false) { _, _ -> harmonika() } }, label = "hint") { st ->
+            val h = HINTS[st]
+            Box {
+                Column(Modifier.shadow(10.dp, shape).clip(shape).background(pal.glassStrong, shape).topHighlight(.08f).border(1.dp, pal.glassEdge, shape).padding(horizontal = 12.8.dp, vertical = 10.4.dp)) {
+                    Txt(h.text, size = 12f, lineHeight = 16.5f)
+                    Row(Modifier.padding(top = 8.dp).fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Txt("Kihagyás", size = 11f, color = pal.mutedForeground, underline = true, modifier = Modifier.clickable(onClick = onSkip))
+                        Box(Modifier.clip(CircleShape).background(pal.primary, CircleShape).clickable(onClick = onNext).padding(horizontal = 11.2.dp, vertical = 4.dp)) {
+                            Txt(if (st + 1 < HINTS.size) "Tovább ${st + 1}/${HINTS.size}" else "Értem", size = 11.5f, weight = 600, color = pal.primaryForeground) }
+                    }
+                }
+                // Nyíl: 0,7 rem-es elforgatott négyzet, csak két éle kerettel (a webes ::before)
+                val edge = pal.glassEdge; val fillC = pal.glassStrong
+                Box(Modifier.align(arrowAlign).offset(arrowX, arrowY).size(11.2.dp).rotate(arrowDeg).drawBehind {
+                    drawRect(fillC)
+                    drawLine(edge, Offset(0f, 0f), Offset(size.width, 0f), 1.dp.toPx()); drawLine(edge, Offset(0f, 0f), Offset(0f, size.height), 1.dp.toPx())
+                })
+            }
+        }
+    }
+}
+
+// ───────── Értesítések (glass-toast) ─────────
+@Composable
+fun BoxScope.ToastHost(toasts: androidx.compose.runtime.snapshots.SnapshotStateList<ToastMsg>) {
+    Column(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        toasts.takeLast(3).forEach { t ->
+            key(t) {
+                LaunchedEffect(Unit) { delay(t.ms); toasts.remove(t) }
+                val shape = RoundedCornerShape(20.dp)
+                Row(Modifier.fillMaxWidth().shadow(14.dp, shape).clip(shape).background(pal.glassStrong, shape).border(1.dp, pal.glassEdge, shape).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) { Txt(t.text, size = 13f, weight = 500, lineHeight = 18f); t.description?.let { Txt(it, size = 13f, color = pal.mutedForeground, lineHeight = 18f) } }
+                    t.action?.let { (label, act) -> Box(Modifier.padding(start = 8.dp).clip(RoundedCornerShape(6.dp)).background(pal.primary).clickable { act(); toasts.remove(t) }.padding(horizontal = 8.dp, vertical = 4.dp)) {
+                        Txt(label, size = 12f, weight = 500, color = pal.primaryForeground) } }
+                }
+            }
+        }
+    }
+}

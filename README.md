@@ -1,1 +1,151 @@
-# OurPlace
+# OurPlace 3.0.0
+
+Szerver nélküli, végponttól végpontig titkosított helymegosztás: **Android** (Kotlin, Jetpack Compose) és **iOS** (Swift, SwiftUI). Nincs fiók, nincs WebView, nincs Node.
+
+A verziószám egy helyen van: a `.github/workflows/app-build.yml` `APP_VERSION` értéke (Android `versionName`, iOS `MARKETING_VERSION`, kiadás címe).
+
+```
+android/   Gradle projekt (Kotlin DSL) – nyisd meg Android Studióval
+ios/       XcodeGen projekt (project.yml) – `cd ios && xcodegen generate`
+```
+
+## Állapot
+
+Az Android-változat a GitHub Actions-ben épül és telefonon használatban van. Az iOS-változat kevésbé tesztelt, valós eszközön ellenőrizendő.
+
+## P2P protokoll
+
+Saját protokoll, Android és iOS egymással azonos (a régi Capacitor/trystero klienssel nem kompatibilis):
+
+- jelzés: nyilvános **Nostr-relék** (`wss://relay.damus.io`, `nos.lol`, `relay.primal.net` – `-PnostrRelays=…`-szal cserélhető), ephemeral esemény `kind 29333`, címke `["x", topicHash]`, BIP‑340 aláírással;
+- `topicHash = SHA‑256("ourplace/v1/topic/" + token)`, titkosítás: AES‑256‑GCM, kulcs `SHA‑256("ourplace/v1/key/" + token)`, tartalom `base64url(nonce‖ct‖tag)` – a relék csak ezt látják;
+- kapcsolat: WebRTC adatcsatorna (`"pp"`), STUN Cloudflare/Nextcloud (nem Google), opcionális TURN (`-PturnUrls=…` Androidon, `Info.plist` `TURN_*` iOS-en); a kisebb azonosítójú fél ajánlatot tesz;
+- üzenetek: `{"a":"hello|loc|ctrl|ask|meet","d":…}`, a beérkező adatot a `PeerMessages.kt` / `Messages.swift` validálja;
+- helyzet csak azonosított (hello-t küldött), nem kizárt társnak megy; kizáráskor a kapcsolat bomlik.
+
+A szobakódok/QR-formátum (`TOKEN` vagy `TOKEN.gazdaKulcs`) és a `#szoba=…&nev=…&szin=…&gazda=…` link-formátum a régi appéval azonos.
+
+**Ismert korlát:** a kizárt tag ismeri a szobakódot, ezért új eszközazonosítóval (pl. adattörlés után) újra csatlakozhat, és a `deviceId` nincs kriptográfiailag hitelesítve (egy szobatag kiadhatja magát másnak). Valódi visszavonáshoz szobakód-csere (gazda által aláírt „rekey”), a megszemélyesítés ellen eszközkulccsal aláírt `hello` kell – mindkettő protokoll-bővítés, mindkét platformon egyszerre.
+
+## Paritás
+
+| Funkció | Android | iOS |
+|---|---|---|
+| Drift-szűrő (`DriftFilter`), saját helyek (tanulás/korrekció) | ✅ | ✅ |
+| „Találjanak el hozzám”, útvonal-rögzítés, gyalogút, offline térkép | ✅ | ❌ (még nincs portolva) |
+| OTA-frissítés | ✅ | ❌ (a platform nem engedi) |
+| Közlekedési mód, hibrid irány, energiagazdálkodás, nyomvonal | ✅ | ✅ |
+| Szobák: létrehozás/csatlakozás/QR/kód/link, szín, törlés, kilépés | ✅ | ✅ |
+| Gazdai aláírt `close`/`kick` (ECDSA P‑256, P1363 – a régivel azonos formátum) | ✅ | ✅ |
+| Megosztáskérés + értesítés | ✅ | ✅ |
+| Háttérben futás | Előtér-szolgáltatás (location), wake lock, „Leállítás/Kilépés” akció | Háttérbeli helymód (`UIBackgroundModes`) |
+| Iránytű, járás-jelzés, akkumulátor | ✅ | ✅ |
+| Cím lekérés (beleegyezéssel) | ✅ | ✅ |
+| Térkép | MapLibre Native | MapLibre Native |
+| Privát kulcs tárolása | alkalmazás-privát tároló (PKCS#8) | Keychain |
+
+
+## Érzékelők és hálózat (Android)
+
+| Forrás | Mire használjuk | Engedély |
+|---|---|---|
+| **Iránytű** (forgatásvektor) | A kijelző-forgatáshoz igazítva (fekvő módban is jó), **mágneses elhajlással valódi északra korrigálva**; ha nincs forgatásvektor, gyorsulásmérő + mágnesesmező tartalék | – |
+| **Gyorsulásmérő** | Járásminta (RMS + lépésütem) → `stepping` a drift-szűrőnek; **fizikai mozdulatlanság** (nem mozog a telefon → nem ritkítunk tévesen, a GPS-zaj nem mozgás) | – |
+| **Lépésérzékelő** | Független, kis fogyasztású lépésbizonyíték (2,5 mp-es ablak) a gyorsulásmérős járás mellé | ACTIVITY_RECOGNITION |
+| **Jelentős mozgás** (hardveres trigger) | Ritkított (3–5 mp) GPS-ből azonnal vissza 1 mp-re | – |
+| **Wi-Fi ↔ mobiladat** | Hálózatváltásnál / visszatérésnél azonnali P2P újracsatlakozás és újraközlés (`peers.wake()`) | ACCESS_NETWORK_STATE |
+| **Wi-Fi hozzáférési pontok, mobilcellák, közeli Bluetooth LE eszközök** | Környezeti ujjlenyomat: ha legalább két csatorna érdemben megváltozik → mozgásjel (az energia-ütemezést gyorsítja). Az azonosítók eszközön belüli, sózott, rövid életű hash-ek. Kivétel: a Saját helyek Wi-Fi-felismerése (lásd lent), ahol a tanított minta állandó sóval hash-elve, a telefonon tárolódik | helyengedély, BLUETOOTH_SCAN (Android 12+) |
+| **Helyszolgáltató** | Fused (GPS + Wi-Fi + cella); **Google Play szolgáltatások nélkül** a platform GPS/hálózati szolgáltatójára vált; szimulált fixek eldobása; Doppler nélküli 0 sebesség = ismeretlen; forrásonkénti időbélyeg; 10 mp-es fix-hiánynál újrapróbálkozás | helyengedély |
+
+A drift-szűrő (`DriftFilter.kt` / `DriftFilter.swift`) a két platformon szinkronban van (haladó járás-ablak, Doppler nélküli távoli klaszter, 1,4 m/s hamis Doppler elleni védelem).
+
+Az új engedélyek az Engedélyek panelen külön sorként jelennek meg („Mozgásérzékelés”, „Közeli eszközök”); egyik sem kötelező, hiányukban az app a korábbi módon működik.
+
+**iOS:** a hálózatváltás (`NWPathMonitor`) be van kötve; a CoreMotion (lépésszámláló/aktivitás) még hátravan.
+
+## Ami nincs portolva
+
+- **Napló/debug nézet** és a hibakereső réteg a térképen.
+- A térképen a jelölők **monogramot** mutatnak (a profilkép a sávban és a listákban látszik).
+- Meghívó-link: `ourplace://join/#szoba=…` nyitja az appot; https-linkhez saját domain + Android App Link / iOS Universal Link kell.
+
+## Korlátok (platform)
+
+- **iOS** nem tart előtér-szolgáltatást: a háttérbeli helymód tartja életben a folyamatot; a WebRTC-kapcsolat háttérben így is megszakadhat – valós eszközön tesztelendő. A 1 mp/3 mp/5 mp GPS-intervallum iOS-en `desiredAccuracy` + `distanceFilter` közelítés.
+- **Android 12+**: előtér-szolgáltatás csak látható alkalmazásból indítható → a megosztás-kapcsoló érintése indítja.
+- Nincs push: megosztáskérés-értesítés csak futó alkalmazásnál érkezik (nincs szerver – ez a régi appra is igaz volt).
+
+## GitHub Actions: APK + IPA, kiadással
+
+Indítás: minden `main`-re érkező commit után magától (vagy Actions → „OurPlace build” → Run workflow):
+
+- **verzió**: `APP_VERSION` (most 3.0.0) + build-szám (versionCode); **dátumjelző** (budapesti idő) a fájlnevekben: `ourplace-2026-12-09_1530.apk/.ipa`;
+- **Android**: saját OurPlace-aláírókulcs a `signing` ágon, mint a RepoPush-ban (alias `ourplace`). Az első futás egyszer legenerálja, AES-256-tal titkosítva a `signing` ágra teszi, a jelszót pedig az `ANDROID_KEYSTORE_PASSWORD` secretből veszi, vagy ha az nincs, mellé teszi (`keystore.pass`). Minden további futás ugyanezt tölti vissza. Utána `apksigner verify` + a tanúsítvány összevetése a kulccsal. **A `signing` ágat ne töröld**: új kulccsal aláírt APK nem települ a meglévő fölé;
+- **iOS**: aláíratlan `.ipa` (Sideloadly/AltStore írja alá a saját Apple ID-ddel), mint eddig;
+- **kiadás** (Releases): cím `OurPlace 3.0.0 (#versionCode)`, címke `v3.0.0-<dátum>-<versionCode>` + `ourplace-release.json`; csak sikeres Android build után készül.
+- Opcionális titkok: `TURN_URLS`, `TURN_USERNAME`, `TURN_CREDENTIAL`.
+
+**versionCode**: = futás sorszáma (+ `VERSION_CODE_OFFSET`, Settings → Variables, ha valaha kell). Az OTA csak nagyobb versionCode-ra frissít.
+
+## OTA (megmaradt, Android)
+
+Az app a `GITHUB_REPOSITORY` kiadásai közül a legújabbat nézi (`/releases/latest`), a címke végéről olvassa a versionCode-ot, és ha újabb, felajánlja a frissítést: letöltés folyamatjelzővel → rendszer-telepítő (FileProvider). Ellenőrzés: induláskor, előtérbe lépéskor (legfeljebb 10 percenként) és kézzel (Beállítások → Általános → Frissítés). Csak `https://github.com/.../releases/download/.../*.apk` URL fogadható el; ha a letöltés elbukik, a böngésző veszi át. iOS-en nincs önfrissítés (a platform nem engedi) – ott új `.ipa`-t kell telepíteni.
+
+## Felület: az eredeti („Signal”) design átvétele
+
+A natív UI az eredeti (webes) app felülete alapján készült, nem szabad értelmezésben:
+
+- **Színek**: a `styles.css` oklch-tokenjei sRGB-re átszámítva (`Palette.kt` / `Palette.swift`), sötét és világos téma (a térkép-téma az egész felületet váltja). Újragenerálás: a tokenek a `scripts`-ben nincsenek, a fájlok a forrás értékeiből készültek.
+- **Betűk**: Androidon a rendszer betűje + monospace a márkanévhez, alcímekhez és számokhoz (mint az AudioPull-ban); iOS-en DM Sans (törzs) + Space Grotesk (cím). **Ikonok**: ugyanaz a Lucide-készlet és verzió, mint a lucide-react-ben. Mindkettőt a `scripts/fetch-assets.py` tölti le (a CI minden build előtt lefuttatja; helyben: `python3 scripts/fetch-assets.py`). Letöltés nélkül a felület rendszerbetűvel és ikonok nélkül indul.
+- **Elrendezés**: üveges fejléc („OurPlace”, megosztás-kapcsoló, szobák jelvénnyel, beállítások) → lekerekített (28) térképablak, amelyen kívül a térkép **elmosva** látszik (veil) → iránytű és téma gomb jobbra fent, közlekedés-választó és címkérdés lent → személykapszulák (176×72) a sávban, szélein elhalványulva.
+- **Térkép**: ugyanaz a stílus (OpenFreeMap dark) a webes `applyMapContrast` átszínezésével (víz, épületek, parkok, utak, feliratok +25%); avatár-jelölők, haladási irány nyíl, pulzáló saját jelölő, glow-os nyomvonal; a webes követés-logika (kézi mozgatás után 4 mp-re visszaáll, északra simítás, irány szerinti forgatás); személy-buborék (akku, távolság, cím, mióta áll).
+- **Ablakok**: középre igazított üveg-ablakok (Üdvözlő, Engedélyek, Csatlakozás, Megosztás-QR lekerekített kóddal, Szobák, Beállítások → Útvonalak / Saját helyek), az eredeti szövegekkel; a szoba-sorok és szakaszok **harmónikaként** (240 ms) nyílnak, a nézetváltás és az ablak magassága lágyan igazodik.
+- **Súgóbuborékok**: az eredeti üveges stílus, rövidített, egymondatos szöveggel; a közlekedés-buboréknál a mini-demó is megvan.
+- **Értesítések**: üveg-toast (akciógombbal, pl. „Megosztás”, „Kérés”).
+
+**Eltérések** (őszintén): Androidon a valódi háttér-elmosás Android 12-től működik (régebbin csak árnyalás); a „hibakereső réteg” és a naplóküldés nincs portolva; a térképes jelölők betűtípusa a rendszer betűje; iOS-en a blur a rendszer `UIBlurEffect`-je (nem azonos sugár).
+
+## Név: OurPlace
+
+Az app minden szinten **OurPlace** (korábban Private Place): `applicationId` / Kotlin-csomag / iOS bundle ID `hu.ourplace.app`, saját aláírókulcs (`signing` ág), meghívó-link `ourplace://`, titkosítási címkék `ourplace/v1/…`, név, fejléc, ikon, fájlnevek, kiadáscím, iOS-projekt (`ios/OurPlace`). Új appként települ a régi Private Place mellé; a két app szobái nem látják egymást (más titkosítási címke), ezért mindenkinek az OurPlace-re kell váltania.
+
+**Ikon:** teli, témaszínű, középen lyukas helyjelölő, alacsonyabb csúccsal (`res/drawable/pp_fg_*.xml`, `ic_stat.xml`, iOS: `AppIcon`).
+
+
+
+A felület az AudioPull (RepoPush) designját követi: mélyszürke háttér (#0C1014) három lágy, témaszínű háttérfénnyel és finom szemcsével, matt üvegkártyák, 16 / 24 dp-s lekerekítés, lenyomásra összehúzódó gombok rezgéssel, valódi háttér-elmosás az ablakok mögött (Android 12+). Fejléc: nagy, monospace **PrivatePlace** márkanév jellel, alatta monospace alcím (12 sp), jobbra a megosztás-kapszula és 44 dp-s üveggombok. Margók: a biztonságos terület + oldalt 9 dp, fent 12 dp, a sorok között 12 dp.
+
+A fejlécben lévő **OurPlace** névre duplán koppintva a színtémák sorra váltanak (alap zöld, korall, égkék, nap, ibolya). A téma a kiemelő színt (gombok, kijelölés, saját jelölő, megosztás-kapszula), a háttérfényeket és a márkajelet cseréli; a sötét / világos alapot továbbra is a térkép nap / hold gombja adja. Az indítóikon a témát követi (témánként egy activity-alias; a váltás az app háttérbe kerülésekor történik). Színek: `ui/Palette.kt` (`ThemeId`), ikonok: `res/drawable/pp_fg_*.xml`.
+
+## OTA-frissítés: letöltve megmarad
+
+A letöltött APK az app saját tárhelyén (`files/updates`, nem a gyorsítótárban) marad, amíg az új verzió fel nem kerül. Ha a frissítést „Később”-re halasztod, vagy a telepítés megszakad, a következő megnyitáskor újra letöltés nélkül felajánlja („Frissítés letöltve – Telepítés / Később”). A megszakadt letöltés folytatódik; telepítés előtt ellenőrzi, hogy a csomagban a várt verziószám van.
+
+## Saját helyek: Wi-Fi-felismerés (Android)
+
+Bent a GPS 10–25 m-t téved, és a falak miatt egy irányba húz – gyakran a szomszéd felé. A Saját helyek egy pontján a **Wi-Fi tanítása itt** gomb elmenti a látható hálózatok mintáját (melyik hálózat milyen erős). Ha a telefon később ezt a mintát látja, a megjelenített (és a társaknak küldött) pont a kijelölt ponton marad, bármit mond a GPS.
+
+- **Szobánként**: a ház túlsó felén más a minta, ott külön pontot érdemes tanítani (a felismerés a legjobban egyező pontra tesz). 2–3 tanítás pár perc különbséggel pontosítja a mintát.
+- **Szomszéd**: ugyanazok a hálózatok ott 20–30 dBm-mel máshogy látszanak, ezért nem ismeri fel (a pontszám az erős jeleket súlyozza).
+- **Séta**: ha lépéseket érzékel és a szűrő mozgást lát, nem rögzít – a kimenet a házból látszik. Ha a GPS a hely sugarán túl még 60 m-nél messzebb mutat, szintén nem.
+- **Háttérben** az Android ritkán keres Wi-Fi-t; 3 percnél régebbi felmérés nem számít, ilyenkor a GPS dönt.
+- **Adatvédelem**: a hálózatok azonosítója telepítésenként sózott hash, csak a telefonon tárolódik; a megosztott mérésben újra-hash-elve szerepel.
+- Logika és küszöbök: `domain/WifiPlaces.kt`.
+
+## Mérés (a helymeghatározás hangolásához)
+
+1. **Rögzítés a telefonon:** Beállítások → *Mérés rögzítése* → Indítás. A térkép tetején megjelenő sávon jelöld, mit csinálsz: *Bent állok*, *Kint állok*, *Sétálok*, *Járműben*, *Egyéb*. A felvétel a drift-szűrő minden bemenetét tartalmazza (nyers fixek, lépés- és mozdulatlanság-jelzés, iránytű, GPS-intervallum, műholdak száma és jelerőssége), és a szűrő tiszta indulásával kezdődik, így pontosan visszajátszható. Csak a telefonon tárolódik.
+2. **Megosztás:** Beállítások → Mérés → megosztás ikon. **Anonimizált** másolat megy ki: a hely egy véletlen pontra, az idő véletlen napokkal tolódik el; a méterben mért geometria pontosan megmarad, ezért a szűrő ugyanúgy viselkedik rajta.
+
+## Build
+
+```bash
+# Android
+cd android && gradle wrapper && ./gradlew :app:assembleDebug
+# opcionális: -PturnUrls=turn:host:3478 -PturnUsername=… -PturnCredential=… -PnostrRelays=wss://a,wss://b
+
+# iOS
+brew install xcodegen && cd ios && xcodegen generate && open OurPlace.xcodeproj
+```
+
+Mélyebb architektúra-részletek: `ARCHITECTURE.md`.

@@ -1,0 +1,514 @@
+// ══════════════════════════════════════════════════════════════════════════════
+// LiveMap.kt — Élő térkép
+//
+// MapLibre térkép: jelölők, nyomvonalak, rögzített útvonalak, gyalogút, követő kamera, elmosott háttér, téma
+// szerinti színezés.
+//
+// Részei:
+//   • Kérés-típusok és állandók
+//   • Térképszínek, applyMapContrast
+//   • rememberMapView / BlurredBackdrop
+//   • MState – jelölő-állapot
+//   • LiveMap
+// ══════════════════════════════════════════════════════════════════════════════
+
+package hu.ourplace.app.ui
+
+import android.content.Context
+import android.graphics.*
+import android.os.Build
+import android.view.MotionEvent
+import androidx.compose.foundation.layout.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import hu.ourplace.app.OurPlaceApp
+import hu.ourplace.app.data.lookupFootRoute
+import hu.ourplace.app.domain.*
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
+import org.maplibre.android.MapLibre
+import org.maplibre.android.camera.CameraPosition
+import org.maplibre.android.camera.CameraUpdateFactory
+import org.maplibre.android.geometry.LatLng as MLatLng
+import org.maplibre.android.maps.MapLibreMap
+import org.maplibre.android.maps.MapLibreMapOptions
+import org.maplibre.android.maps.MapView
+import org.maplibre.android.maps.Style
+import org.maplibre.android.style.expressions.Expression
+import org.maplibre.android.style.expressions.Expression.get
+import org.maplibre.android.style.layers.*
+import org.maplibre.android.style.layers.PropertyFactory.*
+import org.maplibre.android.style.sources.GeoJsonSource
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+// ───────── Kérés-típusok és állandók ─────────
+data class MapPerson(
+    val id: String, val name: String, val avatar: String?, val color: String, val points: List<TrackPoint>, val isSelf: Boolean = false,
+    val heading: Double? = null, val battery: Int? = null, val stoppedSince: Long? = null, val speed: Double? = null,
+    val meeting: Boolean = false,   // „Találjanak el hozzám” be van kapcsolva nála
+)
+class FollowReq(val id: String, val request: Int)
+/** Egyszeri odaugrás egy személyre (követés nélkül): ugyanaz a lágy kameramozgás, mint a követésnél, de utána nem követ. */
+class FocusReq(val id: String, val n: Int)
+/** Az úthálózaton számolt gyalogút (csak a felhasználó kérésére töltődik le). */
+private class RoadRoute(val forId: String, val from: LatLng, val to: LatLng, val coords: List<LatLng>, val meters: Double, val at: Long)
+/** A térképablak kamerája: a háttérben lévő elmosott (zárt) térkép ezt követi. */
+class SharedCamera { var lat by mutableDoubleStateOf(47.4979); var lng by mutableDoubleStateOf(19.0402); var zoom by mutableDoubleStateOf(12.0); var bearing by mutableDoubleStateOf(0.0) }
+
+const val MAP_STYLE_URL = "https://tiles.openfreemap.org/styles/dark"   // ugyanaz a stílus, mint a webes verzióban; a színeket a téma szerint átszínezzük
+private const val FOCUS_ZOOM = 15.6
+private const val FOLLOW_RESUME_MS = 4000L
+// Dinamikus követési zoom időállandói (kisebb = gyorsabb). Eredeti értékek: 3000 / 20000 / 1200 ms.
+private const val ZOOM_SPEED_UP_MS = 111.0      // gyorsuláskor ennyi alatt követi a simított sebesség a valóságot
+private const val ZOOM_SPEED_DOWN_MS = 556.0    // lassuláskor / megállásnál lassabban, hogy a piros lámpánál ne ugorjon közelre
+private const val ZOOM_EASE_MS = 39.0           // a kamera zoomja ennyi időállandóval éri el a célzoomot
+private const val TRAIL_GAP_MS = 30_000L   // ennél hosszabb mérés nélküli szakaszt nem kötünk össze egyenes vonallal
+private fun trailSegments(pts: List<TrackPoint>): List<List<TrackPoint>> {
+    val out = ArrayList<List<TrackPoint>>(); var cur = ArrayList<TrackPoint>()
+    for (p in pts) { if (cur.isNotEmpty() && p.t - cur.last().t > TRAIL_GAP_MS) { if (cur.size > 1) out.add(cur); cur = ArrayList() }; cur.add(p) }
+    if (cur.size > 1) out.add(cur)
+    return out
+}
+private const val LABEL_SCALE = 1.25f
+private const val LABEL_HALO_WIDTH = 2f
+
+// ───────── Térképszínek (styles.css --map-*) ─────────
+private class MapColors(val bg: String, val water: String, val building: String, val buildingEdge: String, val road: String, val roadMajor: String,
+                        val roadCasing: String, val park: String, val label: String, val halo: String)
+private val DARK_COLORS = MapColors("#1f2233", "#214a60", "#373d62", "#636b9c", "#6f7799", "#b794f6", "#171a2a", "#28433c", "#eef0fa", "#171a2a")
+private val LIGHT_COLORS = MapColors("#e4dccb", "#9ccbd6", "#cfc2aa", "#a39580", "#f6f0e2", "#f5c842", "#bdb3a0", "#c3d9b3", "#2c3347", "#f1eadb")
+
+private val baseTextSize = HashMap<String, Any?>()
+
+private fun toJson(o: Any?): Any? = when (o) { is Array<*> -> JSONArray().also { a -> o.forEach { a.put(toJson(it)) } }; else -> o }
+private fun scaleTextSize(size: Any?, k: Float): Any? {
+    if (size is Number) return size.toFloat() * k
+    if (size is JSONArray) {
+        val op = size.optString(0)
+        val out = JSONArray()
+        for (i in 0 until size.length()) {
+            val x = size.get(i)
+            val scale = when { op.startsWith("interpolate") -> i >= 4 && i % 2 == 0; op == "step" -> i >= 2 && i % 2 == 0; else -> false }
+            out.put(if (scale) scaleTextSize(x, k) else x)
+        }
+        return out
+    }
+    return size
+}
+
+/** A webes applyMapContrast portja: víz, épületek, parkok, utak, feliratok átszínezése a téma szerint; feliratok +25%. */
+fun applyMapContrast(style: Style, dark: Boolean) {
+    val c = if (dark) DARK_COLORS else LIGHT_COLORS
+    for (layer in style.layers) {
+        val id = layer.id
+        runCatching {
+            when (layer) {
+                is BackgroundLayer -> layer.setProperties(backgroundColor(c.bg))
+                is FillLayer -> {
+                    if (id == "water") layer.setProperties(fillColor(c.water))
+                    if (id == "building") layer.setProperties(fillColor(c.building), fillOutlineColor(c.buildingEdge), fillOpacity(1f))
+                    if (id == "landuse_park" || id == "landcover_wood") layer.setProperties(fillColor(c.park))
+                }
+                is LineLayer -> if (id.startsWith("highway_") || id.startsWith("road_"))
+                    layer.setProperties(lineColor(if (id.contains("casing")) c.roadCasing else if (id.contains("major") || id.contains("motorway")) c.roadMajor else c.road), lineOpacity(1f))
+                is SymbolLayer -> if (!layer.textField.isNull) {
+                    layer.setProperties(textColor(c.label), textHaloColor(c.halo), textHaloWidth(LABEL_HALO_WIDTH))
+                    if (!baseTextSize.containsKey(id)) {
+                        val ts = layer.textSize
+                        baseTextSize[id] = if (ts.isExpression) JSONArray(toJson(ts.expression!!.toArray()).toString()) else if (ts.isValue) ts.value else null
+                    }
+                    when (val scaled = scaleTextSize(baseTextSize[id], LABEL_SCALE)) {
+                        is Float -> layer.setProperties(textSize(scaled))
+                        is JSONArray -> layer.setProperties(textSize(Expression.raw(scaled.toString())))
+                    }
+                }
+                else -> {}
+            }
+        }
+    }
+}
+
+// ───────── Térkép-nézet és elmosott háttér ─────────
+@Composable
+fun rememberMapView(): MapView {
+    val ctx = LocalContext.current; val owner = LocalLifecycleOwner.current
+    val view = remember {
+        MapLibre.getInstance(ctx)
+        MapView(ctx, MapLibreMapOptions.createFromAttributes(ctx).textureMode(true).logoEnabled(false).compassEnabled(false).rotateGesturesEnabled(false).tiltGesturesEnabled(false))
+    }
+    DisposableEffect(owner) {
+        val obs = LifecycleEventObserver { _, e -> when (e) {
+            Lifecycle.Event.ON_START -> view.onStart(); Lifecycle.Event.ON_RESUME -> view.onResume()
+            Lifecycle.Event.ON_PAUSE -> view.onPause(); Lifecycle.Event.ON_STOP -> view.onStop(); Lifecycle.Event.ON_DESTROY -> view.onDestroy(); else -> {} } }
+        owner.lifecycle.addObserver(obs); view.onCreate(null)
+        val st = owner.lifecycle.currentState
+        if (st.isAtLeast(Lifecycle.State.STARTED)) view.onStart(); if (st.isAtLeast(Lifecycle.State.RESUMED)) view.onResume()
+        onDispose { owner.lifecycle.removeObserver(obs) }
+    }
+    return view
+}
+
+private data class CamState(val lat: Double, val lng: Double, val zoom: Double, val bearing: Double)
+
+/** A térképablakon kívül látható elmosott háttér: ugyanaz a térkép, a térképablak kameráját követi (a webes „veil” + tükör-canvas megfelelője). */
+@Composable
+fun BlurredBackdrop(cam: SharedCamera, dark: Boolean, window: IntArray?, modifier: Modifier = Modifier) {
+    val view = rememberMapView()
+    var map by remember { mutableStateOf<MapLibreMap?>(null) }
+    LaunchedEffect(Unit) { view.getMapAsync { m -> m.uiSettings.setAllGesturesEnabled(false); m.uiSettings.isAttributionEnabled = false; map = m } }
+    LaunchedEffect(map, dark) { map?.setStyle(Style.Builder().fromUri(MAP_STYLE_URL)) { applyMapContrast(it, dark) } }
+    LaunchedEffect(map, window) { val w = window; if (map != null && w != null) map!!.setPadding(w[0], w[1], w[2], w[3]) }
+    // A kamera állapotát snapshotFlow-n át olvassuk: így a háttér nem rekomponálódik és a korutin nem indul újra minden képkockán,
+    // a mozgás pedig ugyanabban a ritmusban követi a térképablakot (zoomnál nincs kései, "ugráló" háttér).
+    LaunchedEffect(map) {
+        val m = map ?: return@LaunchedEffect
+        snapshotFlow { CamState(cam.lat, cam.lng, cam.zoom, cam.bearing) }.collect { c ->
+            m.moveCamera(CameraUpdateFactory.newCameraPosition(CameraPosition.Builder().target(MLatLng(c.lat, c.lng)).zoom(c.zoom).bearing(c.bearing).build()))
+        }
+    }
+    AndroidView({ view }, modifier)
+}
+
+// ───────── Jelölő-állapot és a térkép ─────────
+/** Egy jelölő állapota. A képernyő-koordináta és a forgatás Compose-állapot, de csak a layout/rajzolási fázisban olvassuk, ezért nem rekomponál. */
+internal class MState(var lat: Double, var lng: Double, var key: String, var animFrom: MLatLng? = null, var animTo: MLatLng? = null, var animStart: Long = 0, var animDur: Long = 0) {
+    var sx by mutableFloatStateOf(HIDDEN)
+    var sy by mutableFloatStateOf(HIDDEN)
+    var rot by mutableFloatStateOf(Float.NaN)
+}
+internal const val HIDDEN = -10000f
+
+@Composable
+fun LiveMap(
+    people: List<MapPerson>, follow: FollowReq?, showTrails: Boolean, trailIds: List<String>, orientation: String, dark: Boolean,
+    cam: SharedCamera, onCompass: (Float) -> Unit, addressAllowed: Boolean, onAllowAddress: () -> Unit,
+    recs: List<Recording>, recActions: RecActions, select: SelectReq?, fit: FitReq?, modifier: Modifier = Modifier,
+    centerRef: MutableState<(() -> MLatLng?)?>? = null, focus: FocusReq? = null, onUserTouch: () -> Unit = {},
+) {
+    val ctx = LocalContext.current; val palette = pal; val fonts = LocalFonts.current
+    val view = rememberMapView()
+    var map by remember { mutableStateOf<MapLibreMap?>(null) }
+    var ready by remember { mutableStateOf(false) }
+    var selected by remember { mutableStateOf<String?>(null) }
+    var bubblePos by remember { mutableStateOf<IntOffset?>(null) }
+    var bubbleBelow by remember { mutableStateOf(false) }
+    val markers = remember { mutableStateMapOf<String, MState>() }
+    val headings = remember { HashMap<String, Double>() }
+    var flying by remember { mutableStateOf(false) }
+    var camMoving by remember { mutableStateOf(false) }
+    var holdUntil by remember { mutableLongStateOf(0L) }
+    val zoomKmh = remember { doubleArrayOf(0.0) }   // a követett személy simított sebessége (km/h) a dinamikus követési zoomhoz
+    val onUserTouchNow by rememberUpdatedState(onUserTouch)
+    val peopleNow by rememberUpdatedState(people); val followNow by rememberUpdatedState(follow); val orientNow by rememberUpdatedState(orientation)
+    val selectedNow by rememberUpdatedState(selected)
+    // Rögzített útvonalak: kijelölt útvonal (id + a koppintás helye), annak adatlapja és a két végpont-buborék helye
+    var selRec by remember { mutableStateOf<Pair<String, MLatLng>?>(null) }
+    var recBubblePos by remember { mutableStateOf<IntOffset?>(null) }
+    var recBubbleBelow by remember { mutableStateOf(false) }
+    val recsNow by rememberUpdatedState(recs)
+    val selRecNow by rememberUpdatedState(selRec)
+    val recMarks = remember { mutableStateMapOf<String, RMark>() }
+    // „Találjanak el hozzám”: gyalogút az úthálózaton (csak kérésre, gombnyomásra)
+    val scope = rememberCoroutineScope()
+    var road by remember { mutableStateOf<RoadRoute?>(null) }
+    var roadWanted by remember { mutableStateOf<String?>(null) }
+    var roadBusy by remember { mutableStateOf(false) }
+    var roadFailed by remember { mutableStateOf(false) }
+    var roadTryAt by remember { mutableLongStateOf(0L) }
+    val engine = remember { (ctx.applicationContext as OurPlaceApp).graph.engine }
+    fun headingOf(id: String, self: Boolean): Double? = if (self) engine.liveHeading ?: headings[id] else headings[id]
+
+    LaunchedEffect(Unit) {
+        // Követés közben az érintés azonnal leállítja a kamera-követést (különben a képkockánkénti moveCamera visszaugrasztja a térképet az ujj alól,
+        // és a görgetés / nagyítás nem megy); az ujj felemelése után FOLLOW_RESUME_MS múlva folytatódik a követés. Az eseményt nem nyeljük el.
+        view.setOnTouchListener { _, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> { holdUntil = Long.MAX_VALUE; onUserTouchNow() }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> holdUntil = System.currentTimeMillis() + FOLLOW_RESUME_MS
+            }
+            false
+        }
+        view.getMapAsync { m ->
+            m.uiSettings.apply { isRotateGesturesEnabled = false; isTiltGesturesEnabled = false; isCompassEnabled = false; isLogoEnabled = false; isAttributionEnabled = true
+                // (i) gomb: a térképkártya jobb alsó sarkában, a jobb és az alsó széltől egyenlő belső margóval
+                val edge = (16 * ctx.resources.displayMetrics.density).toInt()
+                attributionGravity = android.view.Gravity.BOTTOM or android.view.Gravity.END
+                setAttributionMargins(0, 0, edge, edge)
+            }
+            m.setMinZoomPreference(2.0)
+            // Kezdő kamera: az utolsó mentett saját hely (ha van), így nem Budapestről indul; a pontos fix után a MapScreen ugrat rá
+            val lk = engine.lastKnown
+            val startLat = lk?.lat ?: 47.4979; val startLng = lk?.lng ?: 19.0402; val startZoom = if (lk != null) FOCUS_ZOOM else 12.0
+            m.moveCamera(CameraUpdateFactory.newCameraPosition(CameraPosition.Builder().target(MLatLng(startLat, startLng)).zoom(startZoom).build()))
+            cam.lat = startLat; cam.lng = startLng; cam.zoom = startZoom
+            m.addOnCameraMoveStartedListener { reason ->
+                camMoving = true
+                if (reason == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) holdUntil = Long.MAX_VALUE
+            }
+            m.addOnCameraMoveListener {
+                val c = m.cameraPosition; cam.lat = c.target!!.latitude; cam.lng = c.target!!.longitude; cam.zoom = c.zoom; cam.bearing = c.bearing; onCompass((-c.bearing).toFloat())
+            }
+            m.addOnCameraIdleListener { camMoving = false; flying = false; if (holdUntil == Long.MAX_VALUE) holdUntil = System.currentTimeMillis() + FOLLOW_RESUME_MS }
+            // a jelölők Compose-rétegben ülnek a térkép fölött, a rájuk koppintást ők maguk kezelik
+            m.addOnMapClickListener { ll ->
+                selected = null
+                // Az útvonal-vonalra koppintás: a vonal körüli ±24 dp-s sávban keresünk (ujjal nehéz a 5 px-es vonalat eltalálni)
+                val pt = m.projection.toScreenLocation(ll); val r = 24 * ctx.resources.displayMetrics.density
+                val hit = runCatching { m.queryRenderedFeatures(RectF(pt.x - r, pt.y - r, pt.x + r, pt.y + r), "recs").firstOrNull()?.getStringProperty("id") }.getOrNull()
+                selRec = if (hit != null && recsNow.any { it.id == hit }) hit to ll else null
+                true
+            }
+            centerRef?.value = { m.cameraPosition.target }
+            map = m
+        }
+    }
+    LaunchedEffect(map, dark) {
+        val m = map ?: return@LaunchedEffect
+        ready = false
+        m.setStyle(Style.Builder().fromUri(MAP_STYLE_URL)) { style ->
+            applyMapContrast(style, dark)
+            style.addSource(GeoJsonSource("trails"))
+            style.addLayer(LineLayer("trails-glow", "trails").withProperties(lineColor(get("color")), lineWidth(13f), lineOpacity(0.28f), lineBlur(5f), lineCap("round"), lineJoin("round")))
+            style.addLayer(LineLayer("trails", "trails").withProperties(lineColor(get("color")), lineWidth(4f), lineOpacity(0.96f), lineBlur(0.15f), lineCap("round"), lineJoin("round")))
+            // Rögzített útvonalak (vastagabb, mint az élő nyomvonal) és a „Találjanak el hozzám” út (szaggatott légvonal / folytonos gyalogút)
+            style.addSource(GeoJsonSource("recs"))
+            style.addLayer(LineLayer("recs-glow", "recs").withProperties(lineColor(get("color")), lineWidth(15f), lineOpacity(0.25f), lineBlur(5f), lineCap("round"), lineJoin("round")))
+            style.addLayer(LineLayer("recs", "recs").withProperties(lineColor(get("color")), lineWidth(5.5f), lineOpacity(0.98f), lineCap("round"), lineJoin("round")))
+            style.addSource(GeoJsonSource("route"))
+            style.addLayer(LineLayer("route-glow", "route").withProperties(lineColor(get("color")), lineWidth(13f), lineOpacity(0.3f), lineBlur(5f), lineCap("round"), lineJoin("round")))
+            style.addLayer(LineLayer("route-air", "route").withFilter(Expression.eq(get("road"), Expression.literal(false)))
+                .withProperties(lineColor(get("color")), lineWidth(4f), lineDasharray(arrayOf(1.5f, 1.8f)), lineCap("butt")))
+            style.addLayer(LineLayer("route-road", "route").withFilter(Expression.eq(get("road"), Expression.literal(true)))
+                .withProperties(lineColor(get("color")), lineWidth(5f), lineCap("round"), lineJoin("round")))
+            ready = true
+        }
+    }
+
+    // Jelölők és nyomvonalak
+    LaunchedEffect(people, ready, showTrails, trailIds, dark) {
+        val m = map ?: return@LaunchedEffect; if (!ready) return@LaunchedEffect
+        val style = m.style ?: return@LaunchedEffect
+        val alive = people.map { it.id }.toSet()
+        markers.keys.retainAll(alive); headings.keys.retainAll(alive)
+        for (p in people) {
+            val last = p.points.lastOrNull() ?: continue
+            val key = "${p.avatar?.hashCode() ?: 0}|${p.name}|${p.color}|$dark"
+            (p.heading ?: headingFromTrack(p.points))?.let { headings[p.id] = it }
+            val s = markers[p.id]
+            if (s == null) markers[p.id] = MState(last.lat, last.lng, key)
+            else {
+                s.key = key
+                val target = s.animTo ?: MLatLng(s.lat, s.lng)
+                if (abs(target.latitude - last.lat) > 1e-9 || abs(target.longitude - last.lng) > 1e-9) {
+                    val prev = p.points.getOrNull(p.points.size - 2)
+                    s.animFrom = MLatLng(s.lat, s.lng); s.animTo = MLatLng(last.lat, last.lng); s.animStart = System.nanoTime() / 1_000_000
+                    s.animDur = animationDurationMs(prev?.t, last.t)
+                }
+            }
+        }
+        val trailFeatures = if (showTrails || trailIds.isNotEmpty()) people.filter { (showTrails || it.id in trailIds) && it.points.size > 1 }.map { p ->
+            JSONObject().put("type", "Feature").put("properties", JSONObject().put("color", p.color))
+                .put("geometry", JSONObject().put("type", "MultiLineString").put("coordinates", JSONArray(trailSegments(p.points).map { seg -> JSONArray(seg.map { JSONArray(listOf(it.lng, it.lat)) }) }))) } else emptyList()
+        (style.getSource("trails") as? GeoJsonSource)?.setGeoJson(JSONObject().put("type", "FeatureCollection").put("features", JSONArray(trailFeatures)).toString())
+    }
+
+    // Rögzített útvonalak vonala
+    LaunchedEffect(recs, ready) {
+        val m = map ?: return@LaunchedEffect; if (!ready) return@LaunchedEffect
+        val style = m.style ?: return@LaunchedEffect
+        recMarks.keys.retainAll(recs.map { it.id }.toSet())
+        val feats = recs.filter { it.points.size > 1 }.map { r ->
+            val pts = if (r.points.size > 800) simplifyTrack(r.points, 800, 1.0) else r.points
+            JSONObject().put("type", "Feature").put("properties", JSONObject().put("id", r.id).put("color", r.color))
+                .put("geometry", JSONObject().put("type", "LineString").put("coordinates", JSONArray(pts.map { JSONArray(listOf(it.lng, it.lat)) })))
+        }
+        (style.getSource("recs") as? GeoJsonSource)?.setGeoJson(JSONObject().put("type", "FeatureCollection").put("features", JSONArray(feats)).toString())
+    }
+    LaunchedEffect(recs) { val s = selRec; if (s != null && recs.none { it.id == s.first }) selRec = null }
+
+    // „Találjanak el hozzám”: ha a kijelölt személy bekapcsolta, a saját helyzetemtől hozzá vezető utat rajzoljuk az ő színével
+    val tgt = people.firstOrNull { it.id == selected }?.takeIf { it.meeting && !it.isSelf }
+    val meP = people.firstOrNull { it.isSelf }?.points?.lastOrNull(); val tgP = tgt?.points?.lastOrNull()
+    val route: RouteInfo? = if (tgt != null && meP != null && tgP != null) {
+        val a = LatLng(meP.lat, meP.lng); val b = LatLng(tgP.lat, tgP.lng)
+        val rr = road?.takeIf { it.forId == tgt.id && roadWanted == tgt.id }
+        if (rr != null) RouteInfo(tgt.id, listOf(a) + rr.coords + listOf(b), rr.meters, true) else airRoute(tgt.id, a, b)
+    } else null
+    val routeColor = tgt?.color
+    LaunchedEffect(route, routeColor, ready) {
+        val m = map ?: return@LaunchedEffect; if (!ready) return@LaunchedEffect
+        val style = m.style ?: return@LaunchedEffect
+        val feats = if (route != null && routeColor != null) listOf(JSONObject().put("type", "Feature").put("properties", JSONObject().put("color", routeColor).put("road", route.road))
+            .put("geometry", JSONObject().put("type", "LineString").put("coordinates", JSONArray(route.coords.map { JSONArray(listOf(it.lng, it.lat)) })))) else emptyList()
+        (style.getSource("route") as? GeoJsonSource)?.setGeoJson(JSONObject().put("type", "FeatureCollection").put("features", JSONArray(feats)).toString())
+    }
+    LaunchedEffect(selected) { if (selected != roadWanted) { roadWanted = null; road = null; roadFailed = false } }
+    LaunchedEffect(roadWanted, meP?.lat, meP?.lng, tgP?.lat, tgP?.lng) {
+        val w = roadWanted ?: return@LaunchedEffect
+        val a = meP ?: return@LaunchedEffect; val b = tgP ?: return@LaunchedEffect
+        if (w != tgt?.id || roadBusy) return@LaunchedEffect
+        val now = System.currentTimeMillis()
+        if (now - roadTryAt < 20_000) return@LaunchedEffect          // hibánál / gyors mozgásnál sem kérdezzük 20 mp-nél gyakrabban
+        val from = LatLng(a.lat, a.lng); val to = LatLng(b.lat, b.lng)
+        val cur = road?.takeIf { it.forId == w }
+        if (!shouldRefetchRoute(cur?.from, cur?.to, from, to, cur?.at ?: 0L, now)) return@LaunchedEffect
+        roadBusy = true; roadTryAt = now
+        scope.launch {
+            runCatching { lookupFootRoute(from, to) }
+                .onSuccess { road = RoadRoute(w, from, to, it.coords, it.meters, System.currentTimeMillis()); roadFailed = false }
+                .onFailure { roadFailed = true }
+            roadBusy = false
+        }
+    }
+    // Kívülről kért kijelölés („Út hozzá” a kapszula menüjéből): a buborék megnyílik, a kamera a két embert együtt mutatja
+    LaunchedEffect(select?.n) {
+        val s = select ?: return@LaunchedEffect
+        selected = s.id; selRec = null
+        val m = map ?: return@LaunchedEffect
+        val me = peopleNow.firstOrNull { it.isSelf }?.points?.lastOrNull(); val tg = peopleNow.firstOrNull { it.id == s.id }?.points?.lastOrNull()
+        if (!ready || me == null || tg == null || s.id == SELF) return@LaunchedEffect
+        flying = true
+        if (distanceMeters(LatLng(me.lat, me.lng), LatLng(tg.lat, tg.lng)) < 30) m.animateCamera(CameraUpdateFactory.newLatLngZoom(MLatLng(tg.lat, tg.lng), 17.0), 900)
+        else m.animateCamera(CameraUpdateFactory.newLatLngBounds(org.maplibre.android.geometry.LatLngBounds.Builder().include(MLatLng(me.lat, me.lng)).include(MLatLng(tg.lat, tg.lng)).build(), (90 * ctx.resources.displayMetrics.density).toInt()), 1000)
+    }
+    // Útvonal megmutatása (mentett listából, vagy leállítás után): a kamera az egész vonalat mutatja, az adatlap a végén nyílik
+    LaunchedEffect(fit?.n) {
+        val f = fit ?: return@LaunchedEffect
+        // a „megmutatás” és a kamera-kérés egyszerre érkezik: megvárjuk, amíg az útvonal bekerül a térkép listájába
+        val r = kotlinx.coroutines.withTimeoutOrNull(2000) { snapshotFlow { recsNow.firstOrNull { it.id == f.id } }.filterNotNull().first() } ?: return@LaunchedEffect
+        val last = r.points.lastOrNull() ?: return@LaunchedEffect
+        selected = null; selRec = r.id to MLatLng(last.lat, last.lng)
+        val m = map ?: return@LaunchedEffect; if (!ready) return@LaunchedEffect
+        flying = true
+        val pts = if (r.points.size > 300) simplifyTrack(r.points, 300, 3.0) else r.points
+        val span = pts.maxOf { it.lat } - pts.minOf { it.lat } + pts.maxOf { it.lng } - pts.minOf { it.lng }
+        if (pts.size < 2 || span < 0.0003) m.animateCamera(CameraUpdateFactory.newLatLngZoom(MLatLng(last.lat, last.lng), 17.0), 900)
+        else m.animateCamera(CameraUpdateFactory.newLatLngBounds(org.maplibre.android.geometry.LatLngBounds.Builder().also { b -> pts.forEach { b.include(MLatLng(it.lat, it.lng)) } }.build(), (80 * ctx.resources.displayMetrics.density).toInt()), 1000)
+    }
+
+    // Animáció- és követési ciklus (a webes step())
+    LaunchedEffect(map, ready) {
+        val m = map ?: return@LaunchedEffect; if (!ready) return@LaunchedEffect
+        var lastStep = 0L; var lastFrame = 0L
+        while (true) withFrameMillis { nowMs ->
+            val style = m.style ?: return@withFrameMillis
+            var animating = false
+            for (s in markers.values) if (s.animTo != null) { animating = true; break }
+            val idle = !animating && !camMoving && followNow == null && !flying && !(orientNow == "north" && abs(m.cameraPosition.bearing) > 0.05)
+            if (idle && selectedNow == null && selRecNow == null && nowMs - lastStep < 66) return@withFrameMillis
+            lastStep = nowMs
+            val dt = if (lastFrame == 0L) 16.0 else (nowMs - lastFrame).coerceIn(1L, 100L).toDouble(); lastFrame = nowMs
+            val tNow = System.nanoTime() / 1_000_000
+            for (s in markers.values) {
+                val to = s.animTo ?: continue; val from = s.animFrom ?: continue
+                val k = ((tNow - s.animStart).toDouble() / s.animDur).coerceIn(0.0, 1.0)
+                val pos = lerpPoint(LatLng(from.latitude, from.longitude), LatLng(to.latitude, to.longitude), k)
+                s.lat = pos.lat; s.lng = pos.lng
+                if (k >= 1.0) { s.animTo = null; s.animFrom = null }
+            }
+            val bearing = m.cameraPosition.bearing
+            // Jelölők: ugyanabban a képkockában vetítjük a képernyőre, mint ahogy a kamera áll, így nem késnek és nem vibrálnak
+            for (p in peopleNow) {
+                val s = markers[p.id] ?: continue
+                val pt = m.projection.toScreenLocation(MLatLng(s.lat, s.lng))
+                s.sx = pt.x; s.sy = pt.y
+                val h = headingOf(p.id, p.isSelf)
+                s.rot = if (orientNow == "heading" && h != null) (h - bearing).toFloat() else Float.NaN
+            }
+            // Rögzített útvonalak végpont-buborékai
+            for (r in recsNow) {
+                val f0 = r.points.firstOrNull() ?: continue; val l0 = r.points.last()
+                val mk = recMarks.getOrPut(r.id) { RMark() }
+                val a = m.projection.toScreenLocation(MLatLng(f0.lat, f0.lng)); mk.sx = a.x; mk.sy = a.y
+                val b = m.projection.toScreenLocation(MLatLng(l0.lat, l0.lng)); mk.ex = b.x; mk.ey = b.y
+            }
+            // Buborék helye
+            val sel = selectedNow?.let { markers[it] }
+            if (sel != null) {
+                val pt = m.projection.toScreenLocation(MLatLng(sel.lat, sel.lng)); bubblePos = IntOffset(pt.x.roundToInt(), pt.y.roundToInt()); bubbleBelow = pt.y < 110 * ctx.resources.displayMetrics.density
+            } else bubblePos = null
+            val sr = selRecNow
+            if (sr != null) {
+                val pt = m.projection.toScreenLocation(sr.second); recBubblePos = IntOffset(pt.x.roundToInt(), pt.y.roundToInt()); recBubbleBelow = pt.y < 250 * ctx.resources.displayMetrics.density
+            } else recBubblePos = null
+            if (flying) return@withFrameMillis
+            val f = followNow; val o = orientNow
+            if (f != null) {
+                val s = markers[f.id] ?: return@withFrameMillis
+                // Simított sebesség: gyorsulásnál gyorsan (3 mp), lassulásnál / megállásnál lassan (20 mp) követi a valóságot, így a piros lámpánál nem ugrik közelre a kamera
+                val ps = peopleNow.firstOrNull { it.id == f.id }
+                val kmhNow = if (ps?.stoppedSince != null) 0.0 else ((ps?.speed ?: 0.0) * 3.6).coerceAtLeast(0.0)
+                zoomKmh[0] += (kmhNow - zoomKmh[0]) * (1 - Math.exp(-dt / (if (kmhNow > zoomKmh[0]) ZOOM_SPEED_UP_MS else ZOOM_SPEED_DOWN_MS)))
+                val target = if (o == "heading") (headingOf(f.id, peopleNow.any { it.id == f.id && it.isSelf }) ?: bearing) else 0.0
+                if (holdUntil != 0L) {
+                    if (System.currentTimeMillis() < holdUntil) return@withFrameMillis
+                    holdUntil = 0; flying = true
+                    m.animateCamera(CameraUpdateFactory.newCameraPosition(CameraPosition.Builder(m.cameraPosition).target(MLatLng(s.lat, s.lng)).bearing(target).zoom(followZoomForKmh(zoomKmh[0])).build()), 1000)
+                    return@withFrameMillis
+                }
+                // Időalapú (képkocka-függetlenül egyenletes) simítás + 0,4°-os holttartomány: nincs lépcsőzés és remegés
+                val nb = if (abs(angleDelta(bearing, target)) < 0.4) bearing else smoothAngle(bearing, target, 1 - Math.exp(-dt / 220.0))
+                val c = m.cameraPosition.target!!
+                // Dinamikus zoom: álló helyzetben és gyalog közel, autóval távolabb; a kézi nagyítás / kicsinyítés után a hold lejártával ide tér vissza
+                val z = m.cameraPosition.zoom; val tz = followZoomForKmh(zoomKmh[0])
+                val nz = if (abs(tz - z) < 0.005) z else z + (tz - z) * (1 - Math.exp(-dt / ZOOM_EASE_MS))
+                if (abs(c.latitude - s.lat) > 1e-8 || abs(c.longitude - s.lng) > 1e-8 || nb != bearing || nz != z)
+                    m.moveCamera(CameraUpdateFactory.newCameraPosition(CameraPosition.Builder(m.cameraPosition).target(MLatLng(s.lat, s.lng)).bearing(nb).zoom(nz).build()))
+            } else if (o == "north" && abs(bearing) > 0.05)
+                m.moveCamera(CameraUpdateFactory.newCameraPosition(CameraPosition.Builder(m.cameraPosition).bearing(smoothAngle(bearing, 0.0, 1 - Math.exp(-dt / 150.0))).build()))
+        }
+    }
+    // Egyszeri odaugrás (nyitáskor, pontos fix után): megvárja a jelölőt, majd lágyan odarepül; követést nem kapcsol be
+    LaunchedEffect(focus?.n, ready, map) {
+        val fr = focus ?: return@LaunchedEffect
+        val m = map ?: return@LaunchedEffect; if (!ready) return@LaunchedEffect
+        val s = kotlinx.coroutines.withTimeoutOrNull(2000) { snapshotFlow { markers[fr.id] }.filterNotNull().first() } ?: return@LaunchedEffect
+        flying = true
+        m.animateCamera(CameraUpdateFactory.newLatLngZoom(MLatLng(s.lat, s.lng), FOCUS_ZOOM), 1200)
+    }
+    // Új követési kérés: lágy kameramozgással odacsúszik (a webes flyTo, 1,4 mp); a hold törlődik.
+    // Zoom: a követett személy sebességéhez igazodik (followZoomForKmh).
+    LaunchedEffect(follow?.request, follow?.id) {
+        holdUntil = 0
+        val f = followNow ?: run { flying = false; return@LaunchedEffect }
+        val m = map; val s = markers[f.id]
+        if (m == null || !ready || s == null) { flying = false; return@LaunchedEffect }
+        peopleNow.firstOrNull { it.id == f.id }?.let { p -> zoomKmh[0] = if (p.stoppedSince != null) 0.0 else ((p.speed ?: 0.0) * 3.6).coerceAtLeast(0.0) }
+        val target = if (orientNow == "heading") (headings[f.id] ?: m.cameraPosition.bearing) else 0.0
+        flying = true
+        m.animateCamera(CameraUpdateFactory.newCameraPosition(CameraPosition.Builder().target(MLatLng(s.lat, s.lng))
+            .zoom(followZoomForKmh(zoomKmh[0])).bearing(target).build()), 1400)
+    }
+
+    Box(modifier) {
+        AndroidView({ view }, Modifier.fillMaxSize())
+        // Jelölők (profilkép, saját pulzáló gyűrű, irányjelző nyíl) a térkép fölött
+        // Rögzített útvonalak: start és „most / vége” buborék (koppintásra adatlap)
+        for (r in recs) key("rec-" + r.id) {
+            recMarks[r.id]?.let { mk -> RecPins(r, mk) { at -> selected = null; selRec = r.id to MLatLng(at.lat, at.lng) } }
+        }
+        for (p in people) key(p.id) {
+            markers[p.id]?.let { st -> MapMarker(p, st) { selRec = null; selected = if (selected == p.id) null else p.id } }
+        }
+        val bp = bubblePos; val sel = selected
+        val person = people.firstOrNull { it.id == sel }
+        if (bp != null && person != null) PersonBubbleHost(person, people.firstOrNull { it.isSelf }, bp, bubbleBelow, addressAllowed, onAllowAddress,
+            route = route, roadBusy = roadBusy, roadFailed = roadFailed, onRoad = { roadWanted = person.id; roadFailed = false })
+        val rp = recBubblePos; val sr = selRec
+        val recSel = recs.firstOrNull { it.id == sr?.first }
+        if (rp != null && recSel != null) BubbleHost(recSel.id, rp, recBubbleBelow) { RecBubble(recSel, recActions) }
+    }
+}

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  ic_launcher_background.xml — az app ikonjának háttérszíne
+-->
+<resources>
+    <color name="ic_launcher_background">#0B0F14</color>
+</resources>

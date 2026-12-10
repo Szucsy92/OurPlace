@@ -1,0 +1,8 @@
+<!--
+  ic_stat.xml — értesítési ikon (a márkajel: teli, középen lyukas helyjelölő)
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="54" android:viewportHeight="54">
+    <group android:translateX="5">
+    <path android:fillColor="#FFFFFF" android:fillType="evenOdd" android:pathData="M22,54 L6.02,37.11 A22,22 0 1 1 37.98,37.11 Z M22,13 A9,9 0 1 0 22,31 A9,9 0 1 0 22,13 Z"/>
+    </group>
+</vector>

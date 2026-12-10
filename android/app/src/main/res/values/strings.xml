@@ -1,0 +1,4 @@
+<!--
+  strings.xml — az app neve
+-->
+<resources><string name="app_name">OurPlace</string></resources>

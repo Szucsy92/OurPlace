@@ -1,0 +1,189 @@
+// ══════════════════════════════════════════════════════════════════════════════
+// Store.kt — Helyi tárolás
+//
+// Minden tartós adat az alkalmazás privát tárolójában (SharedPreferences JSON-ként, útvonalak külön fájlban).
+// Nincs fiók, nincs szerver.
+//
+// Részei:
+//   • LocalProfile, Prefs – profil és beállítások adattípusai
+//   • Profil, eszközazonosító, Wi-Fi-só
+//   • Beállítások, utolsó hely, horgony
+//   • Szobák, tagnévsorok, profilképek, személyszínek
+//   • Aláírt gazdai műveletek (kizárások)
+//   • Saját helyek (pontok, tanult eltérés, Wi-Fi-minta)
+//   • Rögzített útvonalak (fájlonként)
+//   • Engedélykérés megtörtént-e
+// ══════════════════════════════════════════════════════════════════════════════
+
+package hu.ourplace.app.data
+
+import android.content.Context
+import hu.ourplace.app.domain.*
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.security.SecureRandom
+
+data class LocalProfile(val name: String, val avatar: String?)
+data class Prefs(
+    val sharing: Boolean = false, val showTrails: Boolean = false, val trailIds: List<String> = emptyList(),
+    val orientation: String = "north", val mapTheme: String = "dark", val addressConsent: String = "ask", val debug: Boolean = false,
+    val hint: Int = 0,                  // súgóbuborékok: következő lépés (>= összes → kész)
+    val colorTheme: String = "default", // színtéma (ThemeId.key): dupla koppintás a fejlécben lévő márkanévre
+)
+
+// ───────── Store ─────────
+/** Helyi tárolás: az alkalmazás privát SharedPreferences-e (JSON). Nincs fiók, nincs központi tárolás. */
+class Store(context: Context) {
+    private val sp = context.getSharedPreferences("ourplace", Context.MODE_PRIVATE)
+    private val tracksDir = File(context.filesDir, "tracks")
+    private fun get(k: String) = sp.getString(k, null)
+    private fun put(k: String, v: String) = sp.edit().putString(k, v).apply()
+
+    // ───────── Profil, azonosítók ─────────
+    fun loadProfile(): LocalProfile? = runCatching {
+        val o = JSONObject(get("profile") ?: return null)
+        val n = o.optString("name").trim(); if (n.isEmpty()) null else LocalProfile(n, o.optString("avatar").ifEmpty { null })
+    }.getOrNull()
+    fun saveProfile(p: LocalProfile) = put("profile", JSONObject().put("name", p.name).put("avatar", p.avatar ?: JSONObject.NULL).toString())
+
+    /** Telepítésenkénti állandó só a Wi-Fi-azonosítók hash-eléséhez (saját helyek felismerése); csak ezen a telefonon létezik. */
+    fun wifiSalt(): ByteArray {
+        get("wifiSalt")?.let { s -> runCatching { java.util.Base64.getDecoder().decode(s) }.getOrNull()?.takeIf { it.size == 16 }?.let { return it } }
+        val b = ByteArray(16).also { SecureRandom().nextBytes(it) }
+        put("wifiSalt", java.util.Base64.getEncoder().encodeToString(b)); return b
+    }
+
+    fun deviceId(): String {
+        val cur = get("device"); if (cur != null && isDeviceId(cur)) return cur
+        val b = ByteArray(16).also { SecureRandom().nextBytes(it) }
+        return b.joinToString("") { "%02x".format(it) }.also { put("device", it) }
+    }
+
+    // ───────── Beállítások, utolsó hely, horgony ─────────
+    fun loadPrefs(): Prefs = runCatching {
+        val o = JSONObject(get("prefs") ?: return Prefs())
+        Prefs(o.optBoolean("sharing"), o.optBoolean("showTrails"),
+            o.optJSONArray("trailIds")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList(),
+            o.optString("orientation", "north"), o.optString("mapTheme", "dark"), o.optString("addressConsent", "ask"), o.optBoolean("debug"), o.optInt("hint", 0),
+            o.optString("colorTheme", "default"))
+    }.getOrDefault(Prefs())
+    fun savePrefs(p: Prefs) = put("prefs", JSONObject().put("sharing", p.sharing).put("showTrails", p.showTrails)
+        .put("trailIds", JSONArray(p.trailIds)).put("orientation", p.orientation).put("mapTheme", p.mapTheme)
+        .put("addressConsent", p.addressConsent).put("debug", p.debug).put("hint", p.hint).put("colorTheme", p.colorTheme).toString())
+
+    /** Az utolsó pontos saját hely (csak ezen a telefonon): induláskor ide áll a kamera, amíg az első pontos fix meg nem jön. */
+    fun loadLastPos(): LatLng? = runCatching {
+        val o = JSONObject(get("lastPos") ?: return null)
+        LatLng(o.getDouble("lat"), o.getDouble("lng"))
+    }.getOrNull()
+    fun saveLastPos(p: LatLng) = put("lastPos", JSONObject().put("lat", p.lat).put("lng", p.lng).toString())
+
+    /** Az utolsó tartósan állva felvett horgony (hely + mentés ideje): újranyitáskor csak friss, egyező mérés mellett használjuk. */
+    fun loadAnchor(): Pair<LatLng, Long>? = runCatching {
+        val o = JSONObject(get("anchor") ?: return null)
+        LatLng(o.getDouble("lat"), o.getDouble("lng")) to o.getLong("at")
+    }.getOrNull()
+    fun saveAnchor(p: LatLng, at: Long) = put("anchor", JSONObject().put("lat", p.lat).put("lng", p.lng).put("at", at).toString())
+
+    // ───────── Szobák, névsorok, profilképek, színek ─────────
+    fun loadRooms(): List<SavedRoom> = runCatching {
+        val a = JSONArray(get("rooms") ?: return emptyList())
+        (0 until a.length()).mapNotNull { i ->
+            val o = a.getJSONObject(i); val t = o.optString("token")
+            if (t.length != ROOM_TOKEN_LENGTH || t.any { it !in ROOM_ALPHABET }) null
+            else SavedRoom(t, o.optString("name", "Szoba"), o.optBoolean("owner"), o.optLong("createdAt"),
+                o.optString("color").takeIf { isRoomColor(it) } ?: DEFAULT_ROOM_COLOR,
+                o.optString("ownerKey").ifEmpty { null }, o.optString("ownerPrivateKey").ifEmpty { null })
+        }
+    }.getOrDefault(emptyList())
+    fun saveRooms(r: List<SavedRoom>) = put("rooms", JSONArray(r.map {
+        JSONObject().put("token", it.token).put("name", it.name).put("owner", it.owner).put("createdAt", it.createdAt)
+            .put("color", it.color).put("ownerKey", it.ownerKey ?: JSONObject.NULL).put("ownerPrivateKey", it.ownerPrivateKey ?: JSONObject.NULL)
+    }).toString())
+
+    fun loadRosters(): Rosters = runCatching {
+        val o = JSONObject(get("rosters") ?: return emptyMap())
+        o.keys().asSequence().associateWith { k ->
+            val a = o.getJSONArray(k)
+            (0 until a.length()).mapNotNull { i -> a.getJSONObject(i).let { e ->
+                val id = e.optString("deviceId"); if (isDeviceId(id)) RosterEntry(id, e.optString("name"), e.optLong("firstSeen"), e.optLong("lastSeen")) else null } }.takeLast(MAX_ROSTER_PER_ROOM)
+        }
+    }.getOrDefault(emptyMap())
+    fun saveRosters(r: Rosters) = put("rosters", JSONObject(r.mapValues { (_, l) -> JSONArray(l.map {
+        JSONObject().put("deviceId", it.deviceId).put("name", it.name).put("firstSeen", it.firstSeen).put("lastSeen", it.lastSeen) }) }).toString())
+
+    fun loadAvatars(): Avatars = runCatching { JSONObject(get("avatars") ?: return emptyMap()).let { o -> o.keys().asSequence().associateWith { o.getString(it) } } }.getOrDefault(emptyMap())
+    fun saveAvatars(a: Avatars) = put("avatars", JSONObject(a).toString())
+
+    fun loadPersonColors(): Map<String, String> = runCatching {
+        JSONObject(get("personColors") ?: return emptyMap()).let { o -> o.keys().asSequence().associateWith { o.getString(it) }.filter { isPersonColor(it.value) } }
+    }.getOrDefault(emptyMap())
+    fun savePersonColors(c: Map<String, String>) = put("personColors", JSONObject(c).toString())
+
+    // ───────── Aláírt gazdai műveletek ─────────
+    fun loadControls(): List<RoomControl> = runCatching {
+        val a = JSONArray(get("controls") ?: return emptyList()); (0 until a.length()).mapNotNull { parseRoomControl(a.getJSONObject(it), Long.MAX_VALUE / 2) }
+    }.getOrDefault(emptyList())
+    fun rememberControl(c: RoomControl) {
+        val cur = loadControls(); if (cur.any { it.nonce == c.nonce }) return
+        put("controls", JSONArray((cur + c).takeLast(500).map { it.toJson() }).toString())
+    }
+
+    // ───────── Saját helyek ─────────
+    fun loadPlaces(): List<Place> = runCatching {
+        val a = JSONArray(get("places") ?: return emptyList())
+        (0 until a.length()).map { i -> val p = a.getJSONObject(i)
+            Place(p.getString("id"), p.optString("name"), p.optString("icon"), p.optString("note"),
+                p.optDouble("radius", DEFAULT_RADIUS).coerceIn(MIN_RADIUS, MAX_RADIUS), p.getJSONArray("spots").let { s ->
+                    (0 until s.length()).map { j -> val o = s.getJSONObject(j)
+                        Spot(o.getString("id"), o.optString("label"), o.getDouble("lat"), o.getDouble("lng"),
+                            o.optJSONObject("bias")?.let { Bias(it.getDouble("e"), it.getDouble("n")) },
+                            if (o.has("learnedAt") && !o.isNull("learnedAt")) o.getLong("learnedAt") else null, o.optInt("samples"),
+                            decodeWifiPrint(o.optString("wifi"))) } }, p.optLong("createdAt")) }.take(50)
+    }.getOrDefault(emptyList())
+    fun savePlaces(l: List<Place>) = put("places", JSONArray(l.map { p -> JSONObject().put("id", p.id).put("name", p.name).put("icon", p.icon)
+        .put("note", p.note).put("radius", p.radius).put("createdAt", p.createdAt).put("spots", JSONArray(p.spots.map { s ->
+            JSONObject().put("id", s.id).put("label", s.label).put("lat", s.lat).put("lng", s.lng).put("learnedAt", s.learnedAt ?: JSONObject.NULL)
+                .put("samples", s.samples).put("bias", s.bias?.let { JSONObject().put("e", it.e).put("n", it.n) } ?: JSONObject.NULL)
+                .put("wifi", encodeWifiPrint(s.wifi)) })) }).toString())
+
+    // ───────── Rögzített útvonalak: egy JSON-fájl útvonalanként (a SharedPreferences ehhez túl nagy lenne) ─────────
+    private fun Recording.toJson() = JSONObject().put("id", id).put("personId", personId).put("name", name).put("avatar", avatar ?: JSONObject.NULL)
+        .put("color", color).put("startedAt", startedAt).put("endedAt", endedAt ?: JSONObject.NULL).put("distanceM", distanceM).put("saved", saved)
+        .put("pts", JSONArray().also { a -> for (p in points) a.put(JSONArray().put(p.lat).put(p.lng).put(p.t)) })
+
+    private fun parseRecording(o: JSONObject): Recording? {
+        val id = o.optString("id"); if (!isDeviceId(id)) return null
+        val color = o.optString("color").let { if (it.startsWith("#") && it.length == 7) it else SELF_COLOR }
+        val a = o.optJSONArray("pts") ?: return null
+        val pts = (0 until minOf(a.length(), REC_MAX_POINTS)).mapNotNull { i ->
+            val p = a.optJSONArray(i) ?: return@mapNotNull null
+            val lat = p.optDouble(0, Double.NaN); val lng = p.optDouble(1, Double.NaN)
+            if (lat.isNaN() || lng.isNaN() || lat !in -90.0..90.0 || lng !in -180.0..180.0) null else TrackPoint(lat, lng, p.optLong(2))
+        }
+        return Recording(id, o.optString("personId").take(64), o.optString("name").take(40).ifBlank { "Névtelen" },
+            o.optString("avatar").takeIf { it.length <= 80_000 && it.startsWith("data:image/") }, color, o.optLong("startedAt"),
+            if (o.isNull("endedAt")) null else o.optLong("endedAt"), pts, o.optDouble("distanceM", 0.0).takeIf { it.isFinite() && it >= 0 } ?: 0.0, o.optBoolean("saved"))
+    }
+
+    fun loadRecordings(): List<Recording> = runCatching {
+        (tracksDir.listFiles { f -> f.name.endsWith(".json") } ?: emptyArray()).mapNotNull { f ->
+            runCatching { parseRecording(JSONObject(f.readText())) }.getOrNull()?.takeIf { it.id + ".json" == f.name }
+        }.sortedByDescending { it.startedAt }
+    }.getOrDefault(emptyList())
+
+    /** A fájl mérete korlátos: mentéskor a vonalat egyszerűsítjük (a megtett távolság külön mező, ezért nem változik). */
+    fun saveRecording(r: Recording) = runCatching {
+        tracksDir.mkdirs()
+        val out = File(tracksDir, r.id + ".json"); val tmp = File(tracksDir, r.id + ".tmp")
+        tmp.writeText(r.copy(points = simplifyTrack(r.points)).toJson().toString())
+        if (!tmp.renameTo(out)) { out.delete(); tmp.renameTo(out) }
+    }
+    fun deleteRecording(id: String) { if (isDeviceId(id)) runCatching { File(tracksDir, "$id.json").delete() } }
+
+    /** A bevezető engedély-kérdezés lezajlott-e (permissionsAsked a webes verzióban). */
+    var permissionsAsked: Boolean
+        get() = sp.getBoolean("permAsked", false)
+        set(v) { sp.edit().putBoolean("permAsked", v).apply() }
+}
