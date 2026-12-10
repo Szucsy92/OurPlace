@@ -132,7 +132,7 @@ fun DialogHost(
                     v.kind == DialogKind.SETTINGS && profile != null -> when (v.view) {
                         "places" -> PlacesPanel(onBack = { onSettingsView("main") }, onPick = onPick)
                         "trails" -> TrailsPanel(onBack = { onSettingsView("main") }, selfTrackClear)
-                        else -> SettingsMain(selfColor, onTrails = { onSettingsView("trails") }, onPlaces = { onSettingsView("places") }, onPermissions = { onDialog(DialogKind.PERMISSIONS) }, onResetHints = onResetHints)
+                        else -> SettingsMain(selfColor, onRooms = { onDialog(DialogKind.ROOMS) }, onTrails = { onSettingsView("trails") }, onPlaces = { onSettingsView("places") }, onPermissions = { onDialog(DialogKind.PERMISSIONS) }, onResetHints = onResetHints)
                     }
                     else -> {}
                 }
@@ -468,9 +468,9 @@ private fun ColorPicker(value: String, custom: Boolean, onChange: (String?) -> U
 
 // ───────── Beállítások ─────────
 @Composable
-private fun SettingsMain(selfColor: String, onTrails: () -> Unit, onPlaces: () -> Unit, onPermissions: () -> Unit, onResetHints: () -> Unit) {
+private fun SettingsMain(selfColor: String, onRooms: () -> Unit, onTrails: () -> Unit, onPlaces: () -> Unit, onPermissions: () -> Unit, onResetHints: () -> Unit) {
     val ctx = LocalContext.current; val g = (ctx.applicationContext as OurPlaceApp).graph
-    val profile by g.profile.collectAsState(); val places by g.places.collectAsState()
+    val profile by g.profile.collectAsState(); val places by g.places.collectAsState(); val rooms by g.rooms.collectAsState()
     val check by g.updateCheck.collectAsState(); val avail by g.availableUpdate.collectAsState(); val updStatus by g.updateStatus.collectAsState(); val updPct by g.updatePercent.collectAsState()
     PanelHeader("Beállítások", compact = true)
     val land = isLandscapeLayout()
@@ -484,6 +484,8 @@ private fun SettingsMain(selfColor: String, onTrails: () -> Unit, onPlaces: () -
         Column(Modifier.fillMaxWidth().glassInset().padding(12.dp)) {
             ProfileForm(profile, "Profil mentése", selfColor, compact = true) { p -> g.saveProfile(p); g.toast("success", "Profil mentve") }
         }
+        // A szobák a fejléc helyett innen nyílnak
+        nav("Szobák${if (rooms.isNotEmpty()) " (${rooms.size})" else ""}", "users", onRooms)
         nav("Útvonalak rajzolása a térképen", null, onTrails)
         nav("Saját helyek${if (places.isNotEmpty()) " (${places.size})" else ""}", "map-pin", onPlaces)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -331,27 +331,22 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
             }
             if (remote.isEmpty()) item { PersonCapsule("Meghívó", null, "+", "", false, "none", "Szoba", invite = true) { dialog = DialogKind.ROOMS } }
         }
-        val onRooms = { dialog = DialogKind.ROOMS }
         val onSettings = { settingsView = "main"; dialog = DialogKind.SETTINGS }
         val insBottom = with(density) { WindowInsets.safeDrawing.getBottom(this).toDp() }
 
-        // Alcím a márkanév alatt (mint az AudioPull-ban: monospace, 12 sp, halvány)
-        val subtitle = if (onlineCount > 0) "$onlineCount online · végpontig titkosítva" else "Titkosított helymegosztás"
         // Margók az AudioPull szerint: a biztonságos terület + oldalt 9 dp, fent 12 dp, a sorok között 12 dp
         if (!land) Column(Modifier.fillMaxSize().windowInsetsPadding(SafeInsets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)).padding(top = 12.dp, start = 9.dp, end = 9.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            // ── Fejléc: márkanév + alcím, jobbra a megosztás kapszulája és a 44 dp-s üveggombok ──
-            Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // ── Fejléc: márkanév, jobbra a megosztás kapszulája és a beállítások (a szobák a Beállításokban) ──
+            // A márkanév mindig teljes méretű: a kapszula csak a köztük maradt helyen nyílik ki (a felirata ott rövidül,
+            // ha kell), így nem tolja össze a nevet és a jelet.
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 // Márkanév: dupla koppintás = következő színtéma
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Brand()
-                    Txt(subtitle, size = 12f, color = pal.mutedForeground, mono = true, maxLines = 1)
-                }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (narrow) 6.dp else 8.dp)) {
+                Brand()
+                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
                     SharingControl(sharingStatus, narrow = narrow) { setSharing(!self.sharing) }
-                    HeaderButton("users", onlineCount > 0, onlineCount, narrow, onRooms)
-                    HeaderButton("settings-2", dialog == DialogKind.SETTINGS, 0, narrow, onSettings)
                 }
+                HeaderButton("settings-2", dialog == DialogKind.SETTINGS, onlineCount, narrow, onSettings)
             }
             mapPanel(Modifier.weight(1f).fillMaxWidth())
             // ── Személysáv (vízszintes) ──
@@ -366,15 +361,9 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
             mapPanel(Modifier.weight(1f).fillMaxHeight())
             Column(Modifier.width(176.dp).fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Column(Modifier.fillMaxWidth().padding(start = 4.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Brand()
-                        Txt(subtitle, size = 12f, color = pal.mutedForeground, mono = true, maxLines = 1)
-                    }
+                    Box(Modifier.fillMaxWidth().padding(start = 4.dp, bottom = 4.dp)) { Brand() }
                     SharingControl(sharingStatus, landscape = true) { setSharing(!self.sharing) }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        HeaderButton("users", onlineCount > 0, onlineCount, false, onRooms, landscape = true, modifier = Modifier.weight(1f))
-                        HeaderButton("settings-2", dialog == DialogKind.SETTINGS, 0, false, onSettings, landscape = true, modifier = Modifier.weight(1f))
-                    }
+                    HeaderButton("settings-2", dialog == DialogKind.SETTINGS, onlineCount, false, onSettings, landscape = true, modifier = Modifier.fillMaxWidth())
                 }
                 LandscapeRail(railContent)
             }
@@ -425,7 +414,8 @@ fun SharingControl(status: String, narrow: Boolean = false, landscape: Boolean =
     LaunchedEffect(status) { expanded = true; delay(2800); expanded = false }
     val open = expanded || landscape
     val on = status != "off"
-    val label = when (status) { "off" -> "Megosztás ki"; "live" -> "Megosztás be"; "search" -> "Helyzet keresése…"; "lost" -> "Nincs jel"; else -> "" }
+    // Rövid feliratok: álló módban a márkanév és a beállítások gomb között is elférnek
+    val label = when (status) { "off" -> "Leállítva"; "live" -> "Megosztva"; "search" -> "Keresés…"; "lost" -> "Nincs jel"; else -> "" }
     val target = when (status) { "live" -> pal.signal; "search" -> pal.warn; "lost" -> pal.destructive; else -> pal.mutedForeground }
     val color by animateColorAsState(target, tween(400), label = "scc")
     val bg by animateColorAsState(if (on) lerp(pal.glassBg, target, .18f) else pal.glassBg, tween(400), label = "scb")
@@ -454,7 +444,7 @@ fun SharingControl(status: String, narrow: Boolean = false, landscape: Boolean =
             exit = fadeOut(tween(120)) + shrinkHorizontally(spring(dampingRatio = .9f, stiffness = Spring.StiffnessMediumLow)), label = "scl") {
             AnimatedContent(label, transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(120)) }, label = "sct") { text ->
                 Txt(text, size = 12f, color = color, maxLines = 1, mono = true,
-                    modifier = Modifier.padding(start = if (landscape) 8.dp else 6.dp).then(if (landscape || !narrow) Modifier else Modifier.widthIn(max = 96.dp)))
+                    modifier = Modifier.padding(start = if (landscape) 8.dp else 6.dp))
             }
         }
     }
@@ -665,8 +655,8 @@ fun BoxScope.HintBubbles(step: Int, onNext: () -> Unit, onSkip: () -> Unit, onDe
     val align: Alignment; val pad: PaddingValues
     var arrowAlign = Alignment.TopStart; var arrowX = 0.dp; var arrowY = 0.dp; var arrowDeg = 45f
     when {
-        // a kapszula a fejléc jobb oldalán, a két 44 dp-s gomb előtt: a nyíl a közepére mutat
-        !land && place == "share" -> { align = Alignment.TopEnd; pad = PaddingValues(end = 16.dp, top = insT + 70.dp); arrowAlign = Alignment.TopEnd; arrowX = (-113).dp; arrowY = (-6.4).dp; arrowDeg = 45f }
+        // a kapszula a fejléc jobb oldalán, a beállítások gomb előtt: a nyíl a közepére mutat
+        !land && place == "share" -> { align = Alignment.TopEnd; pad = PaddingValues(end = 16.dp, top = insT + 64.dp); arrowAlign = Alignment.TopEnd; arrowX = (-61).dp; arrowY = (-6.4).dp; arrowDeg = 45f }
         !land && place == "transport" -> { align = Alignment.BottomStart; pad = PaddingValues(start = 16.dp, bottom = 168.dp); arrowAlign = Alignment.BottomStart; arrowX = 25.6.dp; arrowY = 6.4.dp; arrowDeg = 225f }
         !land && place == "rail" -> { align = Alignment.BottomStart; pad = PaddingValues(start = 16.dp, bottom = 120.dp); arrowAlign = Alignment.BottomStart; arrowX = 32.dp; arrowY = 6.4.dp; arrowDeg = 225f }
         !land && place == "address" -> { align = Alignment.BottomCenter; pad = PaddingValues(bottom = 128.dp); arrowAlign = Alignment.BottomCenter; arrowY = 6.4.dp; arrowDeg = 225f }
