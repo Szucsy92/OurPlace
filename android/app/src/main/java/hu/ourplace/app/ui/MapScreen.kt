@@ -384,9 +384,11 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
         val onSettings = { settingsView = "main"; dialog = DialogKind.SETTINGS }
         val insBottom = with(density) { WindowInsets.safeDrawing.getBottom(this).toDp() }
 
-        // Margók az AudioPull szerint: a biztonságos terület + oldalt 9 dp, fent 12 dp, a sorok között 12 dp
-        if (!land) Column(Modifier.fillMaxSize().windowInsetsPadding(SafeInsets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)).padding(top = 12.dp, start = 9.dp, end = 9.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // Margók: oldalt a biztonságos terület + 9 dp, fent az állapotsor + 4 dp, a sorok között 10 dp
+        // Fent csak az állapotsor (és a kamera-kivágás) alá kerül a fejléc, a gesztussáv-ráhagyás nélkül: így a térkép is nagyobb
+        if (!land) Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Top))
+            .windowInsetsPadding(SafeInsets.only(WindowInsetsSides.Horizontal)).padding(top = 4.dp, start = 9.dp, end = 9.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)) {
             // ── Fejléc: márkanév, jobbra a megosztás kapszulája és a beállítások (a szobák a Beállításokban) ──
             // A márkanév mindig teljes méretű: a kapszula csak a köztük maradt helyen nyílik ki (a felirata ott rövidül,
             // ha kell), így nem tolja össze a nevet és a jelet.
@@ -517,13 +519,23 @@ fun TransportControl(mode: TransportMode?, own: Boolean, manual: Boolean, demo: 
     var open by remember { mutableStateOf(false) }
     val current = mode ?: TransportMode.WALK
     val expanded = (open && own) || demo
-    val w by animateDpAsState(if (expanded) 128.dp else 48.dp, tween(220), label = "tc")
     fun icon(m: TransportMode) = when (m) { TransportMode.WALK -> "footprints"; TransportMode.BIKE -> "bike"; TransportMode.CAR -> "car" }
-    Row(modifier.width(w).height(48.dp).glass(shape = CircleShape).padding(3.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-        if (!expanded) Box(Modifier.size(36.dp).clip(CircleShape).clickable { if (own) open = true }, contentAlignment = Alignment.Center) { LIcon(icon(current), size = 16.dp) }
-        else TransportMode.values().forEach { m ->
-            Box(Modifier.size(36.dp).clip(CircleShape).clickable { onSelect(if (manual && current == m) null else m); open = false }, contentAlignment = Alignment.Center) {
-                LIcon(icon(m), size = 16.dp, tint = if (current == m) pal.primary else pal.foreground) }
+    Box(modifier) {
+        Row(Modifier.width(48.dp).height(48.dp).glass(shape = CircleShape).padding(3.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(36.dp).clip(CircleShape).clickable { if (own) open = true }, contentAlignment = Alignment.Center) { LIcon(icon(current), size = 16.dp) }
+        }
+        // Kinyitva külön rétegben (felugró): bárhova koppintva a képernyőn visszacsukódik
+        if (expanded) androidx.compose.ui.window.Popup(alignment = Alignment.TopStart, onDismissRequest = { open = false },
+            properties = androidx.compose.ui.window.PopupProperties(focusable = !demo, dismissOnClickOutside = !demo)) {
+            var shown by remember { mutableStateOf(false) }
+            LaunchedEffect(Unit) { shown = true }
+            val w by animateDpAsState(if (shown) 128.dp else 48.dp, tween(220), label = "tc")
+            Row(Modifier.width(w).height(48.dp).glass(shape = CircleShape).padding(3.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                TransportMode.values().forEach { m ->
+                    Box(Modifier.size(36.dp).clip(CircleShape).clickable { onSelect(if (manual && current == m) null else m); open = false }, contentAlignment = Alignment.Center) {
+                        LIcon(icon(m), size = 16.dp, tint = if (current == m) pal.primary else pal.foreground) }
+                }
+            }
         }
     }
 }
@@ -717,7 +729,7 @@ fun BoxScope.HintBubbles(step: Int, onNext: () -> Unit, onSkip: () -> Unit, onDe
     var arrowAlign = Alignment.TopStart; var arrowX = 0.dp; var arrowY = 0.dp; var arrowDeg = 45f
     when {
         // a kapszula a fejléc jobb oldalán, a beállítások gomb előtt: a nyíl a közepére mutat
-        !land && place == "share" -> { align = Alignment.TopEnd; pad = PaddingValues(end = 16.dp, top = insT + 64.dp); arrowAlign = Alignment.TopEnd; arrowX = (-61).dp; arrowY = (-6.4).dp; arrowDeg = 45f }
+        !land && place == "share" -> { align = Alignment.TopEnd; pad = PaddingValues(end = 16.dp, top = insT + 56.dp); arrowAlign = Alignment.TopEnd; arrowX = (-61).dp; arrowY = (-6.4).dp; arrowDeg = 45f }
         !land && place == "transport" -> { align = Alignment.BottomStart; pad = PaddingValues(start = 16.dp, bottom = 168.dp); arrowAlign = Alignment.BottomStart; arrowX = 25.6.dp; arrowY = 6.4.dp; arrowDeg = 225f }
         !land && place == "rail" -> { align = Alignment.BottomStart; pad = PaddingValues(start = 16.dp, bottom = 120.dp); arrowAlign = Alignment.BottomStart; arrowX = 32.dp; arrowY = 6.4.dp; arrowDeg = 225f }
         !land && place == "address" -> { align = Alignment.BottomCenter; pad = PaddingValues(bottom = 128.dp); arrowAlign = Alignment.BottomCenter; arrowY = 6.4.dp; arrowDeg = 225f }

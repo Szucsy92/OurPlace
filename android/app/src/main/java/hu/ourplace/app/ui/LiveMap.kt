@@ -320,6 +320,16 @@ fun LiveMap(
             style.addLayer(LineLayer("nav-casing", "nav").withProperties(lineColor("#0B0F14"), lineWidth(12f), lineOpacity(0.55f), lineCap("round"), lineJoin("round")))
             style.addLayer(LineLayer("nav-glow", "nav").withProperties(lineColor(hex(palette.primary)), lineWidth(16f), lineOpacity(0.25f), lineBlur(6f), lineCap("round"), lineJoin("round")))
             style.addLayer(LineLayer("nav", "nav").withProperties(lineColor(hex(palette.primary)), lineWidth(7f), lineCap("round"), lineJoin("round")))
+            // Útszámok (M5, 7…) táblaszerűen a vonal mentén, közelítve az utcanevek is végig
+            style.addSource(GeoJsonSource("nav-labels"))
+            style.addLayer(SymbolLayer("nav-names", "nav-labels").withFilter(Expression.has("name")).withProperties(
+                symbolPlacement(Property.SYMBOL_PLACEMENT_LINE), symbolSpacing(260f), textField(get("name")), textFont(arrayOf("Noto Sans Regular")),
+                textSize(12.5f), textColor("#FFFFFF"), textHaloColor("#0B0F14"), textHaloWidth(2f), textMaxAngle(35f), textPadding(4f), textOffset(arrayOf(0f, -0.9f)))
+                .apply { minZoom = 14f })
+            style.addLayer(SymbolLayer("nav-ref", "nav-labels").withFilter(Expression.has("ref")).withProperties(
+                symbolPlacement(Property.SYMBOL_PLACEMENT_LINE), symbolSpacing(380f), textField(get("ref")), textFont(arrayOf("Noto Sans Bold")),
+                textSize(13f), textColor("#FFFFFF"), textHaloColor(hex(palette.primary)), textHaloWidth(4f), textHaloBlur(0f), textRotationAlignment(Property.TEXT_ROTATION_ALIGNMENT_VIEWPORT),
+                textKeepUpright(true), textPadding(10f)))
             style.addSource(GeoJsonSource("nav-stops"))
             style.addLayer(CircleLayer("nav-stops", "nav-stops").withProperties(
                 circleRadius(Expression.switchCase(get("last"), Expression.literal(9f), Expression.literal(6.5f))),
@@ -420,6 +430,16 @@ fun LiveMap(
         val alts = if (nav.active != null) emptyList() else nav.routes.mapIndexedNotNull { i, r -> if (i == nav.selected) null else
             JSONObject().put("type", "Feature").put("properties", JSONObject().put("i", i)).put("geometry", line(r.points)) }
         (style.getSource("nav-alt") as? GeoJsonSource)?.setGeoJson(fc(alts))
+        (style.getLayer("nav-ref") as? SymbolLayer)?.setProperties(textHaloColor(primaryHex))
+        // Útszám- és utcanév-címkék: manőverenként a vonal adott szakaszán (aktív navigációnál a még hátralévő részen)
+        val lr = nav.active ?: nav.routes.getOrNull(nav.selected)
+        val labels = lr?.maneuvers?.mapNotNull { m ->
+            val from = maxOf(m.begin, if (nav.active != null) nav.activeFrom else 0); val to = minOf(m.end, lr.points.size - 1)
+            if (to - from < 1 || (m.ref == null && m.streetName == null)) null
+            else JSONObject().put("type", "Feature").put("properties", JSONObject().apply { m.ref?.let { put("ref", it) }; m.streetName?.let { put("name", it) } })
+                .put("geometry", line(lr.points.subList(from, to + 1)))
+        } ?: emptyList()
+        (style.getSource("nav-labels") as? GeoJsonSource)?.setGeoJson(fc(labels))
         (style.getSource("nav-stops") as? GeoJsonSource)?.setGeoJson(fc(nav.stops.mapIndexed { i, w ->
             JSONObject().put("type", "Feature").put("properties", JSONObject().put("last", i == nav.stops.lastIndex)).put("geometry", pointGeom(w.lat, w.lng)) }))
         (style.getSource("nav-peer") as? GeoJsonSource)?.setGeoJson(fc(nav.peers.flatMap { (c, n) -> listOf(

@@ -43,7 +43,14 @@ data class Waypoint(val id: String, val name: String, val lat: Double, val lng: 
  * jelzés („Forduljon jobbra a Fő utcára”), `pre`: a manőver pontján mondandó szöveg.
  */
 data class Maneuver(val type: Int, val text: String, val alert: String?, val pre: String?, val street: String?,
-                    val begin: Int, val end: Int, val lengthM: Double, val timeS: Double, val leg: Int)
+                    val begin: Int, val end: Int, val lengthM: Double, val timeS: Double, val leg: Int, val names: List<String> = emptyList()) {
+    /** Útszám (M5, M0, 7, 4602…) a nevek közül – a térképen az útvonal mentén táblaként jelenik meg. */
+    val ref: String? get() = names.filter { ROAD_REF.matches(it) }.map { it.uppercase().replace(" ", "") }
+        .minByOrNull { when { it.startsWith("M") -> 0; it.startsWith("E") -> 2; else -> 1 } }
+    /** Utcanév (nem útszám) – közelítve az útvonal mentén végig látszik. */
+    val streetName: String? get() = names.firstOrNull { !ROAD_REF.matches(it) }
+}
+private val ROAD_REF = Regex("^(?:[MmEe]\\s?\\d{1,3}|\\d{1,5})$")
 
 /** Egy teljes útvonal (minden szakasz összefűzve). `cum[i]` = távolság az első ponttól az i. pontig (m). `legEnds`: szakaszvégek pontindexei. */
 class NavRoute(val points: List<LatLng>, val maneuvers: List<Maneuver>, val legEnds: List<Int>, val lengthM: Double, val timeS: Double, val hasToll: Boolean,
@@ -135,9 +142,10 @@ private fun parseTrip(trip: JSONObject): NavRoute {
         for (mi in 0 until ms.length()) {
             val m = ms.getJSONObject(mi)
             fun s(k: String) = m.optString(k).trim().takeIf { it.isNotEmpty() }
-            val street = m.optJSONArray("street_names")?.let { a -> (0 until a.length()).joinToString(", ") { a.optString(it) } }?.takeIf { it.isNotBlank() }
+            val names = m.optJSONArray("street_names")?.let { a -> (0 until a.length()).map { a.optString(it).trim() }.filter { it.isNotEmpty() } } ?: emptyList()
+            val street = names.joinToString(", ").takeIf { it.isNotBlank() }
             mans.add(Maneuver(m.optInt("type"), s("instruction") ?: "", s("verbal_transition_alert_instruction"), s("verbal_pre_transition_instruction"), street,
-                off + m.optInt("begin_shape_index"), off + m.optInt("end_shape_index"), m.optDouble("length", 0.0) * 1000, m.optDouble("time", 0.0), li))
+                off + m.optInt("begin_shape_index"), off + m.optInt("end_shape_index"), m.optDouble("length", 0.0) * 1000, m.optDouble("time", 0.0), li, names))
         }
         legEnds.add(pts.size - 1)
     }
