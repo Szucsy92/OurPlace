@@ -175,21 +175,56 @@ fun addHighwayLayers(style: Style, dark: Boolean) {
     fun w(vararg zw: Pair<Float, Float>) = Expression.interpolate(Expression.exponential(1.4f), Expression.zoom(), *zw.map { Expression.stop(it.first, it.second) }.toTypedArray())
     val isLine = Expression.eq(Expression.geometryType(), Expression.literal("LineString"))
     add(LineLayer("hw-trunk-casing", "openmaptiles").withSourceLayer("transportation").withFilter(Expression.all(isLine, Expression.eq(get("class"), Expression.literal("trunk"))))
-        .withProperties(lineColor(cas), lineOpacity(0.55f), lineWidth(w(6f to 1.6f, 9f to 3f, 12f to 6f, 16f to 14f)), lineCap("round"), lineJoin("round")).apply { minZoom = 6f })
+        .withProperties(lineColor(cas), lineOpacity(0.55f), lineWidth(w(5f to 1.8f, 7f to 2.6f, 9f to 3.4f, 12f to 6f, 16f to 14f)), lineCap("round"), lineJoin("round")).apply { minZoom = 5f })
     add(LineLayer("hw-trunk", "openmaptiles").withSourceLayer("transportation").withFilter(Expression.all(isLine, Expression.eq(get("class"), Expression.literal("trunk"))))
-        .withProperties(lineColor(tr), lineWidth(w(6f to 0.9f, 9f to 1.8f, 12f to 4f, 16f to 10f)), lineCap("round"), lineJoin("round")).apply { minZoom = 6f })
+        .withProperties(lineColor(tr), lineWidth(w(5f to 1f, 7f to 1.6f, 9f to 2.2f, 12f to 4f, 16f to 10f)), lineCap("round"), lineJoin("round")).apply { minZoom = 5f })
     add(LineLayer("hw-motorway-casing", "openmaptiles").withSourceLayer("transportation").withFilter(Expression.all(isLine, Expression.eq(get("class"), Expression.literal("motorway"))))
-        .withProperties(lineColor(cas), lineOpacity(0.6f), lineWidth(w(5f to 2f, 8f to 3.6f, 12f to 8f, 16f to 18f)), lineCap("round"), lineJoin("round")).apply { minZoom = 4f })
+        .withProperties(lineColor(cas), lineOpacity(0.6f), lineWidth(w(4f to 2.4f, 6f to 3.4f, 8f to 4.6f, 12f to 9f, 16f to 18f)), lineCap("round"), lineJoin("round")).apply { minZoom = 4f })
     add(LineLayer("hw-motorway", "openmaptiles").withSourceLayer("transportation").withFilter(Expression.all(isLine, Expression.eq(get("class"), Expression.literal("motorway"))))
-        .withProperties(lineColor(mw), lineWidth(w(5f to 1.2f, 8f to 2.4f, 12f to 5.5f, 16f to 13f)), lineCap("round"), lineJoin("round")).apply { minZoom = 4f })
-    // Útszám-táblák: autópálya borostyán, gyorsforgalmi / főút halványabb alapon
+        .withProperties(lineColor(mw), lineWidth(w(4f to 1.4f, 6f to 2.2f, 8f to 3f, 12f to 6f, 16f to 13f)), lineCap("round"), lineJoin("round")).apply { minZoom = 4f })
+}
+
+/** Útszám-táblák az autópályákon / gyorsforgalmi utakon: a legfelső rétegbe (a tervezett út vonala se takarja). */
+fun addHighwayShields(style: Style, dark: Boolean) {
+    if (style.getSource("openmaptiles") == null || style.getLayer("hw-ref") != null) return
+    val mw = if (dark) "#F5B942" else "#E8921A"; val tr = if (dark) "#D9C08A" else "#C9A24E"
     style.addLayer(SymbolLayer("hw-ref", "openmaptiles").withSourceLayer("transportation_name")
         .withFilter(Expression.all(Expression.has("ref"), Expression.any(Expression.eq(get("class"), Expression.literal("motorway")), Expression.eq(get("class"), Expression.literal("trunk")))))
         .withProperties(symbolPlacement(Property.SYMBOL_PLACEMENT_LINE), symbolSpacing(320f), textField(get("ref")), textFont(arrayOf("Noto Sans Bold")),
             textSize(Expression.interpolate(Expression.linear(), Expression.zoom(), Expression.stop(6f, 11.5f), Expression.stop(10f, 13.5f), Expression.stop(14f, 15f))),
             textColor("#1A1205"), textHaloColor(Expression.switchCase(Expression.eq(get("class"), Expression.literal("motorway")), Expression.literal(mw), Expression.literal(tr))),
             textHaloWidth(5f), textRotationAlignment(Property.TEXT_ROTATION_ALIGNMENT_VIEWPORT), textKeepUpright(true), textPadding(12f), textAllowOverlap(false))
-        .apply { minZoom = 6f })
+        .apply { minZoom = 5f })
+}
+
+/**
+ * Útszám-pontok a tervezett úton: az egymást követő, azonos útszámú manőverek egy szakasszá vonva; a szakasz közepére
+ * egy tábla, 60 km-nél hosszabb szakaszon 60 km-enként még egy. Autópálya borostyán, egyéb út a téma színével.
+ */
+private fun refMarks(r: NavRoute, from: Int, dark: Boolean): List<JSONObject> {
+    val out = ArrayList<JSONObject>()
+    val mw = if (dark) "#F5B942" else "#E8921A"; val other = if (dark) "#D9C08A" else "#C9A24E"
+    var i = 0; val ms = r.maneuvers
+    while (i < ms.size) {
+        val ref = ms[i].ref; var j = i
+        while (j + 1 < ms.size && ms[j + 1].ref == ref) j++
+        if (ref != null) {
+            val a = maxOf(ms[i].begin, from); val b = minOf(ms[j].end, r.points.size - 1)
+            if (b > a) {
+                val len = r.cum[b] - r.cum[a]
+                val n = maxOf(1, (len / 60_000).toInt())
+                for (k in 0 until n) {
+                    val target = r.cum[a] + len * (k + 0.5) / n
+                    var p = a; while (p < b && r.cum[p + 1] < target) p++
+                    val q = r.points[p]
+                    out.add(JSONObject().put("type", "Feature").put("properties", JSONObject().put("ref", ref).put("bg", if (ref.startsWith("M")) mw else other))
+                        .put("geometry", pointGeom(q.lat, q.lng)))
+                }
+            }
+        }
+        i = j + 1
+    }
+    return out
 }
 
 // ───────── Térkép-nézet és elmosott háttér ─────────
@@ -220,7 +255,7 @@ fun BlurredBackdrop(cam: SharedCamera, dark: Boolean, window: IntArray?, modifie
     val view = rememberMapView()
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
     LaunchedEffect(Unit) { view.getMapAsync { m -> m.uiSettings.setAllGesturesEnabled(false); m.uiSettings.isAttributionEnabled = false; map = m } }
-    LaunchedEffect(map, dark) { map?.setStyle(Style.Builder().fromUri(MAP_STYLE_URL)) { applyMapContrast(it, dark); runCatching { addHighwayLayers(it, dark) } } }
+    LaunchedEffect(map, dark) { map?.setStyle(Style.Builder().fromUri(MAP_STYLE_URL)) { applyMapContrast(it, dark); runCatching { addHighwayLayers(it, dark); addHighwayShields(it, dark) } } }
     LaunchedEffect(map, window) { val w = window; if (map != null && w != null) map!!.setPadding(w[0], w[1], w[2], w[3]) }
     // A kamera állapotát snapshotFlow-n át olvassuk: így a háttér nem rekomponálódik és a korutin nem indul újra minden képkockán,
     // a mozgás pedig ugyanabban a ritmusban követi a térképablakot (zoomnál nincs kései, "ugráló" háttér).
@@ -365,10 +400,13 @@ fun LiveMap(
                 symbolPlacement(Property.SYMBOL_PLACEMENT_LINE), symbolSpacing(260f), textField(get("name")), textFont(arrayOf("Noto Sans Regular")),
                 textSize(12.5f), textColor("#FFFFFF"), textHaloColor("#0B0F14"), textHaloWidth(2f), textMaxAngle(35f), textPadding(4f), textOffset(arrayOf(0f, -0.9f)))
                 .apply { minZoom = 14f })
-            style.addLayer(SymbolLayer("nav-ref", "nav-labels").withFilter(Expression.has("ref")).withProperties(
-                symbolPlacement(Property.SYMBOL_PLACEMENT_LINE), symbolSpacing(240f), textField(get("ref")), textFont(arrayOf("Noto Sans Bold")),
-                textSize(15f), textColor("#FFFFFF"), textHaloColor(hex(palette.primary)), textHaloWidth(5f), textHaloBlur(0f), textRotationAlignment(Property.TEXT_ROTATION_ALIGNMENT_VIEWPORT),
-                textKeepUpright(true), textPadding(6f)))
+            // Útszám-táblák a tervezett úton: szakaszonként (azonos útszámú manőverek összevonva) a közepén, hosszú szakaszon
+            // 60 km-enként ismételve – minden nagyításon mind látszik (M7, M0, M5 egyszerre), a vonal fölött
+            runCatching { addHighwayShields(style, dark) }
+            style.addSource(GeoJsonSource("nav-refs"))
+            style.addLayer(SymbolLayer("nav-ref", "nav-refs").withProperties(
+                textField(get("ref")), textFont(arrayOf("Noto Sans Bold")), textSize(15f), textColor("#1A1205"), textHaloColor(get("bg")), textHaloWidth(5f), textHaloBlur(0f),
+                textAllowOverlap(true), textIgnorePlacement(false), textPadding(2f)))
             style.addSource(GeoJsonSource("nav-stops"))
             style.addLayer(CircleLayer("nav-stops", "nav-stops").withProperties(
                 circleRadius(Expression.switchCase(get("last"), Expression.literal(9f), Expression.literal(6.5f))),
@@ -469,7 +507,6 @@ fun LiveMap(
         val alts = if (nav.active != null) emptyList() else nav.routes.mapIndexedNotNull { i, r -> if (i == nav.selected) null else
             JSONObject().put("type", "Feature").put("properties", JSONObject().put("i", i)).put("geometry", line(r.points)) }
         (style.getSource("nav-alt") as? GeoJsonSource)?.setGeoJson(fc(alts))
-        (style.getLayer("nav-ref") as? SymbolLayer)?.setProperties(textHaloColor(primaryHex))
         // Útszám- és utcanév-címkék: manőverenként a vonal adott szakaszán (aktív navigációnál a még hátralévő részen)
         val lr = nav.active ?: nav.routes.getOrNull(nav.selected)
         val labels = lr?.maneuvers?.mapNotNull { m ->
@@ -479,6 +516,7 @@ fun LiveMap(
                 .put("geometry", line(lr.points.subList(from, to + 1)))
         } ?: emptyList()
         (style.getSource("nav-labels") as? GeoJsonSource)?.setGeoJson(fc(labels))
+        (style.getSource("nav-refs") as? GeoJsonSource)?.setGeoJson(fc(if (lr == null) emptyList() else refMarks(lr, if (nav.active != null) nav.activeFrom else 0, dark)))
         (style.getSource("nav-stops") as? GeoJsonSource)?.setGeoJson(fc(nav.stops.mapIndexed { i, w ->
             JSONObject().put("type", "Feature").put("properties", JSONObject().put("last", i == nav.stops.lastIndex)).put("geometry", pointGeom(w.lat, w.lng)) }))
         (style.getSource("nav-peer") as? GeoJsonSource)?.setGeoJson(fc(nav.peers.flatMap { (c, n) -> listOf(
