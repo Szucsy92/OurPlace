@@ -16,7 +16,7 @@ ICONS = [
     "radar", "crosshair", "bug", "palette", "image-plus", "log-out",
     "route", "flag", "locate-fixed", "square", "save", "list", "eye",   # útvonal-rögzítés és „találjanak el hozzám”
     # navigáció: kereső, megállók, manőverek, hang, jármű
-    "search", "navigation", "info", "grip-vertical", "minus", "user-round", "truck", "volume-2", "volume-x", "external-link",
+    "search", "navigation", "info", "house", "briefcase", "star", "history", "grip-vertical", "minus", "user-round", "truck", "volume-2", "volume-x", "external-link",
     "arrow-up", "arrow-up-right", "arrow-up-left", "corner-up-right", "corner-up-left", "undo-2", "rotate-cw", "merge", "ship",
 ]
 # A lucide időnként átnevez ikont (a régi név alias marad, de nincs külön fájl): ilyenkor az új nevet is megpróbáljuk.

@@ -154,6 +154,16 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
     var navFitN by remember { mutableIntStateOf(0) }
     var navSetHeading by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { g.navigator.cues.collect { c -> toasts.add(ToastMsg("info", c.text, icon = c.icon, ms = 3500)) } }
+    // Más appból megosztott hely (Google Maps, Waze, koordináta, geo:) → úticél a tervezőben
+    LaunchedEffect(Unit) {
+        g.navigator.incoming.collect { txt ->
+            g.navigator.incoming.resetReplayCache()
+            val hit = parseCoordinates(txt) ?: shortMapLink(txt)?.let { l -> runCatching { parseCoordinates(hu.ourplace.app.data.resolveShortLink(l)) }.getOrNull() }
+            if (hit == null) { g.toast("warning", "Ebből a linkből nem olvasható ki hely."); return@collect }
+            g.navigator.addStop(hit.name ?: String.format(Locale.US, "%.5f, %.5f", hit.lat, hit.lng), LatLng(hit.lat, hit.lng))
+            if (g.navigator.active.value == null) { dialog = null; plannerOpen = true; plannerCompact = false }
+        }
+    }
     // A tervező változásakor a kamera a teljes útvonalat mutatja
     LaunchedEffect(plan.routes, plan.selected) { if (plannerOpen && plan.routes.isNotEmpty() && navActive == null) { follow = null; navFitN++ } }
     // A navigáció vége: ha mi kapcsoltuk menetirányra a térképet, visszaállítjuk

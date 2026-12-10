@@ -10,6 +10,7 @@
 //   • Beállítások, utolsó hely, horgony
 //   • Szobák, tagnévsorok, profilképek, személyszínek
 //   • Aláírt gazdai műveletek (kizárások)
+//   • Navigáció: kedvenc helyek (otthon, munkahely, parkoló, csillag) és úticél-előzmények
 //   • Saját helyek (pontok, tanult eltérés, Wi-Fi-minta)
 //   • Rögzített útvonalak (fájlonként)
 //   • Engedélykérés megtörtént-e
@@ -140,6 +141,22 @@ class Store(context: Context) {
     }
 
     // ───────── Saját helyek ─────────
+    // ───────── Navigáció: kedvenc helyek és előzmények ─────────
+    fun loadFavorites(): List<hu.ourplace.app.domain.Favorite> = runCatching {
+        val a = JSONArray(get("favs") ?: return emptyList())
+        (0 until a.length()).mapNotNull { i -> val o = a.getJSONObject(i)
+            hu.ourplace.app.domain.Favorite(o.getString("id"), hu.ourplace.app.domain.FavKind.of(o.optString("kind")), o.optString("name", "Hely"), o.getDouble("lat"), o.getDouble("lng"), o.optLong("at")) }
+    }.getOrDefault(emptyList())
+    fun saveFavorites(l: List<hu.ourplace.app.domain.Favorite>) = put("favs", JSONArray(l.map {
+        JSONObject().put("id", it.id).put("kind", it.kind.key).put("name", it.name).put("lat", it.lat).put("lng", it.lng).put("at", it.at) }).toString())
+    fun loadVisits(): List<hu.ourplace.app.domain.Visit> = runCatching {
+        val a = JSONArray(get("visits") ?: return emptyList())
+        (0 until a.length()).mapNotNull { i -> val o = a.getJSONObject(i)
+            hu.ourplace.app.domain.Visit(o.optString("name", "Úticél"), o.getDouble("lat"), o.getDouble("lng"), o.optInt("n", 1), o.optLong("t"), o.optBoolean("off")) }
+    }.getOrDefault(emptyList())
+    fun saveVisits(l: List<hu.ourplace.app.domain.Visit>) = put("visits", JSONArray(l.map {
+        JSONObject().put("name", it.name).put("lat", it.lat).put("lng", it.lng).put("n", it.count).put("t", it.lastAt).put("off", it.offered) }).toString())
+
     fun loadPlaces(): List<Place> = runCatching {
         val a = JSONArray(get("places") ?: return emptyList())
         (0 until a.length()).map { i -> val p = a.getJSONObject(i)

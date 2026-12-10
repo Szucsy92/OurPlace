@@ -10,6 +10,7 @@
 // Részei:
 //   • PlanState / ActiveNav / NavCue – a felület állapota
 //   • Voice – hangos bemondás (a telefon felolvasója, magyarul)
+//   • Navigator: kedvenc helyek, parkoló, előzmények, bejövő linkek
 //   • Navigator: tervező (megállók, tervezés, változat választása)
 //   • Navigator: navigáció (indítás, leállítás, haladás, bemondások, megérkezés, újratervezés, társak)
 // ══════════════════════════════════════════════════════════════════════════════
@@ -85,7 +86,7 @@ class Voice(private val ctx: Context) {
 
 // ───────── Navigator ─────────
 class Navigator(
-    ctx: Context, private val engine: SharingEngine, private val peers: () -> PeerManager, private val prefs: StateFlow<Prefs>,
+    ctx: Context, private val store: hu.ourplace.app.data.Store, private val engine: SharingEngine, private val peers: () -> PeerManager, private val prefs: StateFlow<Prefs>,
     private val toast: (String, String) -> Unit,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -97,6 +98,36 @@ class Navigator(
     val cues = MutableSharedFlow<NavCue>(extraBufferCapacity = 8)
     /** Az állandó értesítés szövege navigáció közben (a következő manőver); null, ha nem navigálunk. */
     val notifText = MutableStateFlow<String?>(null)
+
+    // ───────── Kedvenc helyek, parkoló, előzmények ─────────
+    private val _favs = MutableStateFlow(store.loadFavorites())
+    val favorites: StateFlow<List<Favorite>> = _favs.asStateFlow()
+    private val _visits = MutableStateFlow(store.loadVisits())
+    val visits: StateFlow<List<Visit>> = _visits.asStateFlow()
+    /** Megosztott / megnyitott link vagy koordináta (Google Maps, Waze, geo:): a felület megnyitja vele a tervezőt. */
+    val incoming = MutableSharedFlow<String>(replay = 1, extraBufferCapacity = 2)
+
+    fun saveFavorite(kind: FavKind, name: String, at: LatLng) {
+        _favs.value = setFavorite(_favs.value, Favorite(UUID.randomUUID().toString(), kind, name.take(60), at.lat, at.lng, System.currentTimeMillis()))
+        store.saveFavorites(_favs.value)
+    }
+    fun removeFavorite(id: String) { _favs.value = removeFavorite(_favs.value, id); store.saveFavorites(_favs.value) }
+    fun renameFavorite(id: String, name: String) { _favs.value = _favs.value.map { if (it.id == id) it.copy(name = name.take(60)) else it }; store.saveFavorites(_favs.value) }
+    /** A mostani helyzet mentése parkolóként (az autóhoz vissza lehet navigálni). */
+    fun parkHere(): Boolean {
+        val p = engine.state.value.point ?: return false
+        val t = java.text.SimpleDateFormat("HH:mm", Locale("hu")).format(java.util.Date())
+        saveFavorite(FavKind.PARKING, "Parkoló ($t)", p); return true
+    }
+    /** A gyakori hely mentését felajánlottuk: többet nem kérdezzük. */
+    fun markOffered(v: Visit) { _visits.value = _visits.value.map { if (distanceMeters(it.pos, v.pos) < 1.0) it.copy(offered = true) else it }; store.saveVisits(_visits.value) }
+    fun clearVisits() { _visits.value = emptyList(); store.saveVisits(emptyList()) }
+    fun removeVisit(v: Visit) { _visits.value = _visits.value.filterNot { distanceMeters(it.pos, v.pos) < 1.0 }; store.saveVisits(_visits.value) }
+    private fun recordStops(stops: List<Waypoint>) {
+        val now = System.currentTimeMillis(); var v = _visits.value
+        for (w in stops) if (!w.name.startsWith("Parkoló")) v = recordVisit(v, w.name, w.at, now)
+        _visits.value = v; store.saveVisits(v)
+    }
 
     fun options() = prefs.value.let { RouteOptions(Vehicle.of(it.vehicle), it.avoidTolls, it.truck) }
 
@@ -142,6 +173,7 @@ class Navigator(
         val p = _plan.value; val r = p.routes.getOrNull(p.selected) ?: return
         val veh = options().vehicle
         _active.value = ActiveNav(r, p.stops, veh)
+        recordStops(p.stops)
         hint = null; spokenFar = -1; spokenNear = -1; offSince = 0; lastReroute = 0; lastPeerSend = 0; lastNotifKey = ""
         engine.setNavigating(true)
         if (prefs.value.navVoice) voice.warm()

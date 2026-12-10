@@ -127,9 +127,14 @@ class MainActivity : ComponentActivity() {
         }.onFailure { sp.edit().putString("icon", have).apply() }
     }
 
-    /** Meghívó link (…#szoba=…) vagy ACTION_SEND-ből érkező kód. */
+    /**
+     * Meghívó link (…#szoba=…), ACTION_SEND-ből érkező kód, vagy megosztott hely: Google Maps / Waze link, koordináta,
+     * geo: URI – ez utóbbiak az útvonaltervezőbe kerülnek úticélként.
+     */
     private fun handleIntent(i: Intent?) {
         val data = i?.dataString ?: i?.getStringExtra(Intent.EXTRA_TEXT) ?: return
-        parseRoomInput(data)?.let { invite.value = it }
+        val room = parseRoomInput(data)
+        if (room != null) { invite.value = room; return }
+        if (hu.ourplace.app.domain.parseCoordinates(data) != null || hu.ourplace.app.domain.isShortMapLink(data)) graph.navigator.incoming.tryEmit(data)
     }
 }

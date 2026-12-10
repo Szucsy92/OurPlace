@@ -37,6 +37,8 @@ domain/  tiszta, platformfüggetlen logika (nincs benne Android-/iOS-API)
 | `WifiPlaces.kt` | Saját helyek Wi-Fi-felismerése (bent a pont a helyén marad) |
 | `MeasureLog.kt` | Mérésnapló formátuma, anonimizálás |
 | `PeerMessages.kt` | P2P üzenettípusok és ellenőrzésük |
+| `Coords.kt` | Koordináta, fok-perc-másodperc, geo:, Google Maps- és Waze-link felismerése (Waze geohash is) |
+| `Favorites.kt` | Kedvenc helyek (otthon, munkahely, parkoló, csillag), úticél-előzmények, gyakori hely ajánlása |
 | `Nav.kt` | Navigáció tiszta logikája: Valhalla kérés/válasz, polyline, illesztés az útvonalra, haladás, szövegek |
 | `Rooms.kt` / `Moderation.kt` | Szobakód, meghívó; aláírt gazdai műveletek |
 | `Roster.kt` | Tagnévsor, profilképek |

@@ -9,6 +9,7 @@
 // Részei:
 //   • fetchRoutes – útvonal(ak) lekérése
 //   • PlaceHit / searchPlaces – helykeresés gépelés közben
+//   • resolveShortLink – rövid Google Maps-link kibontása (csak az átirányítást követi)
 // ══════════════════════════════════════════════════════════════════════════════
 
 package hu.ourplace.app.data
@@ -82,4 +83,24 @@ suspend fun searchPlaces(q: String, near: LatLng?): List<PlaceHit> = withContext
             PlaceHit(title, sub, co.getDouble(1), co.getDouble(0))
         }.distinctBy { "${it.title}|${it.subtitle}" }
     } finally { c.disconnect() }
+}
+
+/**
+ * Rövid térképlink (maps.app.goo.gl) kibontása: csak az átirányításokat követjük (a céloldalt nem töltjük le), a
+ * végső cím tartalmazza a koordinátát. Csak akkor hívjuk, ha a felhasználó ilyen linket illesztett be / osztott meg.
+ */
+suspend fun resolveShortLink(url: String): String = withContext(Dispatchers.IO) {
+    var u = url
+    repeat(6) {
+        val c = URL(u).openConnection() as HttpURLConnection
+        c.instanceFollowRedirects = false; c.requestMethod = "HEAD"; c.setRequestProperty("User-Agent", USER_AGENT)
+        c.connectTimeout = 8000; c.readTimeout = 8000
+        try {
+            val loc = if (c.responseCode in 300..399) c.getHeaderField("Location") else null
+            if (loc.isNullOrEmpty()) return@withContext u
+            u = URL(URL(u), loc).toString()
+            if (hu.ourplace.app.domain.parseCoordinates(u) != null) return@withContext u
+        } finally { c.disconnect() }
+    }
+    u
 }

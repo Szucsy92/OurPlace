@@ -56,6 +56,18 @@
                 <category android:name="android.intent.category.BROWSABLE"/>
                 <data android:scheme="ourplace"/>
             </intent-filter>
+            <!-- Úticél megosztása más appból (Google Maps, Waze: „Megosztás → OurPlace”) és geo: helylinkek -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="text/plain"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="geo"/>
+            </intent-filter>
         </activity>
 
         <!-- Indítóikon a színtéma szerint: témánként egy activity-alias, mindig pontosan egy engedélyezett (MainActivity.syncLauncherIcon) -->

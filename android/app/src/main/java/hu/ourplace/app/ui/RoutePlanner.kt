@@ -8,13 +8,15 @@
 //
 // Részei:
 //   • SearchBubble – a nagyítós buborék
-//   • RoutePlannerSheet – a tervező lap (keresés, megállók, beállítások, változatok, indítás)
-//   • StopRow – egy megálló (húzható)
+//   • RoutePlannerSheet – a tervező lap (keresés, koordináta / Google Maps / Waze link, megállók, beállítások,
+//     változatok, indítás; mentés mód: Otthon / Munkahely / kedvenc)
+//   • QuickChips / FrequentCard – Otthon, Munkahely, autó (parkoló), gyakori hely mentésének ajánlása
+//   • StopList – megállók (húzható, csillagozható)
 //   • RouteCard – egy útvonal-változat
 //   • TruckEditor – a teherautó adatai
 //   • NavBanner – a következő manőver (fent)
 //   • NavBar – érkezés, hang, leállítás (lent)
-//   • NavSettingsPanel / MapSourcePanel – a Beállítások két nézete
+//   • NavSettingsPanel / MapSourcePanel / FavoritesPanel – a Beállítások nézetei
 // ══════════════════════════════════════════════════════════════════════════════
 
 package hu.ourplace.app.ui
@@ -50,6 +52,9 @@ import androidx.compose.ui.zIndex
 import hu.ourplace.app.OurPlaceApp
 import hu.ourplace.app.data.PlaceHit
 import hu.ourplace.app.data.searchPlaces
+import hu.ourplace.app.data.resolveShortLink
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import hu.ourplace.app.domain.*
 import hu.ourplace.app.location.ActiveNav
 import kotlinx.coroutines.delay
@@ -85,6 +90,10 @@ fun RoutePlannerSheet(people: List<PersonTarget>, compact: Boolean, onCompact: (
     var searching by remember { mutableStateOf(false) }
     var searchErr by remember { mutableStateOf<String?>(null) }
     var truckOpen by remember { mutableStateOf(false) }
+    val favs by nav.favorites.collectAsState(); val visits by nav.visits.collectAsState()
+    /** Hely mentése mód (Otthon / Munkahely / kedvenc): a következő választott találat mentődik, nem megálló lesz. */
+    var assign by remember { mutableStateOf<FavKind?>(null) }
+    var linkHit by remember { mutableStateOf<CoordHit?>(null) }
     val vehicle = Vehicle.of(prefs.vehicle)
     val shape = RoundedCornerShape(Radius2xl)
     val maxH = (LocalConfiguration.current.screenHeightDp * 0.72f).dp
@@ -98,13 +107,27 @@ fun RoutePlannerSheet(people: List<PersonTarget>, compact: Boolean, onCompact: (
     val dragPx = with(LocalDensity.current) { 36.dp.toPx() }
     // Keresés gépelés közben (350 ms szünet után; a szolgáltatót nem terheljük minden betűvel)
     LaunchedEffect(query) {
-        val q = query.trim(); searchErr = null
+        val q = query.trim(); searchErr = null; linkHit = null
+        // Koordináta, Google Maps / Waze link: azonnal (rövid linknél kibontás után), névkeresés nélkül
+        parseCoordinates(q)?.let { linkHit = it; hits = emptyList(); searching = false; return@LaunchedEffect }
+        shortMapLink(q)?.let { link ->
+            searching = true; hits = emptyList()
+            runCatching { parseCoordinates(resolveShortLink(link)) }.onSuccess { linkHit = it; if (it == null) searchErr = "Ebből a linkből nem olvasható ki hely." }
+                .onFailure { searchErr = "A link most nem bontható ki." }
+            searching = false; return@LaunchedEffect
+        }
         if (q.length < 3) { hits = emptyList(); searching = false; return@LaunchedEffect }
         delay(350); searching = true
         runCatching { searchPlaces(q, me.point) }.onSuccess { hits = it }.onFailure { searchErr = it.message ?: "A keresés most nem megy." }
         searching = false
     }
-    fun add(name: String, at: LatLng) { nav.addStop(name, at); query = ""; hits = emptyList(); focus.clearFocus() }
+    fun add(name: String, at: LatLng) {
+        val a = assign
+        if (a != null) { nav.saveFavorite(a, if (a == FavKind.STAR) name else a.label, at); g.toast("success", "${a.label} mentve: $name"); assign = null }
+        else nav.addStop(name, at)
+        query = ""; hits = emptyList(); linkHit = null; focus.clearFocus()
+    }
+    fun coordName(h: CoordHit) = h.name ?: String.format(Locale.US, "%.5f, %.5f", h.lat, h.lng)
 
     Column(modifier.fillMaxWidth().heightIn(max = maxH).shadow(28.dp, shape, ambientColor = pal.shade.copy(.9f), spotColor = pal.shade.copy(.9f))
         .clip(shape).background(pal.glassStrong, shape).topHighlight(.10f).border(1.dp, pal.glassEdge, shape).animateContentSize(harmonika())) {
@@ -131,31 +154,56 @@ fun RoutePlannerSheet(people: List<PersonTarget>, compact: Boolean, onCompact: (
         // ── Keresés ──
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Box(Modifier.weight(1f)) {
-                PillInput(query, { query = it }, if (plan.stops.isEmpty()) "Hova mész? Cím, hely…" else "Újabb megálló…", Modifier.focusRequester(fr), max = 120,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), onDone = { hits.firstOrNull()?.let { add(it.title, LatLng(it.lat, it.lng)) } })
+                PillInput(query, { query = it }, when { assign != null -> "${assign!!.label}: cím, hely, link…"; plan.stops.isEmpty() -> "Hova mész? Cím, hely, link…"; else -> "Újabb megálló…" },
+                    Modifier.focusRequester(fr), max = 400, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    onDone = { linkHit?.let { add(coordName(it), LatLng(it.lat, it.lng)) } ?: hits.firstOrNull()?.let { add(it.title, LatLng(it.lat, it.lng)) } })
             }
             Box(Modifier.size(44.dp).glass(22.dp).clip(CircleShape).press(onClick = { focus.clearFocus(); onPickOnMap() }), contentAlignment = Alignment.Center) {
                 LIcon("crosshair", size = 18.dp) }
         }
         ScrollList(Modifier.weight(1f, fill = false).padding(horizontal = 12.dp)) {
-            // ── Találatok ──
+            // ── Mentés mód (Otthon / Munkahely / kedvenc): a jelenlegi helyzet is választható ──
+            assign?.let { k ->
+                Row(Modifier.fillMaxWidth().padding(bottom = 6.dp).clip(RoundedCornerShape(12.dp)).background(pal.primary.copy(alpha = .12f)).padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LIcon(k.icon, size = 16.dp, tint = pal.primary)
+                    Txt("${k.label} mentése: válassz helyet", Modifier.weight(1f), size = 12.5f, weight = 600)
+                    TextBtn("Mégse", { assign = null }, variant = Variant.Ghost, small = true)
+                }
+                me.point?.let { p -> HitRow("locate-fixed", "Jelenlegi helyzetem", null, pal.primary) { add("Jelenlegi helyzet", p) } }
+            }
             val q = query.trim().lowercase()
             if (q.isNotEmpty()) {
+                val favHits = favs.filter { it.name.lowercase().contains(q) || it.kind.label.lowercase().contains(q) }.take(4)
+                val visitHits = rankVisits(visits, System.currentTimeMillis()).filter { v -> v.name.lowercase().contains(q) && favHits.none { distanceMeters(it.pos, v.pos) < SAME_PLACE_M } }.take(4)
                 val localPlaces = places.filter { it.name.lowercase().contains(q) && it.spots.isNotEmpty() }.take(3)
                 val localPeople = people.filter { it.name.lowercase().contains(q) }.take(3)
                 Column(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    linkHit?.let { h -> HitRow("map-pin", coordName(h), if (h.name != null) String.format(Locale.US, "%.5f, %.5f", h.lat, h.lng) else "Koordináta / térképlink", pal.primary) { add(coordName(h), LatLng(h.lat, h.lng)) } }
+                    favHits.forEach { f -> HitRow(f.kind.icon, f.name, f.kind.label, pal.primary) { add(f.name, f.pos) } }
+                    visitHits.forEach { v -> HitRow("history", v.name, "Korábbi úticél · ${v.count}×", pal.mutedForeground) { add(v.name, v.pos) } }
                     localPeople.forEach { p -> HitRow("user-round", p.name, "Szobatárs – a mostani helye", parseColor(p.color)) { add(p.name, p.at) } }
                     localPlaces.forEach { pl -> HitRow("map-pin", pl.name, "Saját hely", pal.primary) { val s = pl.spots.first(); add(pl.name, LatLng(s.lat, s.lng)) } }
                     hits.forEach { h -> HitRow("map-pin", h.title, h.subtitle, pal.mutedForeground) { add(h.title, LatLng(h.lat, h.lng)) } }
                     when {
                         searching -> Txt("Keresés…", size = 12f, color = pal.mutedForeground, modifier = Modifier.padding(8.dp))
                         searchErr != null -> Txt(searchErr!!, size = 12f, color = pal.destructive, modifier = Modifier.padding(8.dp))
-                        q.length >= 3 && hits.isEmpty() && localPlaces.isEmpty() && localPeople.isEmpty() -> Txt("Nincs találat.", size = 12f, color = pal.mutedForeground, modifier = Modifier.padding(8.dp))
+                        q.length >= 3 && linkHit == null && hits.isEmpty() && favHits.isEmpty() && visitHits.isEmpty() && localPlaces.isEmpty() && localPeople.isEmpty() ->
+                            Txt("Nincs találat.", size = 12f, color = pal.mutedForeground, modifier = Modifier.padding(8.dp))
                     }
                 }
-            } else if (plan.stops.isEmpty()) {
-                // Gyors választás: szobatársak és saját helyek
-                Column(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            } else {
+                // ── Gyors választás: Otthon, Munkahely, autó (parkoló), „itt parkolok” ──
+                QuickChips(favs, onGo = { f -> add(f.name, f.pos) }, onAssign = { k -> assign = k; runCatching { fr.requestFocus() } },
+                    onPark = { if (nav.parkHere()) g.toast("success", "Parkoló mentve – innen vissza tudsz navigálni.") else g.toast("warning", "Még nincs meg a helyzeted.") })
+                if (plan.stops.isEmpty() && assign == null) Column(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    // Gyakori, még nem mentett hely: felajánljuk mentésre
+                    frequentCandidate(visits, favs)?.let { v -> FrequentCard(v, onSave = { k -> nav.saveFavorite(k, if (k == FavKind.STAR) v.name else k.label, v.pos); nav.markOffered(v) },
+                        onDismiss = { nav.markOffered(v) }) }
+                    favs.filter { it.kind == FavKind.STAR }.take(5).forEach { f -> HitRow("star", f.name, "Kedvenc", pal.primary) { add(f.name, f.pos) } }
+                    val recent = rankVisits(visits, System.currentTimeMillis()).filter { v -> favs.none { distanceMeters(it.pos, v.pos) < SAME_PLACE_M } }.take(6)
+                    if (recent.isNotEmpty()) Txt("Korábbi úticélok", size = 12f, weight = 600, color = pal.mutedForeground, modifier = Modifier.padding(start = 8.dp, top = 6.dp))
+                    recent.forEach { v -> HitRow("history", v.name, "${v.count}× · ${java.text.SimpleDateFormat("MMM d.", Locale("hu")).format(Date(v.lastAt))}", pal.mutedForeground) { add(v.name, v.pos) } }
                     people.take(4).forEach { p -> HitRow("user-round", p.name, "Szobatárs – a mostani helye", parseColor(p.color)) { add(p.name, p.at) } }
                     places.filter { it.spots.isNotEmpty() }.take(4).forEach { pl -> HitRow("map-pin", pl.name, "Saját hely", pal.primary) { val s = pl.spots.first(); add(pl.name, LatLng(s.lat, s.lng)) } }
                 }
@@ -166,7 +214,10 @@ fun RoutePlannerSheet(people: List<PersonTarget>, compact: Boolean, onCompact: (
                     Row(Modifier.fillMaxWidth().height(40.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         LIcon("locate-fixed", size = 16.dp, tint = pal.primary); Txt("Saját helyzet", size = 13f, color = pal.mutedForeground)
                     }
-                    StopList(plan.stops, onMove = nav::moveStop, onRemove = nav::removeStop)
+                    StopList(plan.stops, favs, onMove = nav::moveStop, onRemove = nav::removeStop, onStar = { w ->
+                        val f = favs.firstOrNull { distanceMeters(it.pos, w.at) < SAME_PLACE_M }
+                        if (f != null) nav.removeFavorite(f.id) else { nav.saveFavorite(FavKind.STAR, w.name, w.at); g.toast("success", "Kedvencekhez adva: ${w.name}") }
+                    })
                 }
                 Spacer(Modifier.height(10.dp))
                 // ── Jármű és beállítások ──
@@ -209,6 +260,48 @@ fun RoutePlannerSheet(people: List<PersonTarget>, compact: Boolean, onCompact: (
     }
 }
 
+/** Otthon, Munkahely (ha nincs mentve: koppintásra megadható), az autó (parkoló) és „Itt parkolok”. */
+@Composable
+private fun QuickChips(favs: List<Favorite>, onGo: (Favorite) -> Unit, onAssign: (FavKind) -> Unit, onPark: () -> Unit) {
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        for (k in listOf(FavKind.HOME, FavKind.WORK)) {
+            val f = favs.firstOrNull { it.kind == k }
+            Chip(k.icon, k.label, set = f != null) { if (f != null) onGo(f) else onAssign(k) }
+        }
+        favs.firstOrNull { it.kind == FavKind.PARKING }?.let { f -> Chip("car", "Vissza az autóhoz", set = true) { onGo(f) } }
+        Chip("map-pin", "Itt parkolok", set = false, onClick = onPark)
+        Chip("star", "Kedvenc mentése", set = false) { onAssign(FavKind.STAR) }
+    }
+}
+
+@Composable
+private fun Chip(icon: String, label: String, set: Boolean, onClick: () -> Unit) =
+    Row(Modifier.clip(RoundedCornerShape(50)).background(if (set) pal.primary.copy(alpha = .16f) else pal.tint.copy(alpha = .07f))
+        .then(if (set) Modifier.border(1.dp, pal.primary.copy(alpha = .5f), RoundedCornerShape(50)) else Modifier)
+        .press(onClick = onClick).padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        LIcon(icon, size = 15.dp, tint = if (set) pal.primary else pal.foreground)
+        Txt(if (set || label != "Otthon" && label != "Munkahely") label else "$label +", size = 13f, weight = 600, maxLines = 1)
+    }
+
+/** Gyakran felkeresett, még nem mentett hely: mentés Otthonnak / Munkahelynek / kedvencnek, vagy elvetés. */
+@Composable
+private fun FrequentCard(v: Visit, onSave: (FavKind) -> Unit, onDismiss: () -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(bottom = 6.dp).glassInset(16.dp).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Txt("Gyakran mész ide", size = 12f, color = pal.mutedForeground)
+                Txt("${v.name} · ${v.count}×", size = 14f, weight = 600, maxLines = 1)
+            }
+            IconBtn("x", "Nem kérem", onDismiss, size = 32.dp, iconSize = 14.dp, tint = pal.mutedForeground)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            TextBtn("Otthon", { onSave(FavKind.HOME) }, variant = Variant.Outline, small = true, icon = "house")
+            TextBtn("Munkahely", { onSave(FavKind.WORK) }, variant = Variant.Outline, small = true, icon = "briefcase")
+            TextBtn("Kedvenc", { onSave(FavKind.STAR) }, variant = Variant.Outline, small = true, icon = "star")
+        }
+    }
+}
+
 /** Kompakt nézet: a kiválasztott útvonal összefoglalója és az indítás – a térkép szinte teljesen látszik. */
 @Composable
 private fun CompactPlan(plan: hu.ourplace.app.location.PlanState, onExpand: () -> Unit, onClose: () -> Unit, onStart: () -> Unit) {
@@ -244,7 +337,7 @@ private fun HitRow(icon: String, title: String, subtitle: String?, tint: android
 
 // ───────── Megállók (húzással átrendezhető lista) ─────────
 @Composable
-private fun StopList(stops: List<Waypoint>, onMove: (Int, Int) -> Unit, onRemove: (String) -> Unit) {
+private fun StopList(stops: List<Waypoint>, favs: List<Favorite>, onMove: (Int, Int) -> Unit, onRemove: (String) -> Unit, onStar: (Waypoint) -> Unit) {
     val rowPx = with(LocalDensity.current) { 44.dp.toPx() }
     var dragId by remember { mutableStateOf<String?>(null) }
     var dragY by remember { mutableFloatStateOf(0f) }
@@ -261,6 +354,8 @@ private fun StopList(stops: List<Waypoint>, onMove: (Int, Int) -> Unit, onRemove
                     if (last) LIcon("flag", size = 11.dp, tint = pal.primaryForeground) else Txt("${i + 1}", size = 11f, weight = 700, mono = true)
                 }
                 Txt(s.name, Modifier.weight(1f), size = 14f, weight = 600, maxLines = 1)
+                val starred = favs.any { distanceMeters(it.pos, s.at) < SAME_PLACE_M }
+                IconBtn("star", if (starred) "Kedvenc törlése" else "Kedvencekhez", { onStar(s) }, size = 36.dp, iconSize = 16.dp, tint = if (starred) pal.warn else pal.mutedForeground)
                 // Fogantyú: húzásra a sor követi az ujjat, félsor elmozdulásnál helyet cserél a szomszédjával
                 if (stops.size > 1) Box(Modifier.size(36.dp).pointerInput(s.id) {
                     detectDragGestures(onDragStart = { dragId = s.id; dragY = 0f }, onDragEnd = { dragId = null; dragY = 0f }, onDragCancel = { dragId = null; dragY = 0f }) { ch, d ->
@@ -422,5 +517,39 @@ fun MapSourcePanel(onBack: () -> Unit) {
                         BtnText(label, c); LIcon("external-link", size = 16.dp, tint = c) }
                 }
             }
+    }
+}
+
+// ───────── Beállítások: Kedvenc helyek és előzmények ─────────
+@Composable
+fun FavoritesPanel(onBack: () -> Unit) {
+    val g = (LocalContext.current.applicationContext as OurPlaceApp).graph
+    val favs by g.navigator.favorites.collectAsState(); val visits by g.navigator.visits.collectAsState()
+    BackHeader("Kedvenc helyek", onBack)
+    ElasticScroll(Modifier.padding(horizontal = 16.dp), maxHeight = dlgMax(560.dp, 100.dp)) {
+        Column(Modifier.fillMaxWidth().padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (favs.isEmpty()) Txt("Még nincs mentett hely. Az útvonaltervezőben az Otthon / Munkahely gombbal, a megálló csillagával vagy az „Itt parkolok” gombbal menthetsz.",
+                size = 12f, color = pal.mutedForeground, lineHeight = 16f)
+            favs.sortedBy { it.kind.ordinal }.forEach { f ->
+                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Box(Modifier.size(30.dp).clip(CircleShape).background(pal.primary.copy(alpha = .16f)), contentAlignment = Alignment.Center) { LIcon(f.kind.icon, size = 15.dp, tint = pal.primary) }
+                    Column(Modifier.weight(1f)) { Txt(f.name, size = 14f, weight = 600, maxLines = 1); Txt(f.kind.label, size = 12f, color = pal.mutedForeground) }
+                    IconBtn("trash-2", "Törlés", { g.navigator.removeFavorite(f.id) }, size = 36.dp, tint = pal.mutedForeground)
+                }
+            }
+            if (visits.isNotEmpty()) {
+                Divider(Modifier.padding(vertical = 8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Txt("Korábbi úticélok (${visits.size})", Modifier.weight(1f), size = 13f, weight = 600)
+                    TextBtn("Mind törlése", { g.navigator.clearVisits() }, variant = Variant.Ghost, small = true)
+                }
+                rankVisits(visits, System.currentTimeMillis()).forEach { v ->
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Txt("${v.name} · ${v.count}×", Modifier.weight(1f), size = 13f, maxLines = 1)
+                        IconBtn("x", "Törlés", { g.navigator.removeVisit(v) }, size = 32.dp, iconSize = 14.dp, tint = pal.mutedForeground)
+                    }
+                }
+            }
+        }
     }
 }

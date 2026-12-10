@@ -123,7 +123,7 @@ class AppGraph(val app: Application) {
     /** Útvonal-rögzítés (saját és mások); a „self” kulcs a saját személy azonosítója a térképen. */
     val recorder = TrackRecorder(store, scope, engine.track, peers.state, hu.ourplace.app.ui.SELF)
     /** Útvonaltervező és navigáció (a társak a megosztáson át látják az úticélt és az érkezést). */
-    val navigator = hu.ourplace.app.location.Navigator(app, engine, { peers }, prefs, ::toast)
+    val navigator = hu.ourplace.app.location.Navigator(app, store, engine, { peers }, prefs, ::toast)
     /** „Találjanak el hozzám”: csak bekapcsolt megosztás mellett él, a megosztás leállításakor kikapcsol. */
     val meeting = MutableStateFlow(false)
     fun setMeeting(on: Boolean) { meeting.value = on; peers.setMeeting(on) }
