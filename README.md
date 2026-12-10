@@ -117,7 +117,7 @@ Navigáció közben fent felugró sáv mutatja a következő manővert (ikon, t�
 
 **Google Maps / Waze:** a keresőbe beírt vagy beillesztett koordinátát („47.4979, 19.0402”, „47°29'52"N 19°02'24"E”), Google Maps-linket (a helynévvel együtt) és Waze-linket felismeri; a rövid maps.app.goo.gl linket kibontja (csak az átirányítást követi). A Google Maps és a Waze „Megosztás” menüjéből, illetve geo: linkkel közvetlenül az OurPlace-be küldhető a hely: úticélként nyílik meg a tervezőben.
 
-Szolgáltatók: útvonal – Valhalla (FOSSGIS, `valhalla1.openstreetmap.de`), keresés – Photon (komoot). Kulcs és fiók nélkül; tervezéskor a megállók és a helyzeted ezekhez kerül. A térkép forrásai a Beállítások → Térkép forrás alatt vannak.
+Szolgáltatók: útvonal – Valhalla (FOSSGIS, `valhalla1.openstreetmap.de`; ha nem érhető el, kétszeri próba után tartalékként a FOSSGIS OSRM-szervere, `routing.openstreetmap.de` – ott teherautó-korlátozás nincs, ezt a tervező jelzi), keresés – Photon (komoot). Kulcs és fiók nélkül; tervezéskor a megállók és a helyzeted ezekhez kerül. A térkép forrásai a Beállítások → Térkép forrás alatt vannak.
 
 ## APK-méret
 

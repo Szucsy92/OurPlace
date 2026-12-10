@@ -38,6 +38,8 @@ import java.util.UUID
 data class PlanState(
     val stops: List<Waypoint> = emptyList(), val routes: List<NavRoute> = emptyList(), val selected: Int = 0,
     val busy: Boolean = false, val error: String? = null, val from: LatLng? = null,
+    /** Megjegyzés a tervezésről (pl. tartalék tervezővel készült, teherautó-korlátozások nélkül). */
+    val note: String? = null,
 )
 
 /** Aktív navigáció. `legStops`: a még hátralévő megállók (az első a következő). */
@@ -157,7 +159,7 @@ class Navigator(
         planJob = scope.launch {
             delay(250)                                    // gyors egymás utáni változásoknál csak egyszer kérdezünk
             runCatching { fetchRoutes(listOf(me) + st.map { it.at }, options(), alternates = 2) }
-                .onSuccess { r -> _plan.update { it.copy(routes = r, selected = 0, busy = false, from = me) } }
+                .onSuccess { r -> _plan.update { it.copy(routes = r, selected = 0, busy = false, from = me, note = hu.ourplace.app.data.fallbackNote) } }
                 .onFailure { e -> if (e !is CancellationException) _plan.update { it.copy(routes = emptyList(), busy = false, error = e.message ?: "Hiba az útvonaltervezésnél.") } }
         }
     }

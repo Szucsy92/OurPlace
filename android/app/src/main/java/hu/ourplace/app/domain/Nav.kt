@@ -154,6 +154,66 @@ private fun parseTrip(trip: JSONObject): NavRoute {
     return NavRoute(pts, mans, legEnds, sum.optDouble("length", 0.0) * 1000, sum.optDouble("time", 0.0), sum.optBoolean("has_toll"), sum.optBoolean("has_highway"))
 }
 
+// ───────── Tartalék: OSRM válasz (ha a Valhalla nem érhető el) ─────────
+/**
+ * Az OSRM (FOSSGIS routing.openstreetmap.de) válaszának átalakítása ugyanarra a modellre. Az OSRM nem ad szöveges
+ * utasítást: a manőver típusából és irányából magyar mondatot építünk, a manőver-típust a Valhalla kódjaira képezzük
+ * (ikonok, bemondás). Teherautó-korlátozást az OSRM nem ismer.
+ */
+fun parseOsrm(root: JSONObject): List<NavRoute> {
+    if (root.optString("code") != "Ok") error(root.optString("message").ifEmpty { "nincs útvonal" })
+    val routes = root.optJSONArray("routes") ?: return emptyList()
+    return (0 until routes.length()).mapNotNull { ri -> runCatching { parseOsrmRoute(routes.getJSONObject(ri)) }.getOrNull() }
+}
+
+private fun parseOsrmRoute(r: JSONObject): NavRoute {
+    val pts = ArrayList<LatLng>(); val mans = ArrayList<Maneuver>(); val legEnds = ArrayList<Int>()
+    var toll = false; var highway = false
+    val legs = r.getJSONArray("legs")
+    for (li in 0 until legs.length()) {
+        val steps = legs.getJSONObject(li).getJSONArray("steps")
+        for (si in 0 until steps.length()) {
+            val st = steps.getJSONObject(si)
+            val g = decodePolyline(st.optString("geometry"), 6)
+            val begin = if (pts.isEmpty()) 0 else pts.size - 1
+            if (pts.isEmpty()) pts.addAll(g) else pts.addAll(g.drop(1))
+            val end = pts.size - 1
+            st.optJSONArray("intersections")?.let { ins -> for (k in 0 until ins.length()) ins.optJSONObject(k)?.optJSONArray("classes")?.let { c ->
+                for (x in 0 until c.length()) { val v = c.optString(x); if (v == "toll") toll = true; if (v == "motorway") highway = true } } }
+            val m = st.optJSONObject("maneuver") ?: JSONObject()
+            val name = st.optString("name").trim(); val ref = st.optString("ref").trim()
+            val names = (ref.split(";").map { it.trim() } + name).filter { it.isNotEmpty() }
+            val (type, text) = osrmText(m.optString("type"), m.optString("modifier"), m.optInt("exit", 0), names.firstOrNull { it == ref.split(";").first().trim() && ref.isNotEmpty() } ?: name.ifEmpty { ref })
+            mans.add(Maneuver(type, text, text, text, names.joinToString(", ").ifEmpty { null }, begin, end, st.optDouble("distance", 0.0), st.optDouble("duration", 0.0), li, names))
+        }
+        legEnds.add(pts.size - 1)
+    }
+    if (pts.size < 2) error("üres útvonal")
+    return NavRoute(pts, mans, legEnds, r.optDouble("distance", 0.0), r.optDouble("duration", 0.0), toll, highway)
+}
+
+/** OSRM manőver → (Valhalla-típuskód, magyar utasítás). */
+internal fun osrmText(type: String, mod: String, exit: Int, road: String): Pair<Int, String> {
+    val on = if (road.isNotEmpty()) " – $road" else ""
+    fun turn(): Pair<Int, String> = when (mod) {
+        "uturn" -> 12 to "Forduljon vissza$on"
+        "sharp right" -> 11 to "Forduljon élesen jobbra$on"; "right" -> 10 to "Forduljon jobbra$on"; "slight right" -> 9 to "Tartson enyhén jobbra$on"
+        "sharp left" -> 14 to "Forduljon élesen balra$on"; "left" -> 15 to "Forduljon balra$on"; "slight left" -> 16 to "Tartson enyhén balra$on"
+        else -> 8 to "Haladjon tovább egyenesen$on"
+    }
+    return when (type) {
+        "depart" -> 1 to "Induljon el$on"
+        "arrive" -> 4 to "Megérkezett az úti célhoz"
+        "roundabout", "rotary", "exit roundabout", "exit rotary" -> 26 to (if (exit > 0) "A körforgalomból a $exit. kijáraton hajtson ki$on" else "Hajtson be a körforgalomba$on")
+        "on ramp" -> (if (mod.contains("left")) 19 else 18) to "Hajtson fel a felhajtón$on"
+        "off ramp" -> (if (mod.contains("left")) 21 else 20) to "Hajtson le a lehajtón$on"
+        "merge" -> 25 to "Csatlakozzon a forgalomhoz$on"
+        "fork" -> if (mod.contains("left")) 24 to "Az elágazásnál tartson balra$on" else if (mod.contains("right")) 23 to "Az elágazásnál tartson jobbra$on" else 22 to "Az elágazásnál haladjon egyenesen$on"
+        "new name", "continue" -> if (mod == "straight" || mod.isEmpty()) 8 to "Haladjon tovább$on" else turn()
+        else -> turn()
+    }
+}
+
 // ───────── Illesztés és haladás ─────────
 /** Pont távolsága egy szakasztól (m) és a vetület aránya a szakaszon (0..1); helyi síkvetületben (városi léptékben pontos). */
 internal fun segDist(p: LatLng, a: LatLng, b: LatLng): Pair<Double, Double> {
