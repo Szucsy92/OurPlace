@@ -26,6 +26,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -71,7 +72,8 @@ fun SearchBubble(hasPlan: Boolean, onClick: () -> Unit, modifier: Modifier = Mod
 
 // ───────── A tervező lap ─────────
 @Composable
-fun RoutePlannerSheet(people: List<PersonTarget>, onClose: () -> Unit, onPickOnMap: () -> Unit, onStart: () -> Unit, modifier: Modifier = Modifier) {
+fun RoutePlannerSheet(people: List<PersonTarget>, compact: Boolean, onCompact: (Boolean) -> Unit, onClose: () -> Unit, onPickOnMap: () -> Unit, onStart: () -> Unit,
+                      modifier: Modifier = Modifier) {
     val ctx = LocalContext.current; val g = (ctx.applicationContext as OurPlaceApp).graph
     val nav = g.navigator
     val plan by nav.plan.collectAsState(); val prefs by g.prefs.collectAsState(); val places by g.places.collectAsState()
@@ -88,7 +90,12 @@ fun RoutePlannerSheet(people: List<PersonTarget>, onClose: () -> Unit, onPickOnM
     val maxH = (LocalConfiguration.current.screenHeightDp * 0.72f).dp
 
     // Üres tervezőnél azonnal a keresőmezőbe ugrunk (a billentyűzettel együtt felemelkedik a lap)
-    LaunchedEffect(Unit) { if (plan.stops.isEmpty()) { delay(150); runCatching { fr.requestFocus() } } }
+    LaunchedEffect(Unit) { if (plan.stops.isEmpty() && !compact) { delay(150); runCatching { fr.requestFocus() } } }
+    // Üres tervezőt nincs mit összecsukni
+    LaunchedEffect(plan.stops.isEmpty()) { if (plan.stops.isEmpty() && compact) onCompact(false) }
+    val canCompact = plan.stops.isNotEmpty()
+    var dragDy by remember { mutableFloatStateOf(0f) }
+    val dragPx = with(LocalDensity.current) { 36.dp.toPx() }
     // Keresés gépelés közben (350 ms szünet után; a szolgáltatót nem terheljük minden betűvel)
     LaunchedEffect(query) {
         val q = query.trim(); searchErr = null
@@ -101,11 +108,26 @@ fun RoutePlannerSheet(people: List<PersonTarget>, onClose: () -> Unit, onPickOnM
 
     Column(modifier.fillMaxWidth().heightIn(max = maxH).shadow(28.dp, shape, ambientColor = pal.shade.copy(.9f), spotColor = pal.shade.copy(.9f))
         .clip(shape).background(pal.glassStrong, shape).topHighlight(.10f).border(1.dp, pal.glassEdge, shape).animateContentSize(harmonika())) {
-        // ── Fejléc ──
-        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Txt("Útvonaltervező", Modifier.weight(1f), size = 16f, weight = 700, display = true)
-            IconBtn("x", "Bezárás", onClose, size = 36.dp, iconSize = 18.dp)
+        // ── Fogantyú + fejléc: lefelé húzva kompakt nézet (a térkép nagy része látszik), felfelé / koppintásra vissza ──
+        Column(Modifier.fillMaxWidth().pointerInput(canCompact) {
+            if (!canCompact) return@pointerInput
+            detectVerticalDragGestures(onDragStart = { dragDy = 0f }, onDragEnd = {
+                if (dragDy > dragPx && !compact) { focus.clearFocus(); onCompact(true) } else if (dragDy < -dragPx && compact) onCompact(false)
+                dragDy = 0f
+            }, onDragCancel = { dragDy = 0f }) { ch, d -> ch.consume(); dragDy += d }
+        }) {
+            Box(Modifier.fillMaxWidth().padding(top = 8.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(width = 40.dp, height = 4.dp).clip(RoundedCornerShape(50)).background(pal.tint.copy(alpha = if (canCompact) .28f else .12f)))
+            }
+            if (!compact) Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                Txt("Útvonaltervező", Modifier.weight(1f), size = 16f, weight = 700, display = true)
+                if (canCompact) IconBtn("chevron-down", "Összecsukás", { focus.clearFocus(); onCompact(true) }, size = 36.dp, iconSize = 18.dp)
+                IconBtn("x", "Bezárás", onClose, size = 36.dp, iconSize = 18.dp)
+            }
         }
+        if (compact) {
+            CompactPlan(plan, onExpand = { onCompact(false) }, onClose = onClose, onStart = onStart)
+        } else {
         // ── Keresés ──
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Box(Modifier.weight(1f)) {
@@ -183,6 +205,29 @@ fun RoutePlannerSheet(people: List<PersonTarget>, onClose: () -> Unit, onPickOnM
             PPButton({ onStart() }, Modifier.weight(1f), enabled = plan.routes.isNotEmpty() && !plan.busy, height = 44.dp) { c ->
                 LIcon("navigation", size = 18.dp, tint = c); Spacer(Modifier.width(8.dp)); BtnText("Indítás", c) }
         } else Spacer(Modifier.height(8.dp))
+        }
+    }
+}
+
+/** Kompakt nézet: a kiválasztott útvonal összefoglalója és az indítás – a térkép szinte teljesen látszik. */
+@Composable
+private fun CompactPlan(plan: hu.ourplace.app.location.PlanState, onExpand: () -> Unit, onClose: () -> Unit, onStart: () -> Unit) {
+    val r = plan.routes.getOrNull(plan.selected)
+    Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 12.dp, top = 4.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        IconBtn("x", "Bezárás", onClose, size = 40.dp, iconSize = 18.dp, tint = pal.mutedForeground)
+        Column(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).press(onClick = onExpand).padding(vertical = 2.dp)) {
+            when {
+                plan.busy -> Txt("Útvonal tervezése…", size = 14f, color = pal.mutedForeground)
+                r == null -> Txt(plan.error ?: "Nincs útvonal", size = 13f, color = pal.destructive, maxLines = 2)
+                else -> {
+                    Txt(fmtDuration(r.timeS), size = 17f, weight = 700, mono = true, color = pal.primary, maxLines = 1)
+                    Txt("${fmtDist(r.lengthM)} · érk. ${clock(System.currentTimeMillis() + (r.timeS * 1000).toLong())}" +
+                        (plan.stops.lastOrNull()?.let { " · ${it.name}" } ?: ""), size = 12f, color = pal.mutedForeground, maxLines = 1)
+                }
+            }
+        }
+        PPButton({ onStart() }, enabled = r != null && !plan.busy, height = 44.dp) { c ->
+            LIcon("navigation", size = 18.dp, tint = c); Spacer(Modifier.width(8.dp)); BtnText("Indítás", c) }
     }
 }
 

@@ -149,6 +149,7 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
     // Útvonaltervező és navigáció
     val plan by g.navigator.plan.collectAsState(); val navActive by g.navigator.active.collectAsState()
     var plannerOpen by remember { mutableStateOf(false) }
+    var plannerCompact by remember { mutableStateOf(false) }
     var pickNav by remember { mutableStateOf(false) }
     var navFitN by remember { mutableIntStateOf(0) }
     var navSetHeading by remember { mutableStateOf(false) }
@@ -292,7 +293,7 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
                     focus = focusReq, onUserTouch = { openJump = 0 },
                     nav = NavMap(plan.routes.takeIf { navActive == null && (plannerOpen || pickNav) } ?: emptyList(), plan.selected, navActive?.route,
                         navActive?.progress?.snap?.seg?.let { it / 5 * 5 } ?: 0, navActive?.legStops ?: if (plannerOpen || pickNav) plan.stops else emptyList(),
-                        remote.mapNotNull { p -> p.nav?.takeIf { p.online && p.sharing }?.let { p.color to it } }, navFitN, if (plannerOpen) .5f else 0f),
+                        remote.mapNotNull { p -> p.nav?.takeIf { p.online && p.sharing }?.let { p.color to it } }, navFitN, if (!plannerOpen) 0f else if (plannerCompact) .18f else .5f),
                     onPickRoute = { g.navigator.selectRoute(it) })
                 // belső árnyék-gyűrű
                 Box(Modifier.fillMaxSize().innerGlow(pal.shade.copy(alpha = .30f)).border(1.dp, pal.tint.copy(alpha = .06f), panelShape))
@@ -417,7 +418,8 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
             Box(Modifier.fillMaxSize().windowInsetsPadding(SafeInsets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)).imePadding().navigationBarsPadding()
                 .padding(start = 9.dp, end = 9.dp, bottom = 9.dp, top = 64.dp), contentAlignment = Alignment.BottomCenter) {
                 RoutePlannerSheet(remote.filter { it.online && it.sharing && it.points.isNotEmpty() }.map { PersonTarget(it.name, it.color, LatLng(it.points.last().lat, it.points.last().lng)) },
-                    onClose = { plannerOpen = false }, onPickOnMap = { pickNav = true }, onStart = { startNav() }, modifier = Modifier.widthIn(max = 560.dp))
+                    compact = plannerCompact, onCompact = { c -> plannerCompact = c; if (plan.routes.isNotEmpty()) { follow = null; navFitN++ } },
+                    onClose = { plannerOpen = false; plannerCompact = false }, onPickOnMap = { pickNav = true }, onStart = { startNav() }, modifier = Modifier.widthIn(max = 560.dp))
             }
         }
 
