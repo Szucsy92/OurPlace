@@ -7,6 +7,7 @@
 // Részei:
 //   • Kérés-típusok és állandók
 //   • Térképszínek, applyMapContrast
+//   • addHighwayLayers – autópályák / gyorsforgalmi utak kiemelése útszám-táblákkal
 //   • rememberMapView / BlurredBackdrop
 //   • MState – jelölő-állapot
 //   • LiveMap
@@ -154,6 +155,37 @@ fun applyMapContrast(style: Style, dark: Boolean) {
     }
 }
 
+// ───────── Autópályák és gyorsforgalmi utak kiemelése ─────────
+/**
+ * Az autópályák (M0, M5, M7…) és a gyorsforgalmi / főutak (trunk, pl. a 8-as 2×2 sávos szakaszai) jól látható,
+ * borostyánszínű vonalat kapnak, rajtuk táblaszerűen az útszám. A rétegek a térkép feliratai alá kerülnek, így a
+ * település- és utcanevek felül maradnak.
+ */
+fun addHighwayLayers(style: Style, dark: Boolean) {
+    if (style.getSource("openmaptiles") == null || style.getLayer("hw-motorway") != null) return
+    val below = style.layers.firstOrNull { it is SymbolLayer }?.id
+    fun add(l: Layer) { if (below != null) style.addLayerBelow(l, below) else style.addLayer(l) }
+    val mw = if (dark) "#F5B942" else "#E8921A"; val tr = if (dark) "#D9C08A" else "#C9A24E"; val cas = if (dark) "#1A1205" else "#7A5410"
+    fun w(vararg zw: Pair<Float, Float>) = Expression.interpolate(Expression.exponential(1.4f), Expression.zoom(), *zw.map { Expression.stop(it.first, it.second) }.toTypedArray())
+    val isLine = Expression.eq(Expression.geometryType(), Expression.literal("LineString"))
+    add(LineLayer("hw-trunk-casing", "openmaptiles").withSourceLayer("transportation").withFilter(Expression.all(isLine, Expression.eq(get("class"), Expression.literal("trunk"))))
+        .withProperties(lineColor(cas), lineOpacity(0.55f), lineWidth(w(6f to 1.6f, 9f to 3f, 12f to 6f, 16f to 14f)), lineCap("round"), lineJoin("round")).apply { minZoom = 6f })
+    add(LineLayer("hw-trunk", "openmaptiles").withSourceLayer("transportation").withFilter(Expression.all(isLine, Expression.eq(get("class"), Expression.literal("trunk"))))
+        .withProperties(lineColor(tr), lineWidth(w(6f to 0.9f, 9f to 1.8f, 12f to 4f, 16f to 10f)), lineCap("round"), lineJoin("round")).apply { minZoom = 6f })
+    add(LineLayer("hw-motorway-casing", "openmaptiles").withSourceLayer("transportation").withFilter(Expression.all(isLine, Expression.eq(get("class"), Expression.literal("motorway"))))
+        .withProperties(lineColor(cas), lineOpacity(0.6f), lineWidth(w(5f to 2f, 8f to 3.6f, 12f to 8f, 16f to 18f)), lineCap("round"), lineJoin("round")).apply { minZoom = 4f })
+    add(LineLayer("hw-motorway", "openmaptiles").withSourceLayer("transportation").withFilter(Expression.all(isLine, Expression.eq(get("class"), Expression.literal("motorway"))))
+        .withProperties(lineColor(mw), lineWidth(w(5f to 1.2f, 8f to 2.4f, 12f to 5.5f, 16f to 13f)), lineCap("round"), lineJoin("round")).apply { minZoom = 4f })
+    // Útszám-táblák: autópálya borostyán, gyorsforgalmi / főút halványabb alapon
+    style.addLayer(SymbolLayer("hw-ref", "openmaptiles").withSourceLayer("transportation_name")
+        .withFilter(Expression.all(Expression.has("ref"), Expression.any(Expression.eq(get("class"), Expression.literal("motorway")), Expression.eq(get("class"), Expression.literal("trunk")))))
+        .withProperties(symbolPlacement(Property.SYMBOL_PLACEMENT_LINE), symbolSpacing(320f), textField(get("ref")), textFont(arrayOf("Noto Sans Bold")),
+            textSize(Expression.interpolate(Expression.linear(), Expression.zoom(), Expression.stop(6f, 11.5f), Expression.stop(10f, 13.5f), Expression.stop(14f, 15f))),
+            textColor("#1A1205"), textHaloColor(Expression.switchCase(Expression.eq(get("class"), Expression.literal("motorway")), Expression.literal(mw), Expression.literal(tr))),
+            textHaloWidth(5f), textRotationAlignment(Property.TEXT_ROTATION_ALIGNMENT_VIEWPORT), textKeepUpright(true), textPadding(12f), textAllowOverlap(false))
+        .apply { minZoom = 6f })
+}
+
 // ───────── Térkép-nézet és elmosott háttér ─────────
 @Composable
 fun rememberMapView(): MapView {
@@ -182,7 +214,7 @@ fun BlurredBackdrop(cam: SharedCamera, dark: Boolean, window: IntArray?, modifie
     val view = rememberMapView()
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
     LaunchedEffect(Unit) { view.getMapAsync { m -> m.uiSettings.setAllGesturesEnabled(false); m.uiSettings.isAttributionEnabled = false; map = m } }
-    LaunchedEffect(map, dark) { map?.setStyle(Style.Builder().fromUri(MAP_STYLE_URL)) { applyMapContrast(it, dark) } }
+    LaunchedEffect(map, dark) { map?.setStyle(Style.Builder().fromUri(MAP_STYLE_URL)) { applyMapContrast(it, dark); runCatching { addHighwayLayers(it, dark) } } }
     LaunchedEffect(map, window) { val w = window; if (map != null && w != null) map!!.setPadding(w[0], w[1], w[2], w[3]) }
     // A kamera állapotát snapshotFlow-n át olvassuk: így a háttér nem rekomponálódik és a korutin nem indul újra minden képkockán,
     // a mozgás pedig ugyanabban a ritmusban követi a térképablakot (zoomnál nincs kései, "ugráló" háttér).
@@ -294,6 +326,7 @@ fun LiveMap(
         ready = false
         m.setStyle(Style.Builder().fromUri(MAP_STYLE_URL)) { style ->
             applyMapContrast(style, dark)
+            runCatching { addHighwayLayers(style, dark) }
             style.addSource(GeoJsonSource("trails"))
             style.addLayer(LineLayer("trails-glow", "trails").withProperties(lineColor(get("color")), lineWidth(13f), lineOpacity(0.28f), lineBlur(5f), lineCap("round"), lineJoin("round")))
             style.addLayer(LineLayer("trails", "trails").withProperties(lineColor(get("color")), lineWidth(4f), lineOpacity(0.96f), lineBlur(0.15f), lineCap("round"), lineJoin("round")))
@@ -327,9 +360,9 @@ fun LiveMap(
                 textSize(12.5f), textColor("#FFFFFF"), textHaloColor("#0B0F14"), textHaloWidth(2f), textMaxAngle(35f), textPadding(4f), textOffset(arrayOf(0f, -0.9f)))
                 .apply { minZoom = 14f })
             style.addLayer(SymbolLayer("nav-ref", "nav-labels").withFilter(Expression.has("ref")).withProperties(
-                symbolPlacement(Property.SYMBOL_PLACEMENT_LINE), symbolSpacing(380f), textField(get("ref")), textFont(arrayOf("Noto Sans Bold")),
-                textSize(13f), textColor("#FFFFFF"), textHaloColor(hex(palette.primary)), textHaloWidth(4f), textHaloBlur(0f), textRotationAlignment(Property.TEXT_ROTATION_ALIGNMENT_VIEWPORT),
-                textKeepUpright(true), textPadding(10f)))
+                symbolPlacement(Property.SYMBOL_PLACEMENT_LINE), symbolSpacing(240f), textField(get("ref")), textFont(arrayOf("Noto Sans Bold")),
+                textSize(15f), textColor("#FFFFFF"), textHaloColor(hex(palette.primary)), textHaloWidth(5f), textHaloBlur(0f), textRotationAlignment(Property.TEXT_ROTATION_ALIGNMENT_VIEWPORT),
+                textKeepUpright(true), textPadding(6f)))
             style.addSource(GeoJsonSource("nav-stops"))
             style.addLayer(CircleLayer("nav-stops", "nav-stops").withProperties(
                 circleRadius(Expression.switchCase(get("last"), Expression.literal(9f), Expression.literal(6.5f))),
