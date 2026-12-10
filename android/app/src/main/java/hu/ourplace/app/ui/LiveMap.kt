@@ -158,13 +158,19 @@ fun applyMapContrast(style: Style, dark: Boolean) {
 // ───────── Autópályák és gyorsforgalmi utak kiemelése ─────────
 /**
  * Az autópályák (M0, M5, M7…) és a gyorsforgalmi / főutak (trunk, pl. a 8-as 2×2 sávos szakaszai) jól látható,
- * borostyánszínű vonalat kapnak, rajtuk táblaszerűen az útszám. A rétegek a térkép feliratai alá kerülnek, így a
- * település- és utcanevek felül maradnak.
+ * borostyánszínű vonalat kapnak, rajtuk táblaszerűen az útszám. A vonalak a stílus saját út-rétegei fölé kerülnek
+ * (különben azok eltakarják), a táblák a legfelső rétegbe.
  */
 fun addHighwayLayers(style: Style, dark: Boolean) {
     if (style.getSource("openmaptiles") == null || style.getLayer("hw-motorway") != null) return
+    // A stílus saját útvonalai fölé (különben azok lilán eltakarják), de a feliratok alá: a legfelső út-réteg után, sorban
+    var anchor = style.layers.lastOrNull { it is LineLayer && (it.id.startsWith("highway_") || it.id.startsWith("road_")) }?.id
     val below = style.layers.firstOrNull { it is SymbolLayer }?.id
-    fun add(l: Layer) { if (below != null) style.addLayerBelow(l, below) else style.addLayer(l) }
+    fun add(l: Layer) {
+        val a = anchor
+        when { a != null -> style.addLayerAbove(l, a); below != null -> style.addLayerBelow(l, below); else -> style.addLayer(l) }
+        anchor = l.id
+    }
     val mw = if (dark) "#F5B942" else "#E8921A"; val tr = if (dark) "#D9C08A" else "#C9A24E"; val cas = if (dark) "#1A1205" else "#7A5410"
     fun w(vararg zw: Pair<Float, Float>) = Expression.interpolate(Expression.exponential(1.4f), Expression.zoom(), *zw.map { Expression.stop(it.first, it.second) }.toTypedArray())
     val isLine = Expression.eq(Expression.geometryType(), Expression.literal("LineString"))
