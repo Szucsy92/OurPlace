@@ -111,7 +111,7 @@ A térkép jobb alsó sarkában lévő nagyítós buborék nyitja az útvonalter
 
 Navigáció közben fent felugró sáv mutatja a következő manővert (ikon, távolság, utasítás), lent az érkezést; a telefon felolvasója magyarul bemondja az irányokat (kapcsolható), és az állandó értesítésben is a következő manőver látszik. Letérésnél újratervez a menetirány figyelembevételével; megállónként jelzi a megérkezést. Bekapcsolt megosztásnál a szobatársak látják az úticélt, a várható érkezést és a még hátralévő útvonalat (szaggatott vonal a színeddel; a személysávban „→ úticél · érkezés”). Az alkalmazás értesítései is ilyen felülről beúszó sávként jelennek meg.
 
-**Autópályák:** az utak a színtéma kiemelő színének árnyalatait kapják (sötét és világos térképen is): az autópályák (M0, M5, M7…) magát a színt, vastagabb vonallal, a gyorsforgalmi / főutak (trunk, pl. a 8-as 2×2 sávos része) világosabb, a többi főút tompított árnyalatot; rajtuk útszám-tábla. Ez az egész térképen így van, nem csak a tervezett úton.
+**Utak és útvonal:** az utak a térkép eredeti színeit kapják (sötét: lila, világos: sárga), de az autópályák (M0, M5, M7…), a gyorsforgalmi utak (trunk, pl. a 8-as 2×2 sávos része) és a főutak vastagabban, kerettel, útszám-táblával – már kicsinyítve is. A navigációs útvonal a színtéma kiegészítő színében fut, hogy erősen elváljon: zöld témához rózsaszín-bíbor, kékhez sárga, sárgához kék, lilához zöld, korallhoz türkiz.
 
 **Térkép a tervezett úton:** az útvonal mentén táblaszerűen látszanak az útszámok (M5, M7, 7…), közelítve (14-es zoomtól) az utcanevek is végig.
 

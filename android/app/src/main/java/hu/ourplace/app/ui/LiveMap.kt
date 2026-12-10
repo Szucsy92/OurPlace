@@ -7,7 +7,8 @@
 // Részei:
 //   • Kérés-típusok és állandók
 //   • Térképszínek, applyMapContrast
-//   • addHighwayLayers – autópályák / gyorsforgalmi utak kiemelése útszám-táblákkal
+//   • RoadTint / applyRoadTint – az utak eredeti térképszínei
+//   • addHighwayLayers / addHighwayShields – autópályák, gyorsforgalmi és főutak vastagabban, útszám-táblákkal
 //   • rememberMapView / BlurredBackdrop
 //   • MState – jelölő-állapot
 //   • LiveMap
@@ -156,17 +157,13 @@ fun applyMapContrast(style: Style, dark: Boolean) {
 }
 
 // ───────── Utak a téma színében ─────────
-/** Az utak színei a téma kiemelő színének árnyalataiból: autópálya = maga a szín, gyorsforgalmi = világosabb, főutak = tompított. */
+/** Az utak színei: a térkép eredeti színei (sötét: lila, világos: sárga), a fontos utak vastagabban és kerettel. */
 class RoadTint(val motorway: String, val trunk: String, val major: String, val casing: String, val shieldText: String)
 
-fun roadTint(primary: androidx.compose.ui.graphics.Color, dark: Boolean): RoadTint {
-    fun lerp(a: androidx.compose.ui.graphics.Color, b: androidx.compose.ui.graphics.Color, t: Float) = androidx.compose.ui.graphics.lerp(a, b, t)
-    val white = androidx.compose.ui.graphics.Color.White; val black = androidx.compose.ui.graphics.Color.Black
-    return if (dark) RoadTint(hex(primary), hex(lerp(primary, white, .38f)), hex(lerp(primary, androidx.compose.ui.graphics.Color(0xFF1F2233), .42f)), "#0B0F14", "#0B0F14")
-    else RoadTint(hex(lerp(primary, black, .08f)), hex(lerp(primary, white, .30f)), hex(lerp(primary, white, .45f)), hex(lerp(primary, black, .55f)), "#FFFFFF")
-}
+fun roadTint(dark: Boolean): RoadTint = if (dark) RoadTint(DARK_COLORS.roadMajor, "#CDB6FA", DARK_COLORS.roadMajor, "#0B0F14", "#0B0F14")
+    else RoadTint(LIGHT_COLORS.roadMajor, "#F8D978", LIGHT_COLORS.roadMajor, "#8A6A10", "#2C3347")
 
-/** A térkép saját útrétegei (régen lila) és a kiemelő rétegek átszínezése; témaváltáskor a stílus újratöltése nélkül is. */
+/** A térkép saját útrétegei és a kiemelő rétegek színei (az eredeti térképszínek). */
 fun applyRoadTint(style: Style, t: RoadTint) {
     for (layer in style.layers) runCatching {
         val id = layer.id
@@ -177,6 +174,7 @@ fun applyRoadTint(style: Style, t: RoadTint) {
     }
     (style.getLayer("hw-motorway") as? LineLayer)?.setProperties(lineColor(t.motorway))
     (style.getLayer("hw-trunk") as? LineLayer)?.setProperties(lineColor(t.trunk))
+    (style.getLayer("hw-primary") as? LineLayer)?.setProperties(lineColor(t.major))
     (style.getLayer("hw-motorway-casing") as? LineLayer)?.setProperties(lineColor(t.casing))
     (style.getLayer("hw-trunk-casing") as? LineLayer)?.setProperties(lineColor(t.casing))
     (style.getLayer("hw-ref") as? SymbolLayer)?.setProperties(textColor(t.shieldText),
@@ -186,8 +184,8 @@ fun applyRoadTint(style: Style, t: RoadTint) {
 
 // ───────── Autópályák és gyorsforgalmi utak kiemelése ─────────
 /**
- * Az autópályák (M0, M5, M7…) és a gyorsforgalmi / főutak (trunk, pl. a 8-as 2×2 sávos szakaszai) jól látható,
- * borostyánszínű vonalat kapnak, rajtuk táblaszerűen az útszám. A vonalak a stílus saját út-rétegei fölé kerülnek
+ * Az autópályák (M0, M5, M7…), a gyorsforgalmi utak (trunk, pl. a 8-as 2×2 sávos szakaszai) és a főutak vastagabb,
+ * kerettel kiemelt vonalat kapnak a térkép eredeti színében, rajtuk táblaszerűen az útszám. A vonalak a stílus saját út-rétegei fölé kerülnek
  * (különben azok eltakarják), a táblák a legfelső rétegbe.
  */
 fun addHighwayLayers(style: Style, dark: Boolean) {
@@ -203,6 +201,9 @@ fun addHighwayLayers(style: Style, dark: Boolean) {
     val mw = if (dark) "#F5B942" else "#E8921A"; val tr = if (dark) "#D9C08A" else "#C9A24E"; val cas = if (dark) "#1A1205" else "#7A5410"
     fun w(vararg zw: Pair<Float, Float>) = Expression.interpolate(Expression.exponential(1.4f), Expression.zoom(), *zw.map { Expression.stop(it.first, it.second) }.toTypedArray())
     val isLine = Expression.eq(Expression.geometryType(), Expression.literal("LineString"))
+    // Főutak (primary) is vastagabban, hogy kicsinyítve is kivehetők legyenek
+    add(LineLayer("hw-primary", "openmaptiles").withSourceLayer("transportation").withFilter(Expression.all(isLine, Expression.eq(get("class"), Expression.literal("primary"))))
+        .withProperties(lineColor(tr), lineOpacity(0.9f), lineWidth(w(7f to 0.8f, 10f to 1.6f, 13f to 3.2f, 16f to 8f)), lineCap("round"), lineJoin("round")).apply { minZoom = 7f })
     add(LineLayer("hw-trunk-casing", "openmaptiles").withSourceLayer("transportation").withFilter(Expression.all(isLine, Expression.eq(get("class"), Expression.literal("trunk"))))
         .withProperties(lineColor(cas), lineOpacity(0.55f), lineWidth(w(5f to 1.8f, 7f to 2.6f, 9f to 3.4f, 12f to 6f, 16f to 14f)), lineCap("round"), lineJoin("round")).apply { minZoom = 5f })
     add(LineLayer("hw-trunk", "openmaptiles").withSourceLayer("transportation").withFilter(Expression.all(isLine, Expression.eq(get("class"), Expression.literal("trunk"))))
@@ -281,12 +282,10 @@ private data class CamState(val lat: Double, val lng: Double, val zoom: Double, 
 /** A térképablakon kívül látható elmosott háttér: ugyanaz a térkép, a térképablak kameráját követi (a webes „veil” + tükör-canvas megfelelője). */
 @Composable
 fun BlurredBackdrop(cam: SharedCamera, dark: Boolean, window: IntArray?, modifier: Modifier = Modifier) {
-    val tint = pal.primary
     val view = rememberMapView()
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
     LaunchedEffect(Unit) { view.getMapAsync { m -> m.uiSettings.setAllGesturesEnabled(false); m.uiSettings.isAttributionEnabled = false; map = m } }
-    LaunchedEffect(map, tint) { map?.style?.takeIf { it.isFullyLoaded }?.let { runCatching { applyRoadTint(it, roadTint(tint, dark)) } } }
-    LaunchedEffect(map, dark) { map?.setStyle(Style.Builder().fromUri(MAP_STYLE_URL)) { applyMapContrast(it, dark); runCatching { addHighwayLayers(it, dark); addHighwayShields(it, dark); applyRoadTint(it, roadTint(tint, dark)) } } }
+    LaunchedEffect(map, dark) { map?.setStyle(Style.Builder().fromUri(MAP_STYLE_URL)) { applyMapContrast(it, dark); runCatching { addHighwayLayers(it, dark); addHighwayShields(it, dark); applyRoadTint(it, roadTint(dark)) } } }
     LaunchedEffect(map, window) { val w = window; if (map != null && w != null) map!!.setPadding(w[0], w[1], w[2], w[3]) }
     // A kamera állapotát snapshotFlow-n át olvassuk: így a háttér nem rekomponálódik és a korutin nem indul újra minden képkockán,
     // a mozgás pedig ugyanabban a ritmusban követi a térképablakot (zoomnál nincs kései, "ugráló" háttér).
@@ -423,8 +422,8 @@ fun LiveMap(
             style.addLayer(LineLayer("nav-alt", "nav-alt").withProperties(lineColor("#8A93A0"), lineWidth(6f), lineOpacity(0.85f), lineCap("round"), lineJoin("round")))
             style.addSource(GeoJsonSource("nav"))
             style.addLayer(LineLayer("nav-casing", "nav").withProperties(lineColor("#0B0F14"), lineWidth(12f), lineOpacity(0.55f), lineCap("round"), lineJoin("round")))
-            style.addLayer(LineLayer("nav-glow", "nav").withProperties(lineColor(hex(palette.primary)), lineWidth(16f), lineOpacity(0.25f), lineBlur(6f), lineCap("round"), lineJoin("round")))
-            style.addLayer(LineLayer("nav", "nav").withProperties(lineColor(hex(palette.primary)), lineWidth(7f), lineCap("round"), lineJoin("round")))
+            style.addLayer(LineLayer("nav-glow", "nav").withProperties(lineColor(hex(palette.route)), lineWidth(16f), lineOpacity(0.25f), lineBlur(6f), lineCap("round"), lineJoin("round")))
+            style.addLayer(LineLayer("nav", "nav").withProperties(lineColor(hex(palette.route)), lineWidth(8f), lineCap("round"), lineJoin("round")))
             // Útszámok (M5, 7…) táblaszerűen a vonal mentén, közelítve az utcanevek is végig
             style.addSource(GeoJsonSource("nav-labels"))
             style.addLayer(SymbolLayer("nav-names", "nav-labels").withFilter(Expression.has("name")).withProperties(
@@ -441,9 +440,9 @@ fun LiveMap(
             style.addSource(GeoJsonSource("nav-stops"))
             style.addLayer(CircleLayer("nav-stops", "nav-stops").withProperties(
                 circleRadius(Expression.switchCase(get("last"), Expression.literal(9f), Expression.literal(6.5f))),
-                circleColor(Expression.switchCase(get("last"), Expression.literal(hex(palette.primary)), Expression.literal("#FFFFFF"))),
-                circleStrokeColor(Expression.switchCase(get("last"), Expression.literal("#FFFFFF"), Expression.literal(hex(palette.primary)))), circleStrokeWidth(3f)))
-            runCatching { applyRoadTint(style, roadTint(palette.primary, dark)) }
+                circleColor(Expression.switchCase(get("last"), Expression.literal(hex(palette.route)), Expression.literal("#FFFFFF"))),
+                circleStrokeColor(Expression.switchCase(get("last"), Expression.literal("#FFFFFF"), Expression.literal(hex(palette.route)))), circleStrokeWidth(3f)))
+            runCatching { applyRoadTint(style, roadTint(dark)) }
             ready = true
         }
     }
@@ -525,9 +524,7 @@ fun LiveMap(
         }
     }
     // ── Navigáció rajzolása ──
-    val primaryHex = hex(palette.primary)
-    // Színtéma-váltás: az utak a stílus újratöltése nélkül kapják az új árnyalatokat
-    LaunchedEffect(primaryHex, ready) { if (ready) map?.style?.let { runCatching { applyRoadTint(it, roadTint(palette.primary, dark)) } } }
+    val primaryHex = hex(palette.route)       // az útvonal a téma kiegészítő színében (erős kontraszt)
     LaunchedEffect(nav.routes, nav.selected, nav.active, nav.activeFrom, nav.stops, nav.peers, ready, primaryHex) {
         val m = map ?: return@LaunchedEffect; if (!ready) return@LaunchedEffect
         val style = m.style ?: return@LaunchedEffect
@@ -550,7 +547,7 @@ fun LiveMap(
                 .put("geometry", line(lr.points.subList(from, to + 1)))
         } ?: emptyList()
         (style.getSource("nav-labels") as? GeoJsonSource)?.setGeoJson(fc(labels))
-        (style.getSource("nav-refs") as? GeoJsonSource)?.setGeoJson(fc(if (lr == null) emptyList() else refMarks(lr, if (nav.active != null) nav.activeFrom else 0, roadTint(palette.primary, dark))))
+        (style.getSource("nav-refs") as? GeoJsonSource)?.setGeoJson(fc(if (lr == null) emptyList() else refMarks(lr, if (nav.active != null) nav.activeFrom else 0, roadTint(dark))))
         (style.getSource("nav-stops") as? GeoJsonSource)?.setGeoJson(fc(nav.stops.mapIndexed { i, w ->
             JSONObject().put("type", "Feature").put("properties", JSONObject().put("last", i == nav.stops.lastIndex)).put("geometry", pointGeom(w.lat, w.lng)) }))
         (style.getSource("nav-peer") as? GeoJsonSource)?.setGeoJson(fc(nav.peers.flatMap { (c, n) -> listOf(
