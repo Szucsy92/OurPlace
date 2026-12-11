@@ -48,7 +48,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.boundsInParent
 import androidx.compose.ui.layout.layout
@@ -386,15 +385,6 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
                 // Útvonaltervező buborék (jobbra lent) / navigáció közben az érkezés és a vezérlők
                 if (navActive == null && !pickNav) SearchBubble(plan.stops.isNotEmpty(), { plannerOpen = true; if (plan.stops.isNotEmpty() && plan.routes.isEmpty()) g.navigator.replan() },
                     Modifier.align(Alignment.BottomEnd).padding(bottom = 16.dp, end = 12.dp))
-                // A kinyitott panel mögött a térkép elmosott képe (Android 12+), csak a panel alakjában
-                val bd = stepsBackdrop
-                if (stepsPanelOpen && bd != null && android.os.Build.VERSION.SDK_INT >= 31) {
-                    val rect = navPanelRect
-                    androidx.compose.foundation.Image(bd, null, Modifier.fillMaxSize().drawWithContent {
-                        val path = androidx.compose.ui.graphics.Path().apply { addRoundRect(androidx.compose.ui.geometry.RoundRect(rect, androidx.compose.ui.geometry.CornerRadius(28.dp.toPx()))) }
-                        clipPath(path) { this@drawWithContent.drawContent() }
-                    }.blur(18.dp), contentScale = androidx.compose.ui.layout.ContentScale.FillBounds)
-                }
                 // Kinyitott lépéslista: bárhova koppintva a térképen becsukódik
                 if (showSteps && navActive != null) Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { stepsTick = -Math.abs(stepsTick) - 1 } })
                 navActive?.let { a -> NavBar(a, prefs.navVoice, { g.updatePrefs { it.copy(navVoice = !it.navVoice) } },
@@ -404,7 +394,8 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
                     modifier = Modifier.align(Alignment.BottomStart).padding(bottom = 12.dp, start = if (stepsPanelOpen) 12.dp else 68.dp, end = 12.dp).fillMaxWidth()
                         .onGloballyPositioned { navPanelRect = it.boundsInParent() },
                     expanded = showSteps, onStepsTouch = { stepsTick = Math.abs(stepsTick) + 1 },
-                    onCollapse = { stepsTick = -Math.abs(stepsTick) - 1 }, onOpenChange = { stepsPanelOpen = it }, frosted = stepsBackdrop != null && android.os.Build.VERSION.SDK_INT >= 31,
+                    onCollapse = { stepsTick = -Math.abs(stepsTick) - 1 }, onOpenChange = { stepsPanelOpen = it },
+                    backdrop = stepsBackdrop, backdropOffset = navPanelRect.topLeft, frosted = stepsBackdrop != null && android.os.Build.VERSION.SDK_INT >= 31,
                     stepsMaxHeight = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 0.5f).dp - 140.dp) }
                 // Lépéslista (az érkezési idő fölött); görgetéskor az 5 mp-es visszaugrás újraindul
                 // Cím-kérdés

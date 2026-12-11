@@ -54,6 +54,7 @@ import androidx.compose.ui.zIndex
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.onSizeChanged
 import kotlinx.coroutines.launch
@@ -533,7 +534,8 @@ fun RoundaboutGlyph(exit: Int, size: androidx.compose.ui.unit.Dp, color: android
 @Composable
 fun NavBar(a: ActiveNav, voice: Boolean, onVoice: () -> Unit, mode: VoiceMode, onMode: () -> Unit, onOverview: () -> Unit, onStop: () -> Unit, modifier: Modifier = Modifier,
            expanded: Boolean = false, onStepsTouch: () -> Unit = {}, stepsMaxHeight: androidx.compose.ui.unit.Dp = 320.dp, frosted: Boolean = false,
-           onCollapse: () -> Unit = {}, onOpenChange: (Boolean) -> Unit = {}) {
+           onCollapse: () -> Unit = {}, onOpenChange: (Boolean) -> Unit = {},
+           backdrop: androidx.compose.ui.graphics.ImageBitmap? = null, backdropOffset: androidx.compose.ui.geometry.Offset = androidx.compose.ui.geometry.Offset.Zero) {
     val pr = a.progress
     val remS = pr?.remainingS ?: a.route.timeS; val remM = pr?.remainingM ?: a.route.lengthM
     // Kinyitva maga a sáv nő felfelé (legfeljebb a képernyő feléig); ilyenkor átlátszatlan, hogy a térkép feliratai ne keveredjenek a lépésekkel
@@ -548,7 +550,12 @@ fun NavBar(a: ActiveNav, voice: Boolean, onVoice: () -> Unit, mode: VoiceMode, o
     var drag by remember { mutableStateOf(0f) }
     LaunchedEffect(expanded) { if (expanded) drag = 0f }
     val density = LocalDensity.current
-    Column(modifier.then(if (open) Modifier.shadow(18.dp, shape).clip(shape).background(pal.glassStrong.copy(alpha = if (frosted) .62f else .9f), shape)
+    Box(modifier.then(if (open) Modifier.shadow(18.dp, shape).clip(shape) else Modifier)) {
+    // Homályos háttér: a térkép pillanatképe pontosan a panel alatt lévő része, elmosva (Android 12+), a panel alakjára vágva
+    if (open && frosted && backdrop != null && android.os.Build.VERSION.SDK_INT >= 31) Box(Modifier.matchParentSize().graphicsLayer {
+        renderEffect = androidx.compose.ui.graphics.BlurEffect(18.dp.toPx(), 18.dp.toPx(), androidx.compose.ui.graphics.TileMode.Clamp); clip = true; this.shape = shape
+    }.drawBehind { drawImage(backdrop, topLeft = androidx.compose.ui.geometry.Offset(-backdropOffset.x, -backdropOffset.y)) })
+    Column(Modifier.then(if (open) Modifier.background(pal.glassStrong.copy(alpha = if (frosted) .62f else .9f), shape)
         .border(1.dp, pal.glassEdge, shape) else Modifier.glass(shape = shape))) {
     AnimatedVisibility(vis, enter = expandVertically(tween(280), expandFrom = Alignment.Bottom) + fadeIn(tween(200)),
         exit = shrinkVertically(tween(280), shrinkTowards = Alignment.Bottom) + fadeOut(tween(200))) {
@@ -573,6 +580,7 @@ fun NavBar(a: ActiveNav, voice: Boolean, onVoice: () -> Unit, mode: VoiceMode, o
             contentAlignment = Alignment.Center) { Txt(modeShort(mode), size = 10.5f, weight = 700, color = pal.primary, mono = true, maxLines = 1) }
         IconBtn(if (voice) "volume-2" else "volume-x", "Hang", onVoice, size = 40.dp, iconSize = 19.dp, tint = if (voice) pal.foreground else pal.mutedForeground)
         IconBtn("x", "Navigáció leállítása", onStop, size = 40.dp, iconSize = 19.dp, tint = pal.destructive)
+    }
     }
     }
 }
@@ -613,7 +621,6 @@ fun RouteStepsList(a: ActiveNav, onTouch: () -> Unit, maxHeight: androidx.compos
                 }
             }
         }
-        Box(Modifier.fillMaxWidth().padding(horizontal = 18.dp).height(1.dp).background(pal.tint.copy(alpha = .08f)))
     }
 }
 
