@@ -14,7 +14,7 @@ package hu.ourplace.app.domain
 import org.json.JSONObject
 import java.net.URI
 
-/** OTA: a kiadások helye a GitHub Releases; a címke a futás sorszámával végződik (v3.2.6-2026-12-09_1530-42): ez a versionCode. */
+/** OTA: a kiadások helye a GitHub Releases; a címke a futás sorszámával végződik (v3.2.8-2026-12-09_1530-42): ez a versionCode. */
 data class AppRelease(val versionCode: Long, val version: String, val apk: String)
 
 private val REPO_RE = Regex("^[\\w.-]{1,100}/[\\w.-]{1,100}$")
@@ -28,7 +28,7 @@ fun validApkUrl(v: String?): Boolean = runCatching {
     u.scheme == "https" && u.host == "github.com" && APK_PATH.containsMatchIn(u.path)
 }.getOrDefault(false)
 
-/** „v3.2.6-2026-12-11_0930-42” → „3.2.6”. */
+/** „v3.2.8-2026-12-11_0930-42” → „3.2.8”. */
 fun versionFromTag(tag: String): String? = Regex("^v?(\\d+\\.\\d+(\\.\\d+)?)").find(tag)?.groupValues?.get(1)
 
 fun buildFromTag(tag: String): Long? = Regex("-(\\d+)$").find(tag)?.groupValues?.get(1)?.toLongOrNull()
@@ -41,7 +41,7 @@ fun pickRelease(data: JSONObject): AppRelease? {
     val apk = list.firstOrNull { it.optString("name").endsWith(".apk") } ?: return null
     val url = apk.optString("browser_download_url")
     if (!validApkUrl(url)) return null
-    // A verziószám a címkéből (v3.2.6-<dátum>-<build>), tartalékként a kiadás címéből („OurPlace 3.2.6 (#42)”)
+    // A verziószám a címkéből (v3.2.8-<dátum>-<build>), tartalékként a kiadás címéből („OurPlace 3.2.8 (#42)”)
     val ver = versionFromTag(data.optString("tag_name"))
         ?: Regex("\\d+\\.\\d+(\\.\\d+)?").find(data.optString("name"))?.value ?: ""
     return AppRelease(build, ver, url)

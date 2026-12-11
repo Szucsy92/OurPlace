@@ -28,6 +28,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -227,7 +228,7 @@ fun RoutePlannerSheet(people: List<PersonTarget>, compact: Boolean, onCompact: (
                 Column(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     linkHit?.let { h -> HitRow("map-pin", coordName(h), if (h.name != null) String.format(Locale.US, "%.5f, %.5f", h.lat, h.lng) else "Koordináta / térképlink", pal.primary) { add(coordName(h), LatLng(h.lat, h.lng)) } }
                     favHits.forEach { f -> HitRow(f.kind.icon, f.name, f.kind.label, pal.primary) { add(f.name, f.pos) } }
-                    visitHits.forEach { v -> HitRow("history", v.name, "Korábbi úticél · ${v.count}×", pal.mutedForeground) { add(v.name, v.pos) } }
+                    visitHits.forEach { v -> HitRow("history", v.name, "Korábbi úticél · ${v.count}×", pal.mutedForeground, onRemove = { nav.removeVisit(v) }) { add(v.name, v.pos) } }
                     localPeople.forEach { p -> HitRow("user-round", p.name, "Szobatárs – a mostani helye", parseColor(p.color)) { add(p.name, p.at) } }
                     localPlaces.forEach { pl -> HitRow("map-pin", pl.name, "Saját hely", pal.primary) { val s = pl.spots.first(); add(pl.name, LatLng(s.lat, s.lng)) } }
                     hits.forEach { h -> HitRow("map-pin", h.title, h.subtitle, pal.mutedForeground) { add(h.title, LatLng(h.lat, h.lng)) } }
@@ -249,7 +250,8 @@ fun RoutePlannerSheet(people: List<PersonTarget>, compact: Boolean, onCompact: (
                     favs.filter { it.kind == FavKind.STAR }.take(5).forEach { f -> HitRow("star", f.name, "Kedvenc", pal.primary) { add(f.name, f.pos) } }
                     val recent = rankVisits(visits, System.currentTimeMillis()).filter { v -> favs.none { distanceMeters(it.pos, v.pos) < SAME_PLACE_M } }.take(6)
                     if (recent.isNotEmpty()) Txt("Korábbi úticélok", size = 12f, weight = 600, color = pal.mutedForeground, modifier = Modifier.padding(start = 8.dp, top = 6.dp))
-                    recent.forEach { v -> HitRow("history", v.name, "${v.count}× · ${java.text.SimpleDateFormat("MMM d.", Locale("hu")).format(Date(v.lastAt))}", pal.mutedForeground) { add(v.name, v.pos) } }
+                    recent.forEach { v -> HitRow("history", v.name, "${v.count}× · ${java.text.SimpleDateFormat("MMM d.", Locale("hu")).format(Date(v.lastAt))}", pal.mutedForeground,
+                        onRemove = { nav.removeVisit(v) }) { add(v.name, v.pos) } }
                     people.take(4).forEach { p -> HitRow("user-round", p.name, "Szobatárs – a mostani helye", parseColor(p.color)) { add(p.name, p.at) } }
                     places.filter { it.spots.isNotEmpty() }.take(4).forEach { pl -> HitRow("map-pin", pl.name, "Saját hely", pal.primary) { val s = pl.spots.first(); add(pl.name, LatLng(s.lat, s.lng)) } }
                 }
@@ -374,16 +376,24 @@ private fun CompactPlan(plan: hu.ourplace.app.location.PlanState, onExpand: () -
     }
 }
 
+/** Találati sor. [onRemove]: törölhető (előzmény) – a végén X, és hosszú nyomásra is törlődik. */
 @Composable
-private fun HitRow(icon: String, title: String, subtitle: String?, tint: androidx.compose.ui.graphics.Color, onClick: () -> Unit) =
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).press(onClick = onClick).padding(horizontal = 8.dp, vertical = 8.dp),
+private fun HitRow(icon: String, title: String, subtitle: String?, tint: androidx.compose.ui.graphics.Color, onRemove: (() -> Unit)? = null, onClick: () -> Unit) {
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val g = (LocalContext.current.applicationContext as hu.ourplace.app.OurPlaceApp).graph
+    fun remove() { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); onRemove?.invoke(); g.toast("success", "„$title” törölve az előzményekből") }
+    val tap = if (onRemove == null) Modifier.press(onClick = onClick)
+        else Modifier.pointerInput(title) { detectTapGestures(onTap = { onClick() }, onLongPress = { remove() }) }
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).then(tap).padding(start = 8.dp, end = if (onRemove != null) 0.dp else 8.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Box(Modifier.size(30.dp).clip(CircleShape).background(tint.copy(alpha = .16f)), contentAlignment = Alignment.Center) { LIcon(icon, size = 15.dp, tint = tint) }
         Column(Modifier.weight(1f)) {
             Txt(title, size = 14f, weight = 600, maxLines = 1)
             subtitle?.let { Txt(it, size = 12f, color = pal.mutedForeground, maxLines = 1) }
         }
+        if (onRemove != null) IconBtn("x", "Törlés az előzményekből", { remove() }, size = 32.dp, iconSize = 14.dp, tint = pal.mutedForeground)
     }
+}
 
 // ───────── Megállók (húzással átrendezhető lista) ─────────
 @Composable

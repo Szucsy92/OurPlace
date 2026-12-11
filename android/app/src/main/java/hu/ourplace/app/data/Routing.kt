@@ -163,7 +163,7 @@ suspend fun searchPlaces(q: String, near: LatLng?, onPartial: (List<PlaceHit>) -
     val key = norm(q) + (near?.let { String.format(Locale.US, "@%.2f,%.2f", it.lat, it.lng) } ?: "")
     synchronized(searchCache) { searchCache[key] }?.let { return@withContext it }
     // Cím („Várpalota, Árpád u. 1, 8100”): külön, címre szabott keresés
-    parseAddress(q)?.let { a -> return@withContext searchAddress(a, near, onPartial).also { r -> if (r.isNotEmpty()) synchronized(searchCache) { searchCache[key] = r } } }
+    parseAddress(q)?.let { a -> return@withContext searchAddress(a, near, onPartial, q).also { r -> if (r.isNotEmpty()) synchronized(searchCache) { searchCache[key] = r } } }
     val variants = queryVariants(q).take(2)
     var town: Pair<TownSplit, LatLng>? = null
     val col = Collector(onPartial) { l -> rankHits(l, variants + (town?.first?.rest?.let { queryVariants(it) } ?: emptyList()), town?.second, { it.title }, { it.subtitle }, { LatLng(it.lat, it.lng) }) }
@@ -192,7 +192,17 @@ suspend fun searchPlaces(q: String, near: LatLng?, onPartial: (List<PlaceHit>) -
  * házszámra pontos találatok előre. Ha a címben intézménynév is volt, arra is keresünk a település körül – ha a teljes
  * névre nincs találat, egyre rövidebb változatával (nameCandidates).
  */
-private suspend fun searchAddress(a: AddressQuery, near: LatLng?, onPartial: (List<PlaceHit>) -> Unit): List<PlaceHit> = coroutineScope {
+private suspend fun searchAddress(a0: AddressQuery, near: LatLng?, onPartial: (List<PlaceHit>) -> Unit, original: String): List<PlaceHit> = coroutineScope {
+    // Vessző nélküli címnél a település az utcanév elejére kerül („8100 várpalota árpád utca 1” → utca: „várpalota árpád utca”):
+    // ha az első 1–2 szó valódi település, leválasztjuk
+    var a = a0
+    if (a.town == null) {
+        val w = a.street.split(" ")
+        for (k in 1..minOf(2, w.size - 2)) {
+            val t = w.take(k).joinToString(" ")
+            if (runCatching { findTown(t) }.getOrNull() != null) { a = a.copy(town = t, street = w.drop(k).joinToString(" ")); break }
+        }
+    }
     fun fits(h: PlaceHit) = (a.postcode == null || h.postcode == null || h.postcode == a.postcode) &&
         (a.town == null || h.town == null || norm(h.town) == norm(a.town) || a.postcode != null && h.postcode == a.postcode)
     val streetKey = norm(a.street).substringBeforeLast(' ')                    // „arpad”
@@ -219,6 +229,9 @@ private suspend fun searchAddress(a: AddressQuery, near: LatLng?, onPartial: (Li
         }
     }
     jobs.awaitAll()
+    // Semmi: házszám nélkül az utca a településen, végül a beírt szöveg úgy, ahogy van
+    if (col.isEmpty()) col.add(runCatching { geocode(listOfNotNull(a.street, a.town ?: a.postcode).joinToString(" "), near, 8) })
+    if (col.isEmpty()) col.add(runCatching { geocode(original, near, 8) })
     ensureActive()
     if (col.answers == 0) error(SEARCH_DOWN)
     col.result()
