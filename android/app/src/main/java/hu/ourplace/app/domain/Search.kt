@@ -9,6 +9,7 @@
 //   • norm – ékezet- és kisbetű-független alak
 //   • ABBREVIATIONS / queryVariants – rövidítések oda-vissza
 //   • townCandidates – lehetséges településnév az elején / végén
+//   • expandAbbrev / AddressQuery / parseAddress – magyar cím felismerése („Várpalota, Árpád u. 1, 8100”)
 //   • matchScore / rankHits – sorrend
 // ══════════════════════════════════════════════════════════════════════════════
 
@@ -61,6 +62,54 @@ fun townCandidates(q: String): List<TownSplit> {
     add(w.take(1), w.drop(1)); add(w.takeLast(1), w.dropLast(1))
     if (w.size >= 3) { add(w.take(2), w.drop(2)); add(w.takeLast(2), w.dropLast(2)) }
     return out.distinctBy { it.town.lowercase() }
+}
+
+// ───────── Magyar cím ─────────
+/** Közterület-rövidítések kibontása: „Árpád u. 1” → „Árpád utca 1”. */
+private val STREET_ABBR = listOf("u" to "utca", "krt" to "körút", "ltp" to "lakótelep", "rkp" to "rakpart", "stny" to "sétány", "sgt" to "sugárút", "hrsz" to "")
+fun expandAbbrev(s: String): String {
+    var out = s
+    for ((a, b) in STREET_ABBR) out = out.replace(Regex("(?i)(?<=\\s|^)$a\\.?(?=\\s|,|$|\\d)"), b)
+    return out.replace(Regex("\\s+"), " ").trim()
+}
+
+private const val STREET_TYPES = "utca|út|útja|tér|tere|körút|sor|köz|sétány|fasor|lakótelep|rakpart|park|dűlő|liget|körönd|udvar|lejtő|sugárút|határút|telep|kert|part|árok|domb|hegy|lépcső|átjáró|kapu|major|tanya"
+
+/**
+ * Felismert cím: utca (típussal, pl. „Árpád utca”), házszám, irányítószám, település, és ami még a keresésben volt
+ * (pl. intézménynév). Null, ha nincs benne utca-típusú rész.
+ */
+data class AddressQuery(val street: String, val house: String?, val postcode: String?, val town: String?, val extra: String?) {
+    /** Szabad szöveges alak a kereséshez: „Árpád utca 1, Várpalota” / „Árpád utca 1 8100”. */
+    val text: String get() = listOfNotNull(listOfNotNull(street, house).joinToString(" "), town ?: postcode).joinToString(", ")
+}
+
+fun parseAddress(q: String): AddressQuery? {
+    val parts = expandAbbrev(q).split(",").map { it.trim() }.filter { it.isNotEmpty() }
+    if (parts.isEmpty()) return null
+    var street: String? = null; var house: String? = null; var postcode: String? = null; var town: String? = null
+    val rest = ArrayList<String>()
+    val streetRe = Regex("(?i)^(.*?\\S)\\s+($STREET_TYPES)\\b\\.?\\s*(\\d+(?:[/-]?[a-zA-Z0-9]{1,3})?)?\\.?(?:\\s+([\\p{L}][\\p{L} -]{1,40}))?$")
+    var tail: String? = null
+    for (raw in parts) {
+        var p = raw
+        // irányítószám (4 jegy, 1000–9999) a rész elején / végén, mellette akár a település: „8100 Várpalota”
+        Regex("(?<!\\d)([1-9]\\d{3})(?!\\d)").find(p)?.let { m ->
+            if (postcode == null && (m.range.first == 0 || m.range.last == p.length - 1)) { postcode = m.value; p = p.removeRange(m.range).trim() }
+        }
+        if (p.isEmpty()) continue
+        val sm = if (street == null) streetRe.find(p) else null
+        if (sm != null) {
+            // a rész eleje lehet település is („Várpalota Árpád utca 1”) – ezt a település-felismerés nem tudja szétválasztani, marad az utcanévben
+            street = "${sm.groupValues[1]} ${sm.groupValues[2].lowercase()}"; house = sm.groupValues[3].ifEmpty { null }
+            tail = sm.groupValues[4].trim().ifEmpty { null }   // „Kossuth tér 3/A Veszprém” → Veszprém
+        } else rest += p
+    }
+    if (street == null) return null
+    // Település: a rövid (legfeljebb 2 szavas, szám nélküli) rész; a többi az „extra” (pl. intézménynév)
+    town = rest.firstOrNull { it.split(" ").size <= 2 && it.none(Char::isDigit) } ?: tail
+    val extra = rest.filter { it != town }.joinToString(", ").ifEmpty { null }
+    return AddressQuery(street!!, house, postcode, town, extra)
 }
 
 // ───────── Sorrend ─────────

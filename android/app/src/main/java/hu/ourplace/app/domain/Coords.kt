@@ -14,6 +14,7 @@
 //   • CoordHit
 //   • parseCoordinates
 //   • isShortMapLink
+//   • parseMgrs / parseUtm / utmToLatLng – katonai MGRS („34TBT 83622 31887”) és UTM („34T 283622 5231887”), WGS84
 //   • plusCode / decodePlusCode / recoverPlusCode – Open Location Code
 //   • normalizeMapUri – app-sémák (google.navigation:, waze://, here-location://, osmand.geo:) webes alakra
 //   • looksLikeLink – link vagy kód van-e a szövegben
@@ -78,6 +79,9 @@ fun parseCoordinates(input: String): CoordHit? {
     Regex("waze\\.com/ul/h([0-9b-hjkmnp-z]{5,12})").find(text)?.let { m -> decodeGeohash(m.groupValues[1]).let { (la, lo) -> hit(la, lo)?.let { return it } } }
     // Fok-perc-másodperc
     parseDms(text)?.let { (la, lo) -> return hit(la, lo) }
+    // MGRS (katonai rácskoordináta) és UTM
+    parseMgrs(text)?.let { (la, lo) -> return hit(la, lo) }
+    parseUtm(text)?.let { (la, lo) -> return hit(la, lo) }
     // Teljes Plus Code (8FVC9G8F+6X)
     plusCode(text)?.takeIf { it.full }?.let { pc -> decodePlusCode(pc.code)?.let { (la, lo) -> return hit(la, lo) } }
     // Sima számpár (link nélkül)
@@ -113,6 +117,79 @@ private fun parseDms(t: String): Pair<Double, Double>? {
 /** Rövid Google Maps-link (kibontás kell: hálózati átirányítás). */
 fun isShortMapLink(t: String) = Regex("https?://(maps\\.app\\.goo\\.gl|goo\\.gl/maps|g\\.co/kgs)/\\S+").containsMatchIn(t)
 fun shortMapLink(t: String) = Regex("https?://(maps\\.app\\.goo\\.gl|goo\\.gl/maps|g\\.co/kgs)/\\S+").find(t)?.value
+
+// ───────── MGRS / UTM (WGS84) ─────────
+private const val WGS_A = 6378137.0
+private const val WGS_F = 1 / 298.257223563
+private const val UTM_K0 = 0.9996
+private const val BANDS = "CDEFGHJKLMNPQRSTUVWX"
+
+/** A meridiánív hossza az egyenlítőtől (m). */
+private fun meridianArc(phi: Double): Double {
+    val e2 = WGS_F * (2 - WGS_F); val e4 = e2 * e2; val e6 = e4 * e2
+    return WGS_A * ((1 - e2 / 4 - 3 * e4 / 64 - 5 * e6 / 256) * phi - (3 * e2 / 8 + 3 * e4 / 32 + 45 * e6 / 1024) * Math.sin(2 * phi) +
+        (15 * e4 / 256 + 45 * e6 / 1024) * Math.sin(4 * phi) - (35 * e6 / 3072) * Math.sin(6 * phi))
+}
+
+/** UTM → (szélesség, hosszúság) fokban (Snyder-féle sorfejtés, ~mm pontos a zónán belül). */
+fun utmToLatLng(zone: Int, north: Boolean, easting: Double, northing: Double): Pair<Double, Double> {
+    val e2 = WGS_F * (2 - WGS_F); val ep2 = e2 / (1 - e2)
+    val x = easting - 500_000.0; val y = if (north) northing else northing - 10_000_000.0
+    val mu = y / UTM_K0 / (WGS_A * (1 - e2 / 4 - 3 * e2 * e2 / 64 - 5 * e2 * e2 * e2 / 256))
+    val e1 = (1 - Math.sqrt(1 - e2)) / (1 + Math.sqrt(1 - e2))
+    val p1 = mu + (3 * e1 / 2 - 27 * Math.pow(e1, 3.0) / 32) * Math.sin(2 * mu) + (21 * e1 * e1 / 16 - 55 * Math.pow(e1, 4.0) / 32) * Math.sin(4 * mu) +
+        (151 * Math.pow(e1, 3.0) / 96) * Math.sin(6 * mu) + (1097 * Math.pow(e1, 4.0) / 512) * Math.sin(8 * mu)
+    val sin = Math.sin(p1); val cos = Math.cos(p1); val tan = Math.tan(p1)
+    val n1 = WGS_A / Math.sqrt(1 - e2 * sin * sin); val t1 = tan * tan; val c1 = ep2 * cos * cos
+    val r1 = WGS_A * (1 - e2) / Math.pow(1 - e2 * sin * sin, 1.5); val d = x / (n1 * UTM_K0)
+    val lat = p1 - (n1 * tan / r1) * (d * d / 2 - (5 + 3 * t1 + 10 * c1 - 4 * c1 * c1 - 9 * ep2) * Math.pow(d, 4.0) / 24 +
+        (61 + 90 * t1 + 298 * c1 + 45 * t1 * t1 - 252 * ep2 - 3 * c1 * c1) * Math.pow(d, 6.0) / 720)
+    val lon = (zone - 1) * 6 - 180 + 3 + Math.toDegrees((d - (1 + 2 * t1 + c1) * Math.pow(d, 3.0) / 6 +
+        (5 - 2 * c1 + 28 * t1 - 3 * c1 * c1 + 8 * ep2 + 24 * t1 * t1) * Math.pow(d, 5.0) / 120) / cos)
+    return Math.toDegrees(lat) to lon
+}
+
+/**
+ * MGRS: „34TBT 83622 31887”, „34T BT 8362231887”, „34TBT8362231887” (1–5 jegyes pontosság; a négyzet közepére).
+ * A 100 km-es négyzet betűiből és a szélességi sávból áll elő a teljes UTM-koordináta.
+ */
+fun parseMgrs(t: String): Pair<Double, Double>? {
+    val m = Regex("(?i)(?<![0-9A-Za-z])(\\d{1,2})\\s*([C-HJ-NP-X])\\s*([A-HJ-NP-Z])([A-HJ-NP-V])\\s*(\\d{1,5})\\s*(\\d{1,5})?(?![0-9A-Za-z])").find(t) ?: return null
+    val zone = m.groupValues[1].toInt(); if (zone !in 1..60) return null
+    val band = m.groupValues[2].uppercase()[0]; val col = m.groupValues[3].uppercase()[0]; val row = m.groupValues[4].uppercase()[0]
+    var digits = m.groupValues[5] + m.groupValues[6]
+    if (m.groupValues[6].isEmpty() && digits.length % 2 != 0) return null
+    if (m.groupValues[6].isNotEmpty() && m.groupValues[5].length != m.groupValues[6].length) return null
+    val half = digits.length / 2; if (half == 0) return null
+    val scale = Math.pow(10.0, (5 - half).toDouble())
+    val e = digits.substring(0, half).toDouble() * scale + scale / 2
+    val n = digits.substring(half).toDouble() * scale + scale / 2
+    // Oszlopbetű: a zóna (1–6 ciklus) szerint A–H / J–R / S–Z
+    val set = (zone - 1) % 3
+    val colIdx = listOf("ABCDEFGH", "JKLMNPQR", "STUVWXYZ")[set].indexOf(col); if (colIdx < 0) return null
+    val e100k = (colIdx + 1) * 100_000.0
+    // Sorbetű: 20 betűs ciklus, páros zónában 5-tel eltolva
+    val rows = "ABCDEFGHJKLMNPQRSTUV"
+    var rowIdx = rows.indexOf(row); if (rowIdx < 0) return null
+    if (zone % 2 == 0) rowIdx = (rowIdx - 5 + 20) % 20
+    var northing = rowIdx * 100_000.0 + n
+    // A szélességi sáv déli határának északi koordinátájáig 2000 km-enként emeljük
+    val bandIdx = BANDS.indexOf(band); if (bandIdx < 0) return null
+    val north = band >= 'N'
+    val bandLat = Math.toRadians(-80.0 + 8 * bandIdx)
+    var minN = UTM_K0 * meridianArc(bandLat); if (!north) minN += 10_000_000.0
+    minN = Math.floor(minN / 100_000.0) * 100_000.0 - 100_000.0
+    while (northing < minN) northing += 2_000_000.0
+    return utmToLatLng(zone, north, e100k + e, northing)
+}
+
+/** UTM: „34T 283622 5231887” / „34N 283622 5231887” (zóna + sáv vagy N/S félteke, kelet 6 jegy, észak 7 jegy). */
+fun parseUtm(t: String): Pair<Double, Double>? {
+    val m = Regex("(?i)(?<![0-9A-Za-z])(\\d{1,2})\\s*([C-HJ-NP-X])\\s+(\\d{6}(?:\\.\\d+)?)\\s*m?\\s*[EeK]?\\s+(\\d{6,7}(?:\\.\\d+)?)\\s*m?\\s*[NnÉ]?(?![0-9A-Za-z])").find(t) ?: return null
+    val zone = m.groupValues[1].toInt(); if (zone !in 1..60) return null
+    val band = m.groupValues[2].uppercase()[0]
+    return utmToLatLng(zone, band >= 'N', m.groupValues[3].toDouble(), m.groupValues[4].toDouble())
+}
 
 // ───────── Plus Code (Open Location Code) ─────────
 private const val OLC = "23456789CFGHJMPQRVWX"

@@ -8,6 +8,7 @@
 //
 // Részei:
 //   • fetchRoutes – útvonal(ak) lekérése
+//   • searchAddress – magyar cím (utca, házszám, irányítószám, település) strukturált kereséssel
 //   • PlaceHit / searchPlaces – helykeresés gépelés közben (rövidítés-változatok, településre szűkítés, sorrend: Search.kt)
 //   • geocode / photon / nominatim / findTown – egy keresés (Photon, tartalék: Nominatim), település felismerése
 //   • resolveShortLink – rövid Google Maps-link kibontása (csak az átirányítást követi)
@@ -29,6 +30,10 @@ import hu.ourplace.app.domain.townCandidates
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
+import hu.ourplace.app.domain.AddressQuery
+import hu.ourplace.app.domain.parseAddress
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
@@ -116,7 +121,9 @@ private fun osrm(stops: List<LatLng>, o: RouteOptions, alternatives: Boolean): L
 }
 
 /** Keresési találat: név, kiegészítés (utca, település), hely. */
-data class PlaceHit(val title: String, val subtitle: String?, val lat: Double, val lng: Double)
+data class PlaceHit(val title: String, val subtitle: String?, val lat: Double, val lng: Double,
+                    /** Szűréshez (címkeresésnél): irányítószám, település, házszám – ha a szolgáltató megadta. */
+                    val postcode: String? = null, val town: String? = null, val house: String? = null)
 
 /** Helykeresés (Photon) a megadott pont közelébe súlyozva. */
 /** Rövid életű találat-gyorsítótár (gépelés / törlés közben ugyanarra a szövegre ne kérdezzünk újra). */
@@ -129,6 +136,8 @@ private val geoSlots = kotlinx.coroutines.sync.Semaphore(2)
 suspend fun searchPlaces(q: String, near: LatLng?): List<PlaceHit> = withContext(Dispatchers.IO) {
     val key = norm(q) + (near?.let { String.format(Locale.US, "@%.2f,%.2f", it.lat, it.lng) } ?: "")
     synchronized(searchCache) { searchCache[key] }?.let { return@withContext it }
+    // Cím („Várpalota, Árpád u. 1, 8100”): külön, címre szabott keresés
+    parseAddress(q)?.let { a -> return@withContext searchAddress(a, near).also { r -> if (r.isNotEmpty()) synchronized(searchCache) { searchCache[key] = r } } }
     val variants = queryVariants(q).take(2)
     // 1) Település a keresés elején / végén (pl. „várpalota magyar honvédség”): ha valódi település, a maradékot ott keressük
     val town = async {
@@ -141,12 +150,37 @@ suspend fun searchPlaces(q: String, near: LatLng?): List<PlaceHit> = withContext
     val local = t?.let { (split, at) -> queryVariants(split.rest).take(2).map { v -> async { runCatching { geocode(v, at, 8, local = true) } } } }.orEmpty()
     val results = (local + general).awaitAll()
     // Ha minden kérés elbukott: barátságos hibaüzenet (a nyers hálózati hiba nem jut a felületre)
+    ensureActive()   // megszakított keresés (új gépelés): ne „hibaként” jelenjen meg
     if (results.all { it.isFailure }) error("A helykereső most nem érhető el. Próbáld újra pár másodperc múlva.")
     val hits = results.flatMap { it.getOrDefault(emptyList()) }.distinctBy { "${norm(it.title)}|${norm(it.subtitle ?: "")}" }
     val allVariants = (variants + (t?.first?.rest?.let { queryVariants(it) } ?: emptyList())).distinct()
     val ranked = rankHits(hits, allVariants, t?.second, { it.title }, { it.subtitle }, { LatLng(it.lat, it.lng) }).take(10)
     if (results.none { it.isFailure }) synchronized(searchCache) { searchCache[key] = ranked }
     ranked
+}
+
+/**
+ * Címkeresés: a Nominatim strukturált keresése (utca + házszám, település, irányítószám) és a Photon szabad szöveges
+ * keresése („Árpád utca 1, Várpalota”) együtt; az irányítószámnak / településnek ellentmondó találatok kiesnek, a
+ * házszámra pontos találatok előre. Ha a címben intézménynév is volt, arra is keresünk (a település körül).
+ */
+private suspend fun searchAddress(a: AddressQuery, near: LatLng?): List<PlaceHit> = coroutineScope {
+    val structured = async {
+        runCatching { nominatim(null, near, 6, false, listOfNotNull("street" to listOfNotNull(a.house, a.street).joinToString(" "),
+            a.town?.let { "city" to it }, a.postcode?.let { "postalcode" to it })) }
+    }
+    val free = async { runCatching { geocode(a.text, near, 8) } }
+    val poi = a.extra?.let { e -> async { runCatching { geocode(listOfNotNull(e, a.town).joinToString(" "), near, 6) } } }
+    val res = listOfNotNull(structured, free, poi).awaitAll()
+    ensureActive()
+    if (res.all { it.isFailure }) error("A helykereső most nem érhető el. Próbáld újra pár másodperc múlva.")
+    fun fits(h: PlaceHit) = (a.postcode == null || h.postcode == null || h.postcode == a.postcode) &&
+        (a.town == null || h.town == null || norm(h.town) == norm(a.town) || a.postcode != null && h.postcode == a.postcode)
+    val streetKey = norm(a.street).substringBeforeLast(' ')                    // „arpad”
+    val addr = (structured.await().getOrDefault(emptyList()) + free.await().getOrDefault(emptyList())).filter(::fits)
+        .sortedByDescending { h -> (if (a.house != null && h.house == a.house) 2 else 0) + (if (norm("${h.title} ${h.subtitle}").contains(streetKey)) 1 else 0) }
+    val pois = poi?.await()?.getOrDefault(emptyList())?.filter(::fits).orEmpty()
+    (addr + pois).distinctBy { "${norm(it.title)}|${norm(it.subtitle ?: "")}" }.take(10)
 }
 
 /**
@@ -160,12 +194,13 @@ private suspend fun geocode(q: String, near: LatLng?, limit: Int, local: Boolean
 
 private val nominatimLock = kotlinx.coroutines.sync.Mutex()
 private var nominatimAt = 0L
-private suspend fun nominatim(q: String, near: LatLng?, limit: Int, local: Boolean): List<PlaceHit> = nominatimLock.withLock {
+private suspend fun nominatim(q: String?, near: LatLng?, limit: Int, local: Boolean, structured: List<Pair<String, String>> = emptyList()): List<PlaceHit> = nominatimLock.withLock {
     val wait = 1100 - (System.currentTimeMillis() - nominatimAt)
     if (wait > 0) kotlinx.coroutines.delay(wait)
     nominatimAt = System.currentTimeMillis()
     val params = buildList {
-        add("q" to q); add("format" to "jsonv2"); add("limit" to "$limit"); add("addressdetails" to "1"); add("accept-language" to "hu")
+        if (q != null) add("q" to q) else { addAll(structured); add("countrycodes" to "hu") }
+        add("format" to "jsonv2"); add("limit" to "$limit"); add("addressdetails" to "1"); add("accept-language" to "hu")
         if (near != null) {
             val d = if (local) .15 else 1.5    // a település körül szűk, egyébként tág előnyben részesített terület (nem szűrés)
             add("viewbox" to String.format(Locale.US, "%.4f,%.4f,%.4f,%.4f", near.lng - d, near.lat + d, near.lng + d, near.lat - d))
@@ -184,7 +219,8 @@ private suspend fun nominatim(q: String, near: LatLng?, limit: Int, local: Boole
             val place = s("city") ?: s("town") ?: s("village") ?: s("county")
             val title = o.optString("name").trim().ifEmpty { null } ?: street ?: place ?: return@mapNotNull null
             val sub = listOfNotNull(street.takeIf { it != title }, place.takeIf { it != title }).joinToString(", ").ifEmpty { null }
-            PlaceHit(title, sub, o.optString("lat").toDoubleOrNull() ?: return@mapNotNull null, o.optString("lon").toDoubleOrNull() ?: return@mapNotNull null)
+            PlaceHit(title, sub, o.optString("lat").toDoubleOrNull() ?: return@mapNotNull null, o.optString("lon").toDoubleOrNull() ?: return@mapNotNull null,
+                s("postcode"), place, s("house_number"))
         }
     } finally { c.disconnect() }
 }
@@ -212,7 +248,7 @@ private fun photon(q: String, near: LatLng?, limit: Int, local: Boolean = false,
             val title = name ?: street ?: s("city") ?: return@mapNotNull null
             val place = s("city") ?: s("town") ?: s("village") ?: s("county")
             val sub = listOfNotNull(street.takeIf { name != null }, place.takeIf { it != title }, s("country").takeIf { it != "Magyarország" }).joinToString(", ").ifEmpty { null }
-            PlaceHit(title, sub, co.getDouble(1), co.getDouble(0))
+            PlaceHit(title, sub, co.getDouble(1), co.getDouble(0), s("postcode"), place, s("housenumber"))
         }
     } finally { c.disconnect() }
 }

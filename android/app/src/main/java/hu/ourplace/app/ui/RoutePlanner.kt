@@ -156,14 +156,16 @@ fun RoutePlannerSheet(people: List<PersonTarget>, compact: Boolean, onCompact: (
         var nameQuery = q
         if (looksLikeLink(q)) {
             searching = true; hits = emptyList()
-            val found = runCatching { hu.ourplace.app.data.placeFromLink(q, me.point) }.getOrNull()
+            val found = runCatching { hu.ourplace.app.data.placeFromLink(q, me.point) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }.getOrNull()
             if (found != null) { linkHit = found; searching = false; return@LaunchedEffect }
             nameQuery = q.replace(Regex("\\S+://\\S+"), " ").replace(Regex("\\s+"), " ").trim()
             if (nameQuery.length < 3) { searching = false; return@LaunchedEffect }
         }
         if (nameQuery.length < 3) { hits = emptyList(); searching = false; return@LaunchedEffect }
         delay(350); searching = true
-        runCatching { searchPlaces(nameQuery, me.point) }.onSuccess { hits = it }.onFailure { searchErr = it.message ?: "A keresés most nem megy." }
+        // Új gépelés megszakítja az előző keresést: ez nem hiba, nem írjuk ki
+        runCatching { searchPlaces(nameQuery, me.point) }.onSuccess { hits = it }
+            .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; searchErr = it.message?.takeIf { m -> m.any { c -> c in "áéíóöőúüű" } } ?: "A helykereső most nem érhető el. Próbáld újra pár másodperc múlva." }
         searching = false
     }
     fun add(name: String, at: LatLng) {
