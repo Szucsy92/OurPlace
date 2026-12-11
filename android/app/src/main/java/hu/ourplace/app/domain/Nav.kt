@@ -106,13 +106,19 @@ fun valhallaRequest(stops: List<LatLng>, o: RouteOptions, alternates: Int, headi
     stops.forEachIndexed { i, p ->
         locs.put(JSONObject().put("lat", p.lat).put("lon", p.lng).put("type", "break").apply {
             if (i == 0 && heading != null) { put("heading", heading.roundToInt()); put("heading_tolerance", 60) }
+            // Autóval a pontot rendes útra illesztjük (lakóutca vagy fontosabb), nem földútra / szervizútra: így a célt
+            // a normál úthálózat felől közelíti meg, nem kerül egy mellékút miatt a túloldalra
+            if (o.vehicle == Vehicle.CAR || o.vehicle == Vehicle.TRUCK) put("search_filter", JSONObject().put("min_road_class", "residential"))
         })
     }
     val tolls = if (o.avoidTolls) 0.0 else 0.5
     val co = JSONObject()
+    // Idő- és kilométer-takarékos: autópálya / főút előnyben, földút (burkolatlan, „track”) kizárva, lakóövezeti utca kerülve
+    fun motor(j: JSONObject) = j.put("use_tolls", tolls).put("use_highways", 1.0).put("use_tracks", 0.0).put("exclude_unpaved", true)
+        .put("use_living_streets", 0.1).put("use_distance", 0.15).apply { if (o.avoidTolls) put("exclude_tolls", true) }
     when (o.vehicle) {
-        Vehicle.CAR -> co.put("auto", JSONObject().put("use_tolls", tolls).apply { if (o.avoidTolls) put("exclude_tolls", true) })
-        Vehicle.TRUCK -> co.put("truck", JSONObject().put("use_tolls", tolls).apply { if (o.avoidTolls) put("exclude_tolls", true) }
+        Vehicle.CAR -> co.put("auto", motor(JSONObject()))
+        Vehicle.TRUCK -> co.put("truck", motor(JSONObject())
             .put("height", o.truck.height).put("width", o.truck.width).put("length", o.truck.length)
             .put("weight", o.truck.weight).put("axle_load", o.truck.axleLoad).put("hazmat", o.truck.hazmat))
         Vehicle.FOOT -> co.put("pedestrian", JSONObject())

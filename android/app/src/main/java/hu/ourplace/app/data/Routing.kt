@@ -82,7 +82,8 @@ private fun valhalla(stops: List<LatLng>, o: RouteOptions, alternates: Int, head
                 else -> "Az útvonaltervező hibát adott ($code)."
             })
         }
-        return parseValhalla(JSONObject(text)).ifEmpty { error("Nincs útvonal.") }
+        // A leggyorsabb legyen a javasolt (egyenlő időnél a rövidebb); a többi alternatíva utána
+        return parseValhalla(JSONObject(text)).sortedWith(compareBy<NavRoute>({ Math.round(it.timeS / 30.0) }, { it.lengthM })).ifEmpty { error("Nincs útvonal.") }
     } finally { c.disconnect() }
 }
 
@@ -100,7 +101,7 @@ private fun osrm(stops: List<LatLng>, o: RouteOptions, alternatives: Boolean): L
     var (code, text) = get(wantExclude)
     if (code == 400 && wantExclude) { val r = get(false); code = r.first; text = r.second }      // a szerver nem ismeri a kizárást
     if (code !in 200..299) throw java.io.IOException("OSRM HTTP $code")
-    return parseOsrm(JSONObject(text)).ifEmpty { error("Nincs útvonal.") }
+    return parseOsrm(JSONObject(text)).sortedWith(compareBy<NavRoute>({ Math.round(it.timeS / 30.0) }, { it.lengthM })).ifEmpty { error("Nincs útvonal.") }
 }
 
 /** Keresési találat: név, kiegészítés (utca, település), hely. */
