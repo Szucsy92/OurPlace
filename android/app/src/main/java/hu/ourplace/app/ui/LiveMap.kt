@@ -316,6 +316,8 @@ fun LiveMap(
     cam: SharedCamera, onCompass: (Float) -> Unit, addressAllowed: Boolean, onAllowAddress: () -> Unit,
     recs: List<Recording>, recActions: RecActions, select: SelectReq?, fit: FitReq?, modifier: Modifier = Modifier,
     centerRef: MutableState<(() -> MLatLng?)?>? = null, focus: FocusReq? = null, onUserTouch: () -> Unit = {},
+    /** Pillanatkép a térképről (a homályos panel-háttérhez). */
+    snapshotRef: MutableState<(((android.graphics.Bitmap) -> Unit) -> Unit)?>? = null,
     nav: NavMap = NavMap(), onPickRoute: (Int) -> Unit = {},
 ) {
     val ctx = LocalContext.current; val palette = pal; val fonts = LocalFonts.current
@@ -397,6 +399,7 @@ fun LiveMap(
                 true
             }
             centerRef?.value = { m.cameraPosition.target }
+            snapshotRef?.value = { cb -> runCatching { m.snapshot { b -> cb(b) } } }
             map = m
         }
     }

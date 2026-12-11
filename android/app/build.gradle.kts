@@ -17,12 +17,12 @@ android {
         applicationId = "hu.ourplace.app"
         minSdk = 26
         targetSdk = 35
-        // A CI adja: versionCode = futás sorszáma (+ eltolás), versionName = a workflow APP_VERSION értéke (pl. 3.4.5)
+        // A CI adja: versionCode = futás sorszáma (+ eltolás), versionName = a workflow APP_VERSION értéke (pl. 3.4.6)
         versionCode = System.getenv("APP_VERSION_CODE")?.toIntOrNull() ?: (project.findProperty("versionCode") as String?)?.toInt() ?: 1
         // Csak 64 bites ARM (minden mai telefon): a WebRTC és a MapLibre natív könyvtárai ABI-nként ~10 MB-osak, a 4 ABI
         // együtt tette ~100 MB-ossá az APK-t. 32 bites vagy x86 eszközre így nem telepíthető.
         ndk { abiFilters += setOf("arm64-v8a") }
-        versionName = System.getenv("APP_VERSION_NAME") ?: (project.findProperty("versionName") as String?) ?: "3.4.5"
+        versionName = System.getenv("APP_VERSION_NAME") ?: (project.findProperty("versionName") as String?) ?: "3.4.6"
         // Az OTA-frissítő ebből a GitHub-tárolóból keresi a legújabb kiadást
         buildConfigField("String", "RELEASE_REPOSITORY", "\"${System.getenv("GITHUB_REPOSITORY") ?: project.findProperty("releaseRepo") ?: ""}\"")
         // Jelzés: nyilvános Nostr-relék (cserélhető), opcionális TURN a nehéz hálózatokhoz

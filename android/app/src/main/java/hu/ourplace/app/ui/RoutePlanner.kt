@@ -531,12 +531,13 @@ fun RoundaboutGlyph(exit: Int, size: androidx.compose.ui.unit.Dp, color: android
 // ───────── Navigáció: érkezés és vezérlők (lent) ─────────
 @Composable
 fun NavBar(a: ActiveNav, voice: Boolean, onVoice: () -> Unit, mode: VoiceMode, onMode: () -> Unit, onOverview: () -> Unit, onStop: () -> Unit, modifier: Modifier = Modifier,
-           expanded: Boolean = false, onStepsTouch: () -> Unit = {}, stepsMaxHeight: androidx.compose.ui.unit.Dp = 320.dp) {
+           expanded: Boolean = false, onStepsTouch: () -> Unit = {}, stepsMaxHeight: androidx.compose.ui.unit.Dp = 320.dp, frosted: Boolean = false) {
     val pr = a.progress
     val remS = pr?.remainingS ?: a.route.timeS; val remM = pr?.remainingM ?: a.route.lengthM
     // Kinyitva maga a sáv nő felfelé (legfeljebb a képernyő feléig); ilyenkor átlátszatlan, hogy a térkép feliratai ne keveredjenek a lépésekkel
     val shape = RoundedCornerShape(28.dp)
-    Column(modifier.animateContentSize(tween(260)).then(if (expanded) Modifier.shadow(18.dp, shape).clip(shape).background(pal.glassStrong.copy(alpha = 1f), shape)
+    // Kinyitva homályos üveg: mögötte a térkép elmosott képe (frosted), erre egy félig áttetsző réteg – így olvasható, de nem tömör
+    Column(modifier.animateContentSize(tween(260)).then(if (expanded) Modifier.shadow(18.dp, shape).clip(shape).background(pal.glassStrong.copy(alpha = if (frosted) .62f else .9f), shape)
         .border(1.dp, pal.glassEdge, shape) else Modifier.glass(shape = shape))) {
     if (expanded) RouteStepsList(a, onStepsTouch, stepsMaxHeight)
     Row(Modifier.fillMaxWidth().height(56.dp).padding(start = 18.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -563,7 +564,8 @@ fun RouteStepsList(a: ActiveNav, onTouch: () -> Unit, maxHeight: androidx.compos
     val along = a.progress?.snap?.along ?: 0.0
     val first = a.progress?.next ?: 1
     val now = System.currentTimeMillis()
-    val steps = (first until r.maneuvers.size).map { i -> i to r.maneuvers[i] }.filter { (_, m) -> m.type !in setOf(1, 2, 3) }
+    // Indulás és a körforgalom elhagyása (27) nem külön lépés: a körforgalom sora már mondja, hányadik kijáraton
+    val steps = (first until r.maneuvers.size).map { i -> i to r.maneuvers[i] }.filter { (_, m) -> m.type !in setOf(1, 2, 3, 27) }
     val list = androidx.compose.foundation.lazy.rememberLazyListState()
     LaunchedEffect(list.isScrollInProgress) { if (list.isScrollInProgress) onTouch() }
     Column(Modifier.fillMaxWidth().padding(top = 14.dp)) {
