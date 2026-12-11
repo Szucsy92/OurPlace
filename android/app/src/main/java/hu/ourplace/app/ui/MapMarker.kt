@@ -1,15 +1,15 @@
 // ══════════════════════════════════════════════════════════════════════════════
 // MapMarker.kt — Térképjelölő
 //
-// Egy személy jelölője: profilkép vagy monogram, haladási irány, saját jelölő pulzálása, „Találjanak el” jelzés.
+// Egy személy jelölője: profilkép vagy monogram, haladási irány, a saját jelölő mögött „folyékony” buborék, „Találjanak el” jelzés.
 //
 // Részei:
+//   • LiquidBlob – a saját jelölő folyékony, cseppeket eresztő buboréka (a személy színével)
 //   • MapMarker
 // ══════════════════════════════════════════════════════════════════════════════
 
 package hu.ourplace.app.ui
 
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -23,6 +23,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.background
 import androidx.compose.runtime.Composable
@@ -40,7 +43,50 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 
-private val PulseEase = CubicBezierEasing(0f, 0f, .58f, 1f)
+/**
+ * Folyékony buborék (a „goo” effektus): hullámzó szélű folt + időnként kiváló és visszaolvadó cseppek. Android 12+ alatt
+ * elmosás + átlátszóság-küszöb (metaball) olvasztja egybe a cseppeket a folttal, így „nyúlik”; régebbin egyszerű hullámzás.
+ */
+@Composable
+private fun LiquidBlob(color: androidx.compose.ui.graphics.Color, modifier: Modifier) {
+    val t = rememberInfiniteTransition(label = "blob")
+    val time by t.animateFloat(0f, 600f, infiniteRepeatable(tween(600_000, easing = LinearEasing), RepeatMode.Restart), label = "time")
+    // Átlátszóság-küszöb az elmosás után: ahol a foltok összeérnek, egybeolvadnak (metaball)
+    val gooMatrix = remember { android.graphics.ColorMatrix(floatArrayOf(1f, 0f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 22f, -9f * 255f)) }
+    Box(modifier.wrapContentSize(unbounded = true).requiredSize(124.dp).graphicsLayer { alpha = .55f }) {
+        Box(Modifier.fillMaxSize().graphicsLayer {
+            if (android.os.Build.VERSION.SDK_INT >= 31) {
+                val blur = android.graphics.RenderEffect.createBlurEffect(5.dp.toPx(), 5.dp.toPx(), android.graphics.Shader.TileMode.DECAL)
+                renderEffect = android.graphics.RenderEffect.createChainEffect(
+                    android.graphics.RenderEffect.createColorFilterEffect(android.graphics.ColorMatrixColorFilter(gooMatrix)), blur).asComposeRenderEffect()
+            }
+        }.drawBehind {
+            val c = center; val r0 = 27.dp.toPx()
+            // Hullámzó szél: több, eltérő sebességű szinusz az irány szerint
+            val path = Path()
+            val n = 56
+            for (i in 0..n) {
+                val a = (i % n) * (2 * Math.PI / n)
+                val k = 1 + .055 * Math.sin(3 * a + 1.3 * time) + .04 * Math.sin(5 * a - .9 * time) + .03 * Math.sin(2 * a + 2.1 * time)
+                val x = c.x + (r0 * k * Math.cos(a)).toFloat(); val y = c.y + (r0 * k * Math.sin(a)).toFloat()
+                if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+            }
+            path.close()
+            drawPath(path, color)
+            // Cseppek: kiválnak, eltávolodnak, majd visszaolvadnak (eltérő ütemben, lassan vándorló irányban)
+            for (d in 0 until 3) {
+                val period = 5.5 + d * 1.7
+                val ph = ((time + d * 2.3) % period) / period                  // 0..1
+                if (ph > .55) continue                                         // a ciklus második felében nincs csepp
+                val out = Math.sin(ph / .55 * Math.PI)                         // 0 → 1 → 0
+                val ang = .35 * time * (if (d % 2 == 0) 1 else -1) + d * 2.1
+                val dist = r0 + (6 + 16 * out).dp.toPx().toDouble()
+                val rr = (3.2 + 2.2 * (1 - out) + d * .6).dp.toPx()
+                drawCircle(color, rr, androidx.compose.ui.geometry.Offset(c.x + (dist * Math.cos(ang)).toFloat(), c.y + (dist * Math.sin(ang)).toFloat()))
+            }
+        })
+    }
+}
 
 /**
  * Térképjelölő (a webes `.map-avatar`): 48 dp-s kör 3 dp-s személyszínű kerettel, profilképpel,
@@ -68,17 +114,9 @@ internal fun MapMarker(p: MapPerson, s: MState, onClick: () -> Unit) {
                 val w = 5.dp.toPx(); val h = 9.dp.toPx(); val cx = size.width / 2f
                 drawPath(Path().apply { moveTo(cx, 0f); lineTo(cx + w, h); lineTo(cx - w, h); close() }, color)
             })
-        // Saját jelölő: pulzáló gyűrű (avatar-pulse, 2,2 mp; 0 → 14 px, 50% → 0% átlátszóság a ciklus 70%-áig)
-        if (p.isSelf) {
-            val t = rememberInfiniteTransition(label = "self-pulse")
-            val k by t.animateFloat(0f, 1f, infiniteRepeatable(tween(2200, easing = LinearEasing), RepeatMode.Restart), label = "k")
-            val sig = SignalGreen
-            Box(Modifier.fillMaxSize().drawBehind {
-                val e = PulseEase.transform((k / .7f).coerceAtMost(1f))
-                val spread = 14.dp.toPx() * e
-                if (spread > .5f) drawCircle(sig.copy(alpha = .5f * (1f - e)), radius = 24.dp.toPx() + spread / 2f, style = Stroke(spread))
-            })
-        }
+        // Saját jelölő: „folyékony” buborék a jelölő mögött a választott színnel – lassan hullámzik, néha cseppet enged,
+        // ami kiszakad és visszaolvad (a pulzáló gyűrű helyett)
+        if (p.isSelf) LiquidBlob(color, Modifier.align(Alignment.Center))
         // Maga a jelölő
         Box(Modifier.align(Alignment.Center).size(48.dp)
             .drawBehind { drawCircle(pl.tint.copy(alpha = .12f), radius = size.minDimension / 2f + 0.5.dp.toPx(), style = Stroke(1.dp.toPx())) }

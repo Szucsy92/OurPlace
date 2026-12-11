@@ -1,4 +1,4 @@
-# OurPlace 3.5.4
+# OurPlace 3.5.5
 
 Szerver nélküli, végponttól végpontig titkosított helymegosztás: **Android** (Kotlin, Jetpack Compose) és **iOS** (Swift, SwiftUI). Nincs fiók, nincs WebView, nincs Node.
 
@@ -98,10 +98,10 @@ Az új engedélyek az Engedélyek panelen külön sorként jelennek meg („Mozg
 
 Indítás: minden `main`-re érkező commit után magától (vagy Actions → „OurPlace build” → Run workflow):
 
-- **verzió**: `APP_VERSION` (most 3.5.4) + build-szám (versionCode); **egyetlen APK** a verzióval és a dátumjelzővel (budapesti idő) a nevében: `ourplace-3.5.4-2026-12-09_1530.apk`;
+- **verzió**: `APP_VERSION` (most 3.5.5) + build-szám (versionCode); **egyetlen APK** a verzióval és a dátumjelzővel (budapesti idő) a nevében: `ourplace-3.5.5-2026-12-09_1530.apk`;
 - **Android**: saját OurPlace-aláírókulcs a `signing` ágon, mint a RepoPush-ban (alias `ourplace`). Az első futás egyszer legenerálja, AES-256-tal titkosítva a `signing` ágra teszi, a jelszót pedig az `ANDROID_KEYSTORE_PASSWORD` secretből veszi, vagy ha az nincs, mellé teszi (`keystore.pass`). Minden további futás ugyanezt tölti vissza. Utána `apksigner verify` + a tanúsítvány összevetése a kulccsal. **A `signing` ágat ne töröld**: új kulccsal aláírt APK nem települ a meglévő fölé;
 - **iOS**: a workflow nem épít IPA-t (az `ios/` kód a repóban marad, kézzel Xcode-ban építhető). Build-csomag (artifact) sincs, mert a fiók közös tárhelykvótáját fogyasztaná;
-- **kiadás** (Releases): cím `OurPlace 3.5.4 (#versionCode)`, címke `v3.5.4-<dátum>-<versionCode>`, benne csak az APK; csak sikeres build után készül.
+- **kiadás** (Releases): cím `OurPlace 3.5.5 (#versionCode)`, címke `v3.5.5-<dátum>-<versionCode>`, benne csak az APK; csak sikeres build után készül.
 - Opcionális titkok: `TURN_URLS`, `TURN_USERNAME`, `TURN_CREDENTIAL`.
 
 **versionCode**: = futás sorszáma (+ `VERSION_CODE_OFFSET`, Settings → Variables, ha valaha kell). Az OTA csak nagyobb versionCode-ra frissít.
