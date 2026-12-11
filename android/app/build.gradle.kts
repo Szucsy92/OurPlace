@@ -17,12 +17,12 @@ android {
         applicationId = "hu.ourplace.app"
         minSdk = 26
         targetSdk = 35
-        // A CI adja: versionCode = futás sorszáma (+ eltolás), versionName = a workflow APP_VERSION értéke (pl. 3.5.3)
+        // A CI adja: versionCode = futás sorszáma (+ eltolás), versionName = a workflow APP_VERSION értéke (pl. 3.5.4)
         versionCode = System.getenv("APP_VERSION_CODE")?.toIntOrNull() ?: (project.findProperty("versionCode") as String?)?.toInt() ?: 1
         // Csak 64 bites ARM (minden mai telefon): a WebRTC és a MapLibre natív könyvtárai ABI-nként ~10 MB-osak, a 4 ABI
         // együtt tette ~100 MB-ossá az APK-t. 32 bites vagy x86 eszközre így nem telepíthető.
         ndk { abiFilters += setOf("arm64-v8a") }
-        versionName = System.getenv("APP_VERSION_NAME") ?: (project.findProperty("versionName") as String?) ?: "3.5.3"
+        versionName = System.getenv("APP_VERSION_NAME") ?: (project.findProperty("versionName") as String?) ?: "3.5.4"
         // Az OTA-frissítő ebből a GitHub-tárolóból keresi a legújabb kiadást
         buildConfigField("String", "RELEASE_REPOSITORY", "\"${System.getenv("GITHUB_REPOSITORY") ?: project.findProperty("releaseRepo") ?: ""}\"")
         // Jelzés: nyilvános Nostr-relék (cserélhető), opcionális TURN a nehéz hálózatokhoz
@@ -66,7 +66,7 @@ dependencies {
     implementation("org.maplibre.gl:android-sdk:11.5.2")
     implementation("io.getstream:stream-webrtc-android:1.3.8")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
-    implementation("com.google.zxing:core:3.5.3")
+    implementation("com.google.zxing:core:3.5.4")
     val camerax = "1.3.4"
     implementation("androidx.camera:camera-core:$camerax"); implementation("androidx.camera:camera-camera2:$camerax")
     implementation("androidx.camera:camera-lifecycle:$camerax"); implementation("androidx.camera:camera-view:$camerax")

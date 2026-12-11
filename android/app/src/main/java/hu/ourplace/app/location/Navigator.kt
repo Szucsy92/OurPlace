@@ -266,6 +266,9 @@ class Navigator(
         if (now - lastPeerSend > 60_000) sendPeers(false)
     }
 
+    /** Ennyi métert kell a manőver pontján túl megtenni, mielőtt a következő manőverről beszélni kezdünk. */
+    private val MANEUVER_DONE_M = 10.0
+
     /** Csak névváltás / egyenes továbbhaladás / körforgalom-elhagyás: külön nem mondjuk be (ettől lenne ismétlődő). */
     private fun silent(t: Int) = t in setOf(1, 2, 3, 7, 8, 22, 27)
 
@@ -279,6 +282,13 @@ class Navigator(
         while (ti < r.maneuvers.size - 1 && silent(r.maneuvers[ti].type)) ti++
         val tm = r.maneuvers[ti]
         val dist = (r.mStart[ti] - pr.snap.along).coerceAtLeast(0.0)
+        // Az előző manőver végrehajtása: amíg nem jutottunk legalább 10 m-rel (gyorsan ~1,5 mp úttal) túl rajta, a következőről
+        // még semmit nem mondunk. Körforgalomnál a kihajtás (27) pontja számít – előbb ki kell érni a körforgalomból.
+        run {
+            var j = ti - 1
+            while (j > 0 && silent(r.maneuvers[j].type) && r.maneuvers[j].type != 27) j--
+            if (j >= 1 && pr.snap.along < r.mStart[j] + maxOf(MANEUVER_DONE_M, v * 1.5)) return
+        }
         if (ti != speechFor) {
             speechFor = ti; spoken.clear()
             // az előző „…, majd utána …” mondat már bejelentette: csak a „most” marad
