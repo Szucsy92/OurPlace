@@ -8,7 +8,8 @@
 //
 // Részei:
 //   • fetchRoutes – útvonal(ak) lekérése
-//   • PlaceHit / searchPlaces – helykeresés gépelés közben
+//   • PlaceHit / searchPlaces – helykeresés gépelés közben (rövidítés-változatok, településre szűkítés, sorrend: Search.kt)
+//   • photon / findTown – egy Photon-lekérdezés, település felismerése
 //   • resolveShortLink – rövid Google Maps-link kibontása (csak az átirányítást követi)
 // ══════════════════════════════════════════════════════════════════════════════
 
@@ -21,13 +22,20 @@ import hu.ourplace.app.domain.parseValhalla
 import hu.ourplace.app.domain.parseOsrm
 import hu.ourplace.app.domain.Vehicle
 import hu.ourplace.app.domain.valhallaRequest
+import hu.ourplace.app.domain.norm
+import hu.ourplace.app.domain.queryVariants
+import hu.ourplace.app.domain.rankHits
+import hu.ourplace.app.domain.townCandidates
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.util.Locale
+import java.util.Optional
 
 private const val VALHALLA = "https://valhalla1.openstreetmap.de/route"
 private const val PHOTON = "https://photon.komoot.io/api/"
@@ -109,16 +117,37 @@ data class PlaceHit(val title: String, val subtitle: String?, val lat: Double, v
 
 /** Helykeresés (Photon) a megadott pont közelébe súlyozva. */
 suspend fun searchPlaces(q: String, near: LatLng?): List<PlaceHit> = withContext(Dispatchers.IO) {
+    val variants = queryVariants(q)
+    // 1) Település a keresés elején / végén (pl. „várpalota magyar honvédség”): ha valódi település, a maradékot ott keressük
+    val town = async {
+        townCandidates(q).map { c -> async { runCatching { findTown(c.town) }.getOrNull()?.let { c to it } } }.awaitAll().firstOrNull { it != null }
+    }
+    // 2) Az eredeti és a rövidítéses változatok, a saját helyzet közelében előnyben
+    val general = variants.map { v -> async { runCatching { photon(v, near, 8) } } }
+    val t = town.await()
+    val local = t?.let { (split, at) -> queryVariants(split.rest).map { v -> async { runCatching { photon(v, at, 8, local = true) } } } }.orEmpty()
+    val results = (local + general).awaitAll()
+    // Ha minden kérés elbukott, a hibát jelezzük (különben üres lista = nincs találat)
+    if (results.all { it.isFailure }) results.first().getOrThrow()
+    val hits = results.flatMap { it.getOrDefault(emptyList()) }.distinctBy { "${norm(it.title)}|${norm(it.subtitle ?: "")}" }
+    val allVariants = (variants + (t?.first?.rest?.let { queryVariants(it) } ?: emptyList())).distinct()
+    rankHits(hits, allVariants, t?.second, { it.title }, { it.subtitle }, { LatLng(it.lat, it.lng) }).take(10)
+}
+
+/** Egy Photon-lekérdezés. [local]: erős helyhez kötés (a megnevezett település körül), a fontosság kevésbé számít. */
+private fun photon(q: String, near: LatLng?, limit: Int, local: Boolean = false, placeOnly: Boolean = false): List<PlaceHit> {
     val params = buildList {
-        add("q" to q); add("limit" to "8")
+        add("q" to q); add("limit" to "$limit")
         if (near != null) { add("lat" to String.format(Locale.US, "%.5f", near.lat)); add("lon" to String.format(Locale.US, "%.5f", near.lng)) }
+        if (local) { add("zoom" to "13"); add("location_bias_scale" to "0.1") }
+        if (placeOnly) { add("osm_tag" to "place:city"); add("osm_tag" to "place:town"); add("osm_tag" to "place:village") }
     }.joinToString("&") { "${it.first}=${URLEncoder.encode(it.second, "UTF-8")}" }
     val c = URL("$PHOTON?$params").openConnection() as HttpURLConnection
     c.setRequestProperty("User-Agent", USER_AGENT); c.connectTimeout = 8000; c.readTimeout = 8000
     try {
         if (c.responseCode != 200) error("A helykereső most nem érhető el.")
-        val feats = JSONObject(c.inputStream.bufferedReader().readText()).optJSONArray("features") ?: return@withContext emptyList()
-        (0 until feats.length()).mapNotNull { i ->
+        val feats = JSONObject(c.inputStream.bufferedReader().readText()).optJSONArray("features") ?: return emptyList()
+        return (0 until feats.length()).mapNotNull { i ->
             val f = feats.optJSONObject(i) ?: return@mapNotNull null
             val co = f.optJSONObject("geometry")?.optJSONArray("coordinates") ?: return@mapNotNull null
             val p = f.optJSONObject("properties") ?: JSONObject()
@@ -129,8 +158,39 @@ suspend fun searchPlaces(q: String, near: LatLng?): List<PlaceHit> = withContext
             val place = s("city") ?: s("town") ?: s("village") ?: s("county")
             val sub = listOfNotNull(street.takeIf { name != null }, place.takeIf { it != title }, s("country").takeIf { it != "Magyarország" }).joinToString(", ").ifEmpty { null }
             PlaceHit(title, sub, co.getDouble(1), co.getDouble(0))
-        }.distinctBy { "${it.title}|${it.subtitle}" }
+        }
     } finally { c.disconnect() }
+}
+
+/** A szó valódi település-e (pontos névegyezés, ékezet-függetlenül); ha igen, a középpontja. Gyorsítótárazva: gépelés közben ne kérdezzük újra. */
+private val townCache = java.util.concurrent.ConcurrentHashMap<String, Optional<LatLng>>()
+private fun findTown(word: String): LatLng? {
+    val key = norm(word)
+    townCache[key]?.let { return it.orElse(null) }
+    val hit = photon(word, null, 3, placeOnly = true).firstOrNull { norm(it.title) == key }?.let { LatLng(it.lat, it.lng) }
+    if (townCache.size > 200) townCache.clear()
+    townCache[key] = Optional.ofNullable(hit)
+    return hit
+}
+
+/**
+ * Hely a megosztott / beillesztett linkből: koordináta, ha a link tartalmazza (rövid linknél kibontás után); ha nem,
+ * a link (vagy a megosztott szöveg) helynevére keresünk, és az első találatot adjuk. Null, ha semmi nem jön ki.
+ */
+suspend fun placeFromLink(text: String, near: LatLng?): hu.ourplace.app.domain.CoordHit? {
+    hu.ourplace.app.domain.parseCoordinates(text)?.let { return it }
+    val short = hu.ourplace.app.domain.shortMapLink(text)
+    val full = short?.let { runCatching { resolveShortLink(it) }.getOrNull() }
+    full?.let { hu.ourplace.app.domain.parseCoordinates(it) }?.let { return it }
+    val name = hu.ourplace.app.domain.linkPlaceQuery(full ?: Regex("https?://\\S+").find(text)?.value, text) ?: return null
+    // Teljes cím („Név, Település, utca”) → ha így nincs találat: név + település
+    val parts = name.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+    val tries = listOfNotNull(name, if (parts.size >= 2) "${parts[0]} ${parts[1]}" else null, parts.firstOrNull()).distinct()
+    for (q in tries) {
+        val hit = runCatching { searchPlaces(q, near) }.getOrNull()?.firstOrNull() ?: continue
+        return hu.ourplace.app.domain.CoordHit(hit.lat, hit.lng, parts.firstOrNull() ?: hit.title)
+    }
+    return null
 }
 
 /**
@@ -147,6 +207,8 @@ suspend fun resolveShortLink(url: String): String = withContext(Dispatchers.IO) 
             val loc = if (c.responseCode in 300..399) c.getHeaderField("Location") else null
             if (loc.isNullOrEmpty()) return@withContext u
             u = URL(URL(u), loc).toString()
+            // EU-s hozzájárulási oldal: a valódi cím a continue paraméterben – oda nem megyünk tovább
+            if (u.contains("consent.google.")) return@withContext hu.ourplace.app.domain.unwrapConsent(u)
             if (hu.ourplace.app.domain.parseCoordinates(u) != null) return@withContext u
         } finally { c.disconnect() }
     }

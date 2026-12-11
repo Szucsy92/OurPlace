@@ -4,12 +4,14 @@
 // Beírt vagy megosztott szövegből úticél: tizedes fok („47.4979, 19.0402”, „47,4979 19,0402”), fok-perc-
 // másodperc („47°29'52.4"N 19°02'24.7"E”), geo: URI, Google Maps-linkek (@lat,lng / q= / ll= / query= /
 // destination= / !3d!4d) – a helynévvel, ha van –, Waze-linkek (ll=, és a rövid geohash-os waze.com/ul/h…).
-// A rövid Google-linkeket (maps.app.goo.gl) itt csak felismerjük; a kibontásuk hálózati (data/Places.kt).
+// A rövid Google-linkeket (maps.app.goo.gl) itt csak felismerjük; a kibontásuk hálózati (data/Routing.kt). Ha a kibontott
+// link nem tartalmaz koordinátát (gyakori az appból megosztott helyeknél), a helynevet adjuk vissza névkereséshez.
 //
 // Részei:
 //   • CoordHit
 //   • parseCoordinates
 //   • isShortMapLink
+//   • unwrapConsent / linkPlaceQuery – EU-s hozzájárulási oldal kibontása, helynév a linkből / megosztott szövegből
 //   • decodeGeohash
 // ══════════════════════════════════════════════════════════════════════════════
 
@@ -72,6 +74,29 @@ private fun parseDms(t: String): Pair<Double, Double>? {
 /** Rövid Google Maps-link (kibontás kell: hálózati átirányítás). */
 fun isShortMapLink(t: String) = Regex("https?://(maps\\.app\\.goo\\.gl|goo\\.gl/maps|g\\.co/kgs)/\\S+").containsMatchIn(t)
 fun shortMapLink(t: String) = Regex("https?://(maps\\.app\\.goo\\.gl|goo\\.gl/maps|g\\.co/kgs)/\\S+").find(t)?.value
+
+/** EU-ban a Google a hozzájárulási oldalra (consent.google.com?continue=…) irányít: a valódi cím a continue paraméterben van. */
+fun unwrapConsent(url: String): String {
+    if (!url.contains("consent.google.")) return url
+    val c = Regex("[?&]continue=([^&]+)").find(url)?.groupValues?.get(1) ?: return url
+    return runCatching { URLDecoder.decode(c, "UTF-8") }.getOrDefault(url)
+}
+
+/**
+ * Helynév a (kibontott) térképlinkből – /maps/place/<név>/ vagy q=<név> –, különben a megosztott szöveg linken kívüli
+ * első sora (a Google Maps a hely nevét a link elé írja). Null, ha egyik sincs.
+ */
+fun linkPlaceQuery(url: String?, sharedText: String? = null): String? {
+    fun dec(v: String) = runCatching { URLDecoder.decode(v, "UTF-8") }.getOrDefault(v).trim()
+    val u = url?.let { unwrapConsent(it) }
+    val fromUrl = u?.let {
+        Regex("/maps/place/([^/@?]+)").find(it)?.groupValues?.get(1)?.let(::dec)
+            ?: Regex("[?&](?:q|query)=([^&]+)").find(it)?.groupValues?.get(1)?.let(::dec)
+    }?.takeIf { it.isNotBlank() && parseCoordinates(it) == null }
+    if (fromUrl != null) return fromUrl
+    val text = sharedText?.replace(Regex("https?://\\S+"), " ")?.lines()?.map { it.trim() }?.firstOrNull { it.length >= 3 }
+    return text
+}
 
 /** Geohash → (szélesség, hosszúság) a cella közepén. */
 fun decodeGeohash(h: String): Pair<Double, Double> {

@@ -158,7 +158,7 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
     LaunchedEffect(Unit) {
         g.navigator.incoming.collect { txt ->
             g.navigator.incoming.resetReplayCache()
-            val hit = parseCoordinates(txt) ?: shortMapLink(txt)?.let { l -> runCatching { parseCoordinates(hu.ourplace.app.data.resolveShortLink(l)) }.getOrNull() }
+            val hit = hu.ourplace.app.data.placeFromLink(txt, g.engine.state.value.point)
             if (hit == null) { g.toast("warning", "Ebből a linkből nem olvasható ki hely."); return@collect }
             g.navigator.addStop(hit.name ?: String.format(Locale.US, "%.5f, %.5f", hit.lat, hit.lng), LatLng(hit.lat, hit.lng))
             if (g.navigator.active.value == null) { dialog = null; plannerOpen = true; plannerCompact = false }

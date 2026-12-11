@@ -58,7 +58,6 @@ import kotlinx.coroutines.launch
 import hu.ourplace.app.OurPlaceApp
 import hu.ourplace.app.data.PlaceHit
 import hu.ourplace.app.data.searchPlaces
-import hu.ourplace.app.data.resolveShortLink
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import hu.ourplace.app.domain.*
@@ -152,9 +151,10 @@ fun RoutePlannerSheet(people: List<PersonTarget>, compact: Boolean, onCompact: (
         val q = query.trim(); searchErr = null; linkHit = null
         // Koordináta, Google Maps / Waze link: azonnal (rövid linknél kibontás után), névkeresés nélkül
         parseCoordinates(q)?.let { linkHit = it; hits = emptyList(); searching = false; return@LaunchedEffect }
-        shortMapLink(q)?.let { link ->
+        (shortMapLink(q) ?: q.takeIf { Regex("https?://\\S*(google\\.[a-z.]+/maps|maps\\.google\\.)").containsMatchIn(it) })?.let { _ ->
             searching = true; hits = emptyList()
-            runCatching { parseCoordinates(resolveShortLink(link)) }.onSuccess { linkHit = it; if (it == null) searchErr = "Ebből a linkből nem olvasható ki hely." }
+            // Koordináta a linkben, vagy (ha nincs) a link helynevére keresünk
+            runCatching { hu.ourplace.app.data.placeFromLink(q, me.point) }.onSuccess { linkHit = it; if (it == null) searchErr = "Ebből a linkből nem olvasható ki hely." }
                 .onFailure { searchErr = "A link most nem bontható ki." }
             searching = false; return@LaunchedEffect
         }
