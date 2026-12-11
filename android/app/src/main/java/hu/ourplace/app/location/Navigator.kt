@@ -322,8 +322,25 @@ class Navigator(
         _active.value = a.copy(rerouting = true)
         cues.tryEmit(NavCue("route", "Útvonal újratervezése…")); say("Útvonal újratervezése.")
         scope.launch {
-            val heading = engine.state.value.heading
-            runCatching { fetchRoutes(listOf(p) + a.legStops.map { it.at }, options(), alternates = 0, heading = heading) }
+            // Menetirány csak a GPS-ből (az iránytű a telefon tájolása – tartóban / zsebben rossz irányba kényszerítené az útvonalat)
+            val heading = engine.travelCourse()
+            val stops = listOf(p) + a.legStops.map { it.at }
+            runCatching {
+                if (heading == null) fetchRoutes(stops, options(), alternates = 0)
+                else coroutineScope {
+                    // Irányhoz kötött és kötetlen terv párhuzamosan: ha az irányhoz kötött sokkal lassabb (pl. kerülő a megforduláshoz),
+                    // a kötetlen nyer – egy biztonságos megfordulás olcsóbb, mint egy 20 km-es kitérő
+                    val withDir = async { runCatching { fetchRoutes(stops, options(), alternates = 0, heading = heading) } }
+                    val free = async { runCatching { fetchRoutes(stops, options(), alternates = 0) } }
+                    val d = withDir.await().getOrNull()?.firstOrNull(); val f = free.await().getOrNull()?.firstOrNull()
+                    when {
+                        d != null && f != null -> listOf(if (d.timeS <= f.timeS + 120) d else f)
+                        d != null -> listOf(d)
+                        f != null -> listOf(f)
+                        else -> withDir.await().getOrThrow()
+                    }
+                }
+            }
                 .onSuccess { rs ->
                     val cur = _active.value ?: return@onSuccess
                     _active.value = cur.copy(route = rs.first(), rerouting = false, offRoute = false, progress = null)

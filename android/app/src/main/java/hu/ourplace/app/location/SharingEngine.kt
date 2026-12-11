@@ -89,6 +89,11 @@ class SharingEngine(
     private var visible = false; private var granted = false
     private var stepping = false; private var compass: Double? = null
     private var headingState = HeadingState(HeadingSource.GPS, null)
+    /**
+     * Valódi menetirány (GPS-ből), csak mozgás közben (≥ 3 m/s). Az iránytű a telefon tájolását méri, nem a haladási
+     * irányt (tartóban, zsebben más) – útvonal-újratervezéshez ezért csak a GPS-irány jó; ha nincs, null.
+     */
+    fun travelCourse(): Double? = headingState.angle?.takeIf { headingState.source == HeadingSource.GPS && (_state.value.speed ?: 0.0) >= 3.0 }
     private var transportState = TransportState(TransportMode.WALK, null, 0)
     private var lastSent = 0L; private var curInterval = ACTIVE_GPS_MS
     private var places: List<Place> = store.loadPlaces()
