@@ -530,6 +530,8 @@ fun TransportControl(mode: TransportMode?, own: Boolean, manual: Boolean, demo: 
             properties = androidx.compose.ui.window.PopupProperties(focusable = !demo, dismissOnClickOutside = !demo)) {
             var shown by remember { mutableStateOf(false) }
             LaunchedEffect(Unit) { shown = true }
+            // Választás nélkül 2 mp után magától visszacsukódik (a súgó bemutatója kivétel)
+            if (!demo) LaunchedEffect(Unit) { kotlinx.coroutines.delay(2000); open = false }
             val w by animateDpAsState(if (shown) 128.dp else 48.dp, tween(220), label = "tc")
             Row(Modifier.width(w).height(48.dp).glass(shape = CircleShape).padding(3.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                 TransportMode.values().forEach { m ->
