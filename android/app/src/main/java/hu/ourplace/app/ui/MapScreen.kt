@@ -159,7 +159,13 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
         g.navigator.incoming.collect { txt ->
             g.navigator.incoming.resetReplayCache()
             val hit = hu.ourplace.app.data.placeFromLink(txt, g.engine.state.value.point)
-            if (hit == null) { g.toast("warning", "Ebből a linkből nem olvasható ki hely."); return@collect }
+            if (hit == null) {
+                // Egy sima webcím, amiben nincs hely (pl. fiók-megerősítés): a böngészőnek adjuk, nem hibaüzenet
+                val bare = txt.trim()
+                if (Regex("^https?://\\S+$").matches(bare)) openInBrowser(ctx, android.net.Uri.parse(bare))
+                else g.toast("warning", "Ebből a linkből nem olvasható ki hely.")
+                return@collect
+            }
             g.navigator.addStop(hit.name ?: String.format(Locale.US, "%.5f, %.5f", hit.lat, hit.lng), LatLng(hit.lat, hit.lng))
             if (g.navigator.active.value == null) { dialog = null; plannerOpen = true; plannerCompact = false }
         }

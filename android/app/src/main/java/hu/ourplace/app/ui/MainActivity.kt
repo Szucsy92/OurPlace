@@ -132,17 +132,6 @@ class MainActivity : ComponentActivity() {
      * Meghívó link (…#szoba=…), ACTION_SEND-ből érkező kód, vagy megosztott hely: Google Maps / Waze link, koordináta,
      * geo: URI – ez utóbbiak az útvonaltervezőbe kerülnek úticélként.
      */
-    /** A link megnyitása az alapértelmezett böngészőben (nem az OurPlace-ben). */
-    private fun openInBrowser(uri: android.net.Uri) {
-        val view = Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        view.selector = Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_BROWSER)
-        runCatching { startActivity(view) }.onFailure {
-            // nincs kijelölt böngésző: választó, az OurPlace nélkül
-            runCatching { startActivity(Intent.createChooser(Intent(Intent.ACTION_VIEW, uri), "Megnyitás böngészőben").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                .putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(componentName))) }
-        }
-    }
-
     private fun handleIntent(i: Intent?) {
         val data = i?.dataString ?: i?.getStringExtra(Intent.EXTRA_TEXT) ?: return
         // OpenStreetMap-bejelentkezés visszatérése (fejlesztői fül)
@@ -150,10 +139,21 @@ class MainActivity : ComponentActivity() {
         // Térképszolgáltató nem-térképes oldala (regisztráció megerősítése, fiók, szerkesztő…): a böngészőnek adjuk tovább
         if (i?.action == Intent.ACTION_VIEW && i.data?.scheme?.startsWith("http") == true && hu.ourplace.app.domain.parseCoordinates(data) == null &&
             Regex("^/(user|login|logout|signup|account|session|oauth|oauth2|messages|diary|edit|changeset|history|traces|welcome|about|copyright|help|settings|preferences|reports|issues|dashboard|communities|export)(/|$)").containsMatchIn(i.data?.path ?: "")) {
-            openInBrowser(i.data!!); return
+            openInBrowser(this, i.data!!); return
         }
         val room = parseRoomInput(data)
         if (room != null) { invite.value = room; return }
         if (hu.ourplace.app.domain.parseCoordinates(data) != null || hu.ourplace.app.domain.looksLikeLink(data)) graph.navigator.incoming.tryEmit(data)   // bármilyen térkép- / navigációs app megosztása
+    }
+}
+
+/** A link megnyitása az alapértelmezett böngészőben (nem az OurPlace-ben) – nem térképes oldalakhoz. */
+fun openInBrowser(ctx: android.content.Context, uri: android.net.Uri) {
+    val view = Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    view.selector = Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_BROWSER)
+    runCatching { ctx.startActivity(view) }.onFailure {
+        // nincs kijelölt böngésző: választó, az OurPlace nélkül
+        runCatching { ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_VIEW, uri), "Megnyitás böngészőben").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(android.content.ComponentName(ctx, MainActivity::class.java)))) }
     }
 }
