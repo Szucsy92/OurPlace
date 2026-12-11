@@ -101,7 +101,7 @@ struct AddressInfo { var title: String; var near: String? }
 func lookupAddress(lat: Double, lng: Double) async throws -> AddressInfo {
     var c = URLComponents(string: "https://nominatim.openstreetmap.org/reverse")!
     c.queryItems = [("format", "jsonv2"), ("lat", "\(lat)"), ("lon", "\(lng)"), ("zoom", "18"), ("accept-language", "hu"), ("addressdetails", "1"), ("extratags", "1")].map { URLQueryItem(name: $0.0, value: $0.1) }
-    var req = URLRequest(url: c.url!); req.setValue("OurPlace/\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "3.3.0") (iOS)", forHTTPHeaderField: "User-Agent"); req.timeoutInterval = 8
+    var req = URLRequest(url: c.url!); req.setValue("OurPlace/\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "3.3.1") (iOS)", forHTTPHeaderField: "User-Agent"); req.timeoutInterval = 8
     let (data, _) = try await URLSession.shared.data(for: req)
     guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any], let a = root["address"] as? [String: Any] else { throw URLError(.badServerResponse) }
     func s(_ o: [String: Any]?, _ k: String) -> String? { (o?[k] as? String)?.trimmingCharacters(in: .whitespaces).nilIfEmpty }

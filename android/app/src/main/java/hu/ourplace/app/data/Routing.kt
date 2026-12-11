@@ -171,7 +171,8 @@ suspend fun searchPlaces(q: String, near: LatLng?, onPartial: (List<PlaceHit>) -
     val col = Collector(onPartial) { l -> rankHits(l, variants + (town?.first?.rest?.let { queryVariants(it) } ?: emptyList()), town?.second, { it.title }, { it.subtitle }, { LatLng(it.lat, it.lng) }) }
     // 1) Település a keresés elején / végén (pl. „várpalota magyar honvédség”): ha valódi település, a maradékot ott is keressük
     val townJob = async {
-        town = townCandidates(q).filter { hu.ourplace.app.domain.GazetteerHolder.data != null || ' ' !in it.town }   // beépített táblával a kétszavas név is ingyen ellenőrizhető.map { c -> async { runCatching { findTown(c.town) }.getOrNull()?.let { c to it } } }
+        // beépített táblával a kétszavas településnév is ingyen ellenőrizhető
+        town = townCandidates(q).filter { hu.ourplace.app.domain.GazetteerHolder.data != null || ' ' !in it.town }.map { c -> async { runCatching { findTown(c.town) }.getOrNull()?.let { c to it } } }
             .awaitAll().firstOrNull { it != null }
         town?.let { (split, at) -> queryVariants(split.rest).take(2).map { v -> async { col.add(runCatching { geocode(v, at, 8, local = true) }) } }.awaitAll() }
     }
