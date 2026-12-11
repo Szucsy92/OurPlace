@@ -36,20 +36,24 @@ class OsmAccount(private val store: Store) {
         const val WEB = "https://www.openstreetmap.org"
         const val API = "https://api.openstreetmap.org/api/0.6"
         const val REDIRECT = "ourplace://osm-callback"
+        /** Az OurPlace regisztrált OSM-alkalmazásának azonosítója (nyilvános, nem titok; a kliens-titkot NEM használjuk). */
+        const val DEFAULT_CLIENT_ID = "U6LgYMxsXtGS4HVZP8lxdbn3ZcJdC6F5RSe_A1PB3kw"
         /** Az OSM-en az alkalmazás regisztrálásának oldala. */
         const val REGISTER_URL = "$WEB/oauth2/applications/new"
     }
 
-    private val _state = MutableStateFlow(OsmState(store.osmClientId, store.osmUser.takeIf { store.osmToken != null }))
+    /** A használt azonosító: a beállításokban megadott, különben az OurPlace sajátja. */
+    private fun clientId() = store.osmClientId ?: DEFAULT_CLIENT_ID
+    private val _state = MutableStateFlow(OsmState(clientId(), store.osmUser.takeIf { store.osmToken != null }))
     val state: StateFlow<OsmState> = _state.asStateFlow()
     val token get() = store.osmToken
 
-    fun setClientId(id: String) { val v = id.trim().ifEmpty { null }; store.osmClientId = v; _state.value = _state.value.copy(clientId = v, error = null) }
+    fun setClientId(id: String) { val v = id.trim().ifEmpty { null }?.takeIf { it != DEFAULT_CLIENT_ID }; store.osmClientId = v; _state.value = _state.value.copy(clientId = clientId(), error = null) }
 
     // ───────── Bejelentkezés ─────────
     /** Megnyitja az OSM bejelentkezést a böngészőben. */
     fun login(ctx: Context) {
-        val id = store.osmClientId ?: run { _state.value = _state.value.copy(error = "Előbb add meg az alkalmazás azonosítóját (Client ID)."); return }
+        val id = clientId()
         val verifier = pkceVerifier(); store.osmVerifier = verifier
         val url = "$WEB/oauth2/authorize?response_type=code&client_id=${enc(id)}&redirect_uri=${enc(REDIRECT)}" +
             "&scope=${enc("read_prefs write_api")}&code_challenge=${pkceChallenge(verifier)}&code_challenge_method=S256"
@@ -65,7 +69,7 @@ class OsmAccount(private val store: Store) {
         _state.value = _state.value.copy(busy = true, error = null)
         runCatching {
             withContext(Dispatchers.IO) {
-                val body = "grant_type=authorization_code&code=${enc(code)}&redirect_uri=${enc(REDIRECT)}&client_id=${enc(store.osmClientId ?: "")}" +
+                val body = "grant_type=authorization_code&code=${enc(code)}&redirect_uri=${enc(REDIRECT)}&client_id=${enc(clientId())}" +
                     "&code_verifier=${enc(store.osmVerifier ?: "")}"
                 val (st, text) = http("POST", "$WEB/oauth2/token", body, "application/x-www-form-urlencoded", null)
                 if (st != 200) error("token: HTTP $st")

@@ -43,13 +43,10 @@ fun DevPanel(onBack: () -> Unit, onAdd: () -> Unit) {
                         TextBtn("Kijelentkezés", { g.osm.logout() }, variant = Variant.Outline)
                     }
                 } else {
-                    Txt("Egyszeri beállítás: az openstreetmap.org-on (bejelentkezve) → Saját beállítások → OAuth 2 alkalmazások → Új alkalmazás regisztrálása. " +
-                        "Név: OurPlace · Átirányítási URI: ${OsmAccount.REDIRECT} · a „Bizalmas alkalmazás” NE legyen bejelölve · engedélyek: " +
-                        "„Felhasználói beállítások olvasása” és „A térkép módosítása”. A kapott Client ID-t másold ide.",
+                    Txt("Lépj be a saját OSM-fiókoddal: a böngészőben megnyílik az OSM bejelentkezés, utána visszahoz ide. " +
+                        "Az OurPlace saját OSM-alkalmazás-azonosítóját használja; csak akkor írd át, ha sajátot regisztráltál.",
                         size = 12f, color = pal.mutedForeground, lineHeight = 16f)
-                    TextBtn("Regisztrációs oldal megnyitása", { runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,
-                        android.net.Uri.parse(OsmAccount.REGISTER_URL)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) } }, variant = Variant.Outline, small = true)
-                    PillInput(clientId, { clientId = it }, "Client ID", max = 120, onDone = { g.osm.setClientId(clientId) })
+                    PillInput(clientId, { clientId = it }, "Client ID (alapból az OurPlace-é)", max = 120, onDone = { g.osm.setClientId(clientId) })
                     TextBtn(if (st.busy) "Bejelentkezés…" else "Bejelentkezés OSM-fiókkal", { g.osm.setClientId(clientId); g.osm.login(ctx) },
                         enabled = clientId.isNotBlank() && !st.busy, icon = "log-in")
                 }
