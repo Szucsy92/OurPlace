@@ -146,11 +146,12 @@ fun DialogHost(
     // Új frissítés (OTA): a letöltött csomag megmarad – „Később” után legközelebb újra letöltés nélkül felajánljuk
     if (updShown) GlassDialog(onDismiss = { g.dismissUpdate() }, dismissable = updStatus != "downloading", maxWidth = 340.dp) {
         val ready = updStatus == "ready" || updStatus == "permission"
-        PanelHeader(if (ready) "Frissítés letöltve" else "Új frissítés elérhető", when (updStatus) {
-            "downloading" -> "Letöltés…${updPct?.let { " $it%" } ?: ""}"
-            "permission" -> "Engedélyezd a telepítést az OurPlace számára (a megnyílt beállításokban), majd koppints a Telepítésre."
-            "ready" -> "Új verzió: ${upd!!.version} – telepítésre kész. Ha most nem telepíted, megmarad, és legközelebb letöltés nélkül felajánljuk."
-            else -> "Új verzió: ${upd!!.version}. Letöltés után a rendszer telepítője nyílik meg; a szobáid és beállításaid megmaradnak." })
+        val u = upd!!
+        // Csak a verzió és a build száma; a telepítési engedélyhez kell egy rövid útmutatás
+        PanelHeader("Új frissítés elérhető", listOfNotNull(
+            if (u.version.isNotEmpty()) "v${u.version} · build ${u.versionCode}" else "build ${u.versionCode}",
+            if (updStatus == "permission") "Engedélyezd a telepítést a megnyílt beállításokban, majd koppints a Telepítésre." else null,
+        ).joinToString("\n"))
         if (updStatus == "downloading") Box(Modifier.padding(horizontal = 20.dp)) { ProgressLine((updPct ?: 0) / 100f) }
         Row(Modifier.fillMaxWidth().padding(20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
             TextBtn("Később", { g.dismissUpdate() }, variant = Variant.Outline, enabled = updStatus != "downloading")
@@ -503,8 +504,8 @@ private fun SettingsMain(selfColor: String, onRooms: () -> Unit, onNav: () -> Un
             Column(Modifier.weight(1f)) {
                 Txt("Frissítés", size = 14f, weight = 600)
                 Txt(when { check == "checking" -> "Keresés…"; check == "latest" -> "A legújabb verzió van telepítve."; check == "error" -> "A frissítések most nem érhetők el."
-                    avail != null && (updStatus == "ready" || updStatus == "permission") -> "${avail!!.version} letöltve, telepítésre kész."
-                    avail != null -> "Új verzió érhető el (${avail!!.version.ifBlank { "új" }})."; else -> "Új verzió keresése a GitHub kiadásai között." }, size = 12f, color = pal.mutedForeground, lineHeight = 16f)
+                    avail != null && (updStatus == "ready" || updStatus == "permission") -> "v${avail!!.version} · build ${avail!!.versionCode} letöltve, telepítésre kész."
+                    avail != null -> "Új verzió érhető el (v${avail!!.version} · build ${avail!!.versionCode})."; else -> "Új verzió keresése a GitHub kiadásai között." }, size = 12f, color = pal.mutedForeground, lineHeight = 16f)
             }
             if (avail != null && check != "checking") PPButton({ g.updateDismissed.value = true; g.startUpdate() }, small = true, enabled = updStatus != "downloading") { BtnText(when (updStatus) { "downloading" -> "Letöltés…${updPct?.let { " $it%" } ?: ""}"; "ready", "permission" -> "Telepítés"; else -> "Letöltés" }, it, true) }
             else PPButton({ g.checkForUpdate(true) }, variant = Variant.Outline, small = true, enabled = check != "checking") { BtnText("Keresés", it, true) }

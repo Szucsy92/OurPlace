@@ -1,4 +1,4 @@
-# Architektúra (OurPlace 3.0.0)
+# Architektúra (OurPlace 3.1.0)
 
 ```
 UI (Compose / SwiftUI)
@@ -14,7 +14,7 @@ domain/  tiszta, platformfüggetlen logika (nincs benne Android-/iOS-API)
 
 - **Android**: a `SharingEngine` az `Application`-ben él; a `SharingService` (előtér, `location` típus) csak a folyamatot tartja életben és az értesítést adja. Az indítást a megosztás-kapcsoló váltja ki (`AppGraph` figyeli az `engine.state.sharing`-et).
 - **iOS**: `SharingEngine` + `LocationService` (`CLLocationManager`, háttérmód a megosztás alatt).
-- **Életciklus**: előtér/háttér (`ProcessLifecycleOwner` / `scenePhase`) → `setVisible`, ami az energia-ütemezést (1 / 3 / 5 mp) és a küldési gyakoriságot vezérli; előtérbe lépéskor `peers.wake()` (újracsatlakozás + újraközlés).
+- **Életciklus**: előtér/háttér (`ProcessLifecycleOwner` / `scenePhase`) → `setVisible`, ami az energia-módot (pontos / takarékos, `PowerMode.kt`) és a küldési gyakoriságot vezérli; előtérbe lépéskor `peers.setWatching(true)` („nézem” jelzés a társaknak) és `peers.wake()` (újracsatlakozás + újraközlés).
 - **Biztonsági határ**: minden bejövő P2P adat a `parse*` függvényeken megy át; a gazdai műveleteket a szoba `ownerKey`-ével ellenőrizzük. Helyzet csak azonosított, nem kizárt társnak megy.
 
 ## Fájltérkép – Android (`android/app/src/main/java/hu/ourplace/app/`)

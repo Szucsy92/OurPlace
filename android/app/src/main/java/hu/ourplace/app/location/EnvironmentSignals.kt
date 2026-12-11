@@ -142,10 +142,16 @@ class EnvironmentSignals(
         }, 5000)
     }
 
+    /** Takarékos módban a környezetfelmérés 2 percenként fut (Wi-Fi-felmérés + 5 mp Bluetooth), egyébként 30 mp-enként.
+     *  A cella-olvasás olcsó, az takarékos módban is 30 mp-enként megy (mozgásjelzésnek). */
+    @Volatile var economy = false
+    private var ticks = 0
     private val tick = object : Runnable {
         override fun run() {
             if (!running) return
-            readCells(); readWifi(); requestWifiScan(); bleWindow()
+            readCells()
+            if (!economy || ticks % 4 == 0) { readWifi(); requestWifiScan(); bleWindow() }
+            ticks++
             main.postDelayed(this, 30_000)
         }
     }

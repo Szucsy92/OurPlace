@@ -9,7 +9,7 @@
 //   • Iránytű-számítás (forgatásvektor / tartalék)
 //   • Érzékelő-események feldolgozása
 //   • Akkumulátor
-//   • start / stop
+//   • start / stop, takarékos mód (setLowPower)
 // ══════════════════════════════════════════════════════════════════════════════
 
 package hu.ourplace.app.location
@@ -84,7 +84,7 @@ class DeviceSensors(private val ctx: Context, private val out: SensorListenerOut
                     val v = e.values
                     walking.onSample(now, v[0].toDouble(), v[1].toDouble(), v[2].toDouble())
                     still.onSample(now, v[0].toDouble(), v[1].toDouble(), v[2].toDouble())
-                    if (!hasRotationVector) { gravity = lowPass(gravity, v); fallbackHeading(now) }
+                    if (!hasRotationVector && !lowPower) { gravity = lowPass(gravity, v); fallbackHeading(now) }
                 }
                 Sensor.TYPE_MAGNETIC_FIELD -> if (!hasRotationVector) { magnet = lowPass(magnet, e.values); fallbackHeading(now) }
                 Sensor.TYPE_STEP_DETECTOR -> { steps.hit(now); out.onStep(now) }
@@ -109,18 +109,38 @@ class DeviceSensors(private val ctx: Context, private val out: SensorListenerOut
     /** @param stepsAllowed az ACTIVITY_RECOGNITION engedély megvan-e (lépésérzékelőhöz Android 10+-on kell). */
     fun start(stepsAllowed: Boolean) {
         if (running) return; running = true
-        val rv = sm.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
-        hasRotationVector = rv != null
-        if (rv != null) sm.registerListener(listener, rv, SensorManager.SENSOR_DELAY_GAME)
-        else {
-            sm.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD)?.let { sm.registerListener(listener, it, SensorManager.SENSOR_DELAY_UI) }
-        }
-        sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let { sm.registerListener(listener, it, SensorManager.SENSOR_DELAY_GAME) }
+        hasRotationVector = sm.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR) != null
+        registerMotion()
         val sd = if (stepsAllowed) sm.getDefaultSensor(Sensor.TYPE_STEP_DETECTOR) else null
         hasStepDetector = sd != null
         if (sd != null) sm.registerListener(listener, sd, SensorManager.SENSOR_DELAY_NORMAL)
         armSignificant()
         readBattery(ctx.registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED)))
+    }
+
+    // ───────── Takarékos mód ─────────
+    /** Takarékos módban (háttér, navigáció nélkül) nincs iránytű (az irányt a GPS adja), a gyorsulásmérő ~16 Hz-en fut
+     *  (a járás- és mozdulatlanság-érzékeléshez elég); a lépés- és a jelentősmozgás-érzékelő változatlan. */
+    private var lowPower = false
+    fun setLowPower(on: Boolean) {
+        if (lowPower == on) return
+        lowPower = on
+        if (!running) return
+        sm.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)?.let { sm.unregisterListener(listener, it) }
+        sm.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD)?.let { sm.unregisterListener(listener, it) }
+        sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let { sm.unregisterListener(listener, it) }
+        gravity = null; magnet = null
+        registerMotion()
+    }
+    private fun registerMotion() {
+        if (!lowPower) {
+            val rv = sm.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+            if (rv != null) sm.registerListener(listener, rv, SensorManager.SENSOR_DELAY_GAME)
+            else sm.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD)?.let { sm.registerListener(listener, it, SensorManager.SENSOR_DELAY_UI) }
+        }
+        sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let {
+            sm.registerListener(listener, it, if (lowPower) SensorManager.SENSOR_DELAY_UI else SensorManager.SENSOR_DELAY_GAME)
+        }
     }
 
     fun stop() {

@@ -66,8 +66,9 @@ class MainActivity : ComponentActivity() {
     }
 
     private val appVisible = object : DefaultLifecycleObserver {
-        override fun onStart(owner: LifecycleOwner) { graph.engine.setVisible(true); graph.peers.wake() }
-        override fun onStop(owner: LifecycleOwner) { graph.engine.setVisible(false) }
+        // Előtér: pontos mód, és a társaknak jelezzük, hogy nézzük őket (náluk is valós idejű lesz a küldés)
+        override fun onStart(owner: LifecycleOwner) { graph.engine.setVisible(true); graph.peers.setWatching(true); graph.peers.wake() }
+        override fun onStop(owner: LifecycleOwner) { graph.engine.setVisible(false); graph.peers.setWatching(false) }
     }
 
     private fun refreshPerms() { graph.engine.setPermissionGranted(Perms.anyLocation(this)); graph.engine.setStepsAllowed(Perms.motion(this)); permTick.intValue++ }

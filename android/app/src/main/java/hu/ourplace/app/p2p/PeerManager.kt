@@ -6,11 +6,11 @@
 //
 // Részei:
 //   • RemotePerson / PeerState
-//   • Belső állapot, szívverés, őrkutya
+//   • Belső állapot, „nézem”-jelzés (pontos / takarékos mód), szívverés, őrkutya
 //   • Kizárások, névsor, számlálók
 //   • Kinek küldünk (viewers)
 //   • Szobák szinkronja, be- és kilépés
-//   • Bejövő üzenetek (hello, loc, ctrl, ask, meet)
+//   • Bejövő üzenetek (hello, loc, ctrl, ask, watch, meet)
 //   • Újracsatlakozás, wake
 //   • Kimenő: helyzet, „Találjanak el”, gazdai műveletek, kérések
 // ══════════════════════════════════════════════════════════════════════════════
@@ -80,14 +80,38 @@ class PeerManager(
     private val closingUntil = HashMap<String, Long>()
 
     // ───────── Szívverés és őrkutya ─────────
+    // ───────── „Nézem”-jelzés: ki nézi most a helyzetünket (pontos / takarékos mód) ─────────
+    private var watchingOut = false
+    private val watchers = HashMap<String, Long>()                   // eszköz → utolsó „nézem” jelzés ideje
+    private val _watched = MutableStateFlow(false)
+    /** Megosztás közben valaki épp nézi a helyzetünket (a társ appja előtérben van) – ilyenkor pontos, valós idejű mód. */
+    val watched: StateFlow<Boolean> = _watched.asStateFlow()
+    /** Takarékos módban a szívverés ritkábban küldi újra a helyzetet (a mobilrádió ne ébredjen 5 mp-enként). */
+    @Volatile var economy = false
+
+    /** Az app előtérbe került / háttérbe ment: a társak ebből tudják, hogy érdemes-e valós időben küldeniük. */
+    fun setWatching(on: Boolean) {
+        if (watchingOut == on) return
+        watchingOut = on
+        for ((_, j) in joined) j.room.send("watch", on)
+    }
+    private fun refreshWatched() {
+        val now = System.currentTimeMillis()
+        watchers.entries.removeAll { now - it.value > WATCH_TTL_MS }
+        _watched.value = watchers.isNotEmpty()
+    }
+
     private val heartbeat = object : Runnable {
         override fun run() {
             val latest = lastLoc
-            if (latest != null && freshLocation(latest, System.currentTimeMillis()) != null)
+            beats++
+            if (watchingOut) for ((_, j) in joined) j.room.send("watch", true)       // amíg nézzük, 5 mp-enként megerősítjük
+            refreshWatched()
+            if (latest != null && freshLocation(latest, System.currentTimeMillis()) != null && (!economy || beats % 6 == 0))
                 for ((t, j) in joined) sendToViewers(t, j, "loc", latest.toJson())
             if (meetingOn) for ((t, j) in joined) sendToViewers(t, j, "meet", true)   // az elveszett jelzés pótlása
             // A navigáció (útvonal is) 30 mp-enként újra kimegy: a később csatlakozók és az elveszett üzenetek miatt
-            if (navOut != null && lastLoc != null && ++beats % 6 == 0) for ((t, j) in joined) sendToViewers(t, j, "nav", navOut!!.toJson())
+            if (navOut != null && lastLoc != null && beats % 6 == 0) for ((t, j) in joined) sendToViewers(t, j, "nav", navOut!!.toJson())
             main.postDelayed(this, 5000)
         }
     }
@@ -184,6 +208,7 @@ class PeerManager(
         if (a is Announcement.Send) j.room.send("loc", a.msg.toJson(), listOf(peerId))
         if (meetingOn) j.room.send("meet", true, listOf(peerId))
         navOut?.let { if (lastLoc != null) j.room.send("nav", it.toJson(), listOf(peerId)) }
+        if (watchingOut) j.room.send("watch", true, listOf(peerId))
     }
 
     private fun peerLeft(token: String, j: Joined, peerId: String) {
@@ -191,6 +216,7 @@ class PeerManager(
         j.peers.remove(peerId); pendingLoc.remove(peerId); pendingSet.remove(peerId); refreshCounts()
         if (peerInAnyRoom(peerId)) return
         val dev = peerDevice.remove(peerId); wantHello.remove(peerId)
+        dev?.let { watchers.remove(it); refreshWatched() }
         if (dev != null) _state.update { s -> s.people[dev]?.let { s.copy(people = s.people + (dev to it.copy(online = false, meeting = false, nav = null))) } ?: s }
     }
 
@@ -244,6 +270,13 @@ class PeerManager(
                 val n = parseNav(data).getOrElse { return }
                 val dev = peerDevice[peerId] ?: return
                 _state.update { s -> val p = s.people[dev] ?: return@update s; s.copy(people = s.people + (dev to p.copy(nav = n))) }
+            }
+            "watch" -> {
+                if (peerId !in j.peers) return
+                val dev = peerDevice[peerId] ?: return
+                if (isKicked(token, dev)) return                        // kizárt társ nem kapja a helyzetünket, nem is „néz”
+                if (data == true) watchers[dev] = System.currentTimeMillis() else watchers.remove(dev)
+                refreshWatched()
             }
             "meet" -> {
                 if (peerId !in j.peers) return
@@ -352,7 +385,6 @@ class PeerManager(
         for ((t, j) in joined) sendToViewers(t, j, "meet", on)
     }
 
-    fun hasViewers() = joined.any { (t, j) -> viewers(t, j).isNotEmpty() }
 
     /** Aláírt tulajdonosi művelet elküldése és helyi alkalmazása. */
     fun sendControl(c: RoomControl) {

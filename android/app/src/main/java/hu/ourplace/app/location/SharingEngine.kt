@@ -9,6 +9,7 @@
 //   • Szűrő, mérés-rögzítés
 //   • Érzékelők és környezeti jelek
 //   • Wi-Fi-felismerés
+//   • Energia-mód: pontos (látható / navigáció / néző) vagy takarékos (ritkított, állva szünetelő GPS)
 //   • Irány (iránytű / GPS)
 //   • Vezérlés: engedély, láthatóság, megosztás, navigáció, közlekedés
 //   • Követés indítása / leállítása
@@ -97,8 +98,9 @@ class SharingEngine(
     // ───────── Érzékelők és környezeti jelek ─────────
     private val sensors = DeviceSensors(ctx, object : SensorListenerOut {
         override fun onHeading(trueHeading: Double) { compass = trueHeading; updateLiveHeading(trueHeading) }
-        override fun onWalking(walking: Boolean) { stepping = walking }
-        override fun onPhysicallyStill(still: Boolean) { physicallyStill = still; _state.update { it.copy(physicallyStill = still) } }
+        override fun onWalking(walking: Boolean) { stepping = walking; if (walking) wakeIfPaused() }
+        override fun onStep(at: Long) { wakeIfPaused() }
+        override fun onPhysicallyStill(still: Boolean) { physicallyStill = still; _state.update { it.copy(physicallyStill = still) }; if (!still) wakeIfPaused() }
         override fun onSignificantMotion() { motionWake() }
         override fun onBattery(percent: Int?) { _state.update { it.copy(battery = percent) } }
     })
@@ -120,10 +122,33 @@ class SharingEngine(
         measure.onWifiScan(now, scan, hit, wifiMatcher.bestScore)
     }
 
-    /** Mozgásra utaló, GPS-től független jel (jelentős mozgás, Wi-Fi/cella/Bluetooth-környezet változás): ritkított mérésből azonnal 1 mp. */
+    /** Mozgásra utaló, GPS-től független jel (jelentős mozgás, Wi-Fi/cella/Bluetooth-környezet változás).
+     *  Pontos módban ritkított mérésből azonnal 1 mp; takarékos módban a szüneteltetett GPS 10 mp-es méréssel újraindul
+     *  (vezetés közben a cellaváltás folyamatos – attól nem kapcsolunk 1 mp-re, ha senki sem néz). */
     private fun motionWake() {
         envWakeUntil = System.currentTimeMillis() + 60_000
-        if (curInterval > ACTIVE_GPS_MS && shouldTrack()) restartWithInterval(ACTIVE_GPS_MS)
+        if (!shouldTrack()) return
+        val target = if (precise(powerContext())) ACTIVE_GPS_MS else ECO_GPS_MS
+        if (curInterval > target) restartWithInterval(target)
+    }
+    /** Lépés, járás vagy a mozdulatlanság vége: csak a szüneteltetett GPS-t ébreszti (máskor a fixek úgyis jönnek). */
+    private fun wakeIfPaused() { if (curInterval == PAUSED_GPS_MS) motionWake() }
+
+    // ───────── Energia-mód (pontos / takarékos) ─────────
+    /** Az utolsó fix szerint tartósan áll-e (a GPS szüneteltetéséhez és a ritkításhoz). */
+    private var lastCalm = false
+    private fun powerContext() = PowerContext(visible, _state.value.sharing, peers().watched.value, lastCalm, navigating)
+    /** Érzékelők, környezetfelmérés és a szívverés igazítása a módhoz. */
+    private fun applyPowerMode() {
+        val c = powerContext(); val p = precise(c)
+        sensors.setLowPower(!p)
+        env.economy = !p
+        peers().economy = c.sharing && !p
+    }
+    /** A kívánt GPS-ütem most, fix nélkül (láthatóság, megosztás, néző, navigáció változásakor). */
+    private fun desiredNow(): Long {
+        val w = desiredGpsIntervalMs(powerContext())
+        return if (w == PAUSED_GPS_MS && !physicallyStill) ECO_GPS_MS else w
     }
     private var lastMagneticFix: LatLng? = null
 
@@ -173,8 +198,18 @@ class SharingEngine(
 
     private fun shouldTrack() = granted && (visible || _state.value.sharing || navigating)
 
+    /** Követés be/ki és az energia-mód újraszámolása (láthatóság, megosztás, navigáció, néző változásakor). */
     fun evaluate() {
-        if (shouldTrack()) startTracking(interval = curInterval) else stopTracking()
+        applyPowerMode()
+        if (!shouldTrack()) { if (job != null || _state.value.tracking) stopTracking(); return }
+        val want = desiredNow()
+        if (job?.isActive == true) restartWithInterval(want)
+        else { curInterval = want; _state.update { it.copy(gpsIntervalMs = want) }; startTracking(want) }
+    }
+    init {
+        // A „nézem”-jelzés változása (valaki megnyitotta / bezárta az appot): pontos ↔ takarékos mód.
+        // Nem azonnali indítás: a gráf felépítése közben a peers() még nem hívható.
+        scope.launch(Dispatchers.Main) { peers().watched.collect { evaluate() } }
     }
 
     // ───────── Követés indítása / leállítása ─────────
@@ -187,6 +222,7 @@ class SharingEngine(
         job = scope.launch {
             // Az őrkutya (újrafeliratkozás, gyors fix) navigáció közben háttérben is fut
             launch { holdWhileStill() }
+            if (interval == PAUSED_GPS_MS) return@launch          // takarékos állás: GPS ki, a mozgásérzékelők ébresztenek
             location.fixes(interval) { visible || navigating }.catch { e -> _state.update { s -> s.copy(error = if (e is SecurityException) "denied" else "error") } }
                 .collect { onFix(it) }
         }
@@ -203,10 +239,11 @@ class SharingEngine(
             kotlinx.coroutines.delay(3000)
             val now = System.currentTimeMillis(); val s = _state.value
             val p = s.point ?: continue
-            if (now - lastFixAt < 8000 || !physicallyStill || stepping || sensors.steps.active(now)) continue
+            val paused = curInterval == PAUSED_GPS_MS
+            if ((!paused && now - lastFixAt < 8000) || !physicallyStill || stepping || sensors.steps.active(now)) continue
             if ((s.acc ?: 99.0) > 60.0) continue
             _state.update { it.copy(at = now, still = true) }
-            if (s.sharing && now - lastSent >= publishIntervalMs(visible, true)) {
+            if (s.sharing && now - lastSent >= publishEveryMs(precise(powerContext()), visible, true)) {
                 lastSent = now
                 peers().sendLocation(LocationMessage(p.lat, p.lng, now, s.acc, 0.0, s.heading, s.battery?.toDouble(), s.sharingSince, s.stoppedSince ?: now, transportState.mode))
             }
@@ -217,7 +254,7 @@ class SharingEngine(
     private fun stopTracking() {
         measure.onStop(System.currentTimeMillis())
         job?.cancel(); job = null; sensors.stop(); env.stop(); physicallyStill = false
-        stoppedAt = System.currentTimeMillis(); anchorForWake = null; recentFixes.clear()
+        stoppedAt = System.currentTimeMillis(); anchorForWake = null; recentFixes.clear(); lastCalm = false
         _state.update { it.copy(tracking = false) }
     }
 
@@ -276,16 +313,20 @@ class SharingEngine(
         if ((f.acc ?: Double.MAX_VALUE) <= 50.0 && now - lastSavedAt > 15_000) { lastSavedAt = now; store.saveLastPos(shown) }
 
         val pm = peers()
-        if (next.sharing && shouldPublishLocation(true, now, lastSent, publishIntervalMs(visible, still))) {
+        val calm = still && f.stoppedSince != null && now - f.stoppedSince >= CALM_AFTER_MS && !stepEvidence && now > envWakeUntil
+        lastCalm = calm
+        val ctxP = powerContext(); val isPrecise = precise(ctxP)
+        if (next.sharing && shouldPublishLocation(true, now, lastSent, publishEveryMs(isPrecise, visible, still))) {
             lastSent = now
             pm.sendLocation(LocationMessage(shown.lat, shown.lng, at, f.acc, f.speed, headingState.angle, next.battery?.toDouble(),
                 next.sharingSince, f.stoppedSince, transportState.mode))   // eredeti mérési idő: elavult mérést nem álcázunk frissnek
         }
-        // Energia: látható képernyőnél 1 mp; háttérben néző nélkül 5 mp; tartósan állva néző mellett 3 mp.
-        // Csak akkor ritkítunk, ha a telefon fizikailag sem mozog (testmozgás-érzékelő), és nem jött friss mozgásjel.
-        val calm = still && f.stoppedSince != null && now - f.stoppedSince >= CALM_AFTER_MS && !stepEvidence && now > envWakeUntil
-        var want = desiredGpsIntervalMs(PowerContext(visible, next.sharing, pm.hasViewers(), calm))
-        if (want > ACTIVE_GPS_MS && (navigating || stepEvidence || now <= envWakeUntil || movementWake(f.lat, f.lng, raw.speed, raw.acc, f.anchor))) want = ACTIVE_GPS_MS
+        // Energia (PowerMode.kt): pontos módban 1 mp (tartósan állva 3 mp); takarékosban mozgásban 10 mp, tartós állásnál a GPS szünetel.
+        // Ritkítás / szüneteltetés csak akkor, ha a telefon fizikailag sem mozog, és nem jött friss mozgásjel.
+        val woke = stepEvidence || now <= envWakeUntil || !physicallyStill || movementWake(f.lat, f.lng, raw.speed, raw.acc, f.anchor)
+        var want = desiredGpsIntervalMs(ctxP)
+        if (isPrecise) { if (want > ACTIVE_GPS_MS && (navigating || woke)) want = ACTIVE_GPS_MS }
+        else if (want == PAUSED_GPS_MS && woke) want = ECO_GPS_MS
         restartWithInterval(want)
     }
 

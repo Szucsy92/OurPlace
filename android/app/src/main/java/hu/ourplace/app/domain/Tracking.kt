@@ -5,7 +5,7 @@
 //
 // Részei:
 //   • TrackPoint és állandók
-//   • publishIntervalMs / shouldPublishLocation
+//   • Küldési ütemek (az energia-módot a PowerMode.kt publishEveryMs választja) / shouldPublishLocation
 //   • appendTrackPoint / clearTrackHistory
 //   • stopLabel / headingFromTrack
 // ══════════════════════════════════════════════════════════════════════════════
@@ -19,9 +19,6 @@ const val TRAIL_MAX_POINTS = 600
 const val PUBLISH_INTERVAL_MS = 1000L
 const val HIDDEN_PUBLISH_INTERVAL_MS = 2000L
 const val STILL_PUBLISH_INTERVAL_MS = 4000L
-
-fun publishIntervalMs(visible: Boolean, still: Boolean): Long =
-    if (still) STILL_PUBLISH_INTERVAL_MS else if (visible) PUBLISH_INTERVAL_MS else HIDDEN_PUBLISH_INTERVAL_MS
 
 fun shouldPublishLocation(sharing: Boolean, now: Long, lastSent: Long, intervalMs: Long = PUBLISH_INTERVAL_MS) =
     sharing && now - lastSent >= intervalMs

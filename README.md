@@ -1,4 +1,4 @@
-# OurPlace 3.0.0
+# OurPlace 3.1.0
 
 Szerver nélküli, végponttól végpontig titkosított helymegosztás: **Android** (Kotlin, Jetpack Compose) és **iOS** (Swift, SwiftUI). Nincs fiók, nincs WebView, nincs Node.
 
@@ -52,9 +52,20 @@ A szobakódok/QR-formátum (`TOKEN` vagy `TOKEN.gazdaKulcs`) és a `#szoba=…&n
 | **Iránytű** (forgatásvektor) | A kijelző-forgatáshoz igazítva (fekvő módban is jó), **mágneses elhajlással valódi északra korrigálva**; ha nincs forgatásvektor, gyorsulásmérő + mágnesesmező tartalék | – |
 | **Gyorsulásmérő** | Járásminta (RMS + lépésütem) → `stepping` a drift-szűrőnek; **fizikai mozdulatlanság** (nem mozog a telefon → nem ritkítunk tévesen, a GPS-zaj nem mozgás) | – |
 | **Lépésérzékelő** | Független, kis fogyasztású lépésbizonyíték (2,5 mp-es ablak) a gyorsulásmérős járás mellé | ACTIVITY_RECOGNITION |
-| **Jelentős mozgás** (hardveres trigger) | Ritkított (3–5 mp) GPS-ből azonnal vissza 1 mp-re | – |
+| **Jelentős mozgás** (hardveres trigger) | Pontos módban ritkított GPS-ből azonnal 1 mp; takarékos módban a szüneteltetett GPS-t ébreszti | – |
 | **Wi-Fi ↔ mobiladat** | Hálózatváltásnál / visszatérésnél azonnali P2P újracsatlakozás és újraközlés (`peers.wake()`) | ACCESS_NETWORK_STATE |
 | **Wi-Fi hozzáférési pontok, mobilcellák, közeli Bluetooth LE eszközök** | Környezeti ujjlenyomat: ha legalább két csatorna érdemben megváltozik → mozgásjel (az energia-ütemezést gyorsítja). Az azonosítók eszközön belüli, sózott, rövid életű hash-ek. Kivétel: a Saját helyek Wi-Fi-felismerése (lásd lent), ahol a tanított minta állandó sóval hash-elve, a telefonon tárolódik | helyengedély, BLUETOOTH_SCAN (Android 12+) |
+
+### Energia: pontos és takarékos mód
+
+| Helyzet | GPS | Küldés | Érzékelők |
+|---|---|---|---|
+| **Pontos** – az app látható, VAGY navigáció fut, VAGY megosztás közben egy társ épp nézi (az ő appja előtérben van) | 1 mp (tartósan állva, nézőnél 3 mp) | 1–2 mp (állva 4 mp) | teljes (iránytű, gyorsulásmérő 50 Hz) |
+| **Takarékos, mozgásban** – háttér, megosztás, senki sem néz | 10 mp | 10 mp | iránytű ki, gyorsulásmérő ~16 Hz, Wi-Fi/BT-felmérés 2 percenként |
+| **Takarékos, áll** – 1 perce áll, a telefon fizikailag sem mozdul | **kikapcsolva** | percenként „itt vagyok” | lépés, járás, jelentős mozgás, cella-/Wi-Fi-váltás ébreszt |
+| Nincs megosztás, nincs navigáció, háttér | nincs helymeghatározás | – | – |
+
+A „nézem” jelzés (`watch`) P2P-üzenet: az előtérben lévő app 5 mp-enként küldi a szobáiba, háttérbe lépéskor `false`-t; a megosztó 20 mp-ig tekinti nézőnek a társat. Így ha valaki megnyitja az appot, nálad azonnal valós idejű lesz a helyzet és a navigáció; ha bezárja, visszaáll a takarékos mód. Navigáció és zsebmód mindig pontos.
 | **Helyszolgáltató** | Fused (GPS + Wi-Fi + cella); **Google Play szolgáltatások nélkül** a platform GPS/hálózati szolgáltatójára vált; szimulált fixek eldobása; Doppler nélküli 0 sebesség = ismeretlen; forrásonkénti időbélyeg; 10 mp-es fix-hiánynál újrapróbálkozás | helyengedély |
 
 A drift-szűrő (`DriftFilter.kt` / `DriftFilter.swift`) a két platformon szinkronban van (haladó járás-ablak, Doppler nélküli távoli klaszter, 1,4 m/s hamis Doppler elleni védelem).
@@ -71,7 +82,7 @@ Az új engedélyek az Engedélyek panelen külön sorként jelennek meg („Mozg
 
 ## Korlátok (platform)
 
-- **iOS** nem tart előtér-szolgáltatást: a háttérbeli helymód tartja életben a folyamatot; a WebRTC-kapcsolat háttérben így is megszakadhat – valós eszközön tesztelendő. A 1 mp/3 mp/5 mp GPS-intervallum iOS-en `desiredAccuracy` + `distanceFilter` közelítés.
+- **iOS** nem tart előtér-szolgáltatást: a háttérbeli helymód tartja életben a folyamatot; a WebRTC-kapcsolat háttérben így is megszakadhat – valós eszközön tesztelendő. A GPS-intervallumok iOS-en `desiredAccuracy` + `distanceFilter` közelítés.
 - **Android 12+**: előtér-szolgáltatás csak látható alkalmazásból indítható → a megosztás-kapcsoló érintése indítja.
 - Nincs push: megosztáskérés-értesítés csak futó alkalmazásnál érkezik (nincs szerver – ez a régi appra is igaz volt).
 
@@ -79,10 +90,10 @@ Az új engedélyek az Engedélyek panelen külön sorként jelennek meg („Mozg
 
 Indítás: minden `main`-re érkező commit után magától (vagy Actions → „OurPlace build” → Run workflow):
 
-- **verzió**: `APP_VERSION` (most 3.0.0) + build-szám (versionCode); **egyetlen APK** a verzióval és a dátumjelzővel (budapesti idő) a nevében: `ourplace-3.0.0-2026-12-09_1530.apk`;
+- **verzió**: `APP_VERSION` (most 3.1.0) + build-szám (versionCode); **egyetlen APK** a verzióval és a dátumjelzővel (budapesti idő) a nevében: `ourplace-3.1.0-2026-12-09_1530.apk`;
 - **Android**: saját OurPlace-aláírókulcs a `signing` ágon, mint a RepoPush-ban (alias `ourplace`). Az első futás egyszer legenerálja, AES-256-tal titkosítva a `signing` ágra teszi, a jelszót pedig az `ANDROID_KEYSTORE_PASSWORD` secretből veszi, vagy ha az nincs, mellé teszi (`keystore.pass`). Minden további futás ugyanezt tölti vissza. Utána `apksigner verify` + a tanúsítvány összevetése a kulccsal. **A `signing` ágat ne töröld**: új kulccsal aláírt APK nem települ a meglévő fölé;
 - **iOS**: a workflow nem épít IPA-t (az `ios/` kód a repóban marad, kézzel Xcode-ban építhető). Build-csomag (artifact) sincs, mert a fiók közös tárhelykvótáját fogyasztaná;
-- **kiadás** (Releases): cím `OurPlace 3.0.0 (#versionCode)`, címke `v3.0.0-<dátum>-<versionCode>`, benne csak az APK; csak sikeres build után készül.
+- **kiadás** (Releases): cím `OurPlace 3.1.0 (#versionCode)`, címke `v3.1.0-<dátum>-<versionCode>`, benne csak az APK; csak sikeres build után készül.
 - Opcionális titkok: `TURN_URLS`, `TURN_USERNAME`, `TURN_CREDENTIAL`.
 
 **versionCode**: = futás sorszáma (+ `VERSION_CODE_OFFSET`, Settings → Variables, ha valaha kell). Az OTA csak nagyobb versionCode-ra frissít.

@@ -1,12 +1,15 @@
 // ══════════════════════════════════════════════════════════════════════════════
 // PowerMode.kt — Energia-ütemezés
 //
-// A GPS-mérés gyakorisága (1 / 3 / 5 mp) a láthatóság, a megosztás és a mozgás alapján; ritkított mérésnél az
-// indulás észlelése.
+// Két üzemmód. PONTOS (valós idejű): ha a képernyő látható, ha navigálunk, vagy ha megosztás közben valaki épp nézi a
+// helyzetünket (a társ appja előtérben van – „watch” jelzés). Ilyenkor 1 mp-es GPS és küldés, teljes érzékelés.
+// TAKARÉKOS: megosztás közben, ha senki sem néz: mozgásban 10 mp-es GPS (a lapka kötegelve küldi), küldés 10 mp-enként;
+// tartós állásnál (a gyorsulásmérő szerint is mozdulatlan) a GPS teljesen leáll, a mozgásérzékelő ébreszt; a helyzet
+// percenként „él még” jelzéssel megy. Megosztás és navigáció nélkül, háttérben nincs helymeghatározás.
 //
 // Részei:
 //   • Állandók
-//   • PowerContext / desiredGpsIntervalMs
+//   • PowerContext / precise / desiredGpsIntervalMs / publishEveryMs
 //   • movementWake
 // ══════════════════════════════════════════════════════════════════════════════
 
@@ -15,15 +18,36 @@ package hu.ourplace.app.domain
 const val ACTIVE_GPS_MS = 1000L
 const val STILL_GPS_MS = 3000L
 const val IDLE_GPS_MS = 5000L
+/** Takarékos mód, mozgásban. */
+const val ECO_GPS_MS = 10_000L
+/** Takarékos mód, tartósan állva: a GPS ki van kapcsolva (a mozgásérzékelő ébreszt). */
+const val PAUSED_GPS_MS = Long.MAX_VALUE
 const val CALM_AFTER_MS = 60_000L
 const val MOVING_SPEED = 0.55
+/** Ennyi ideig számít „nézőnek” a társ az utolsó jelzése után. */
+const val WATCH_TTL_MS = 20_000L
 
-data class PowerContext(val visible: Boolean, val sharing: Boolean, val viewers: Boolean, val calm: Boolean)
+/**
+ * @param watched megosztás közben valaki épp nézi a helyzetet (előtérben lévő társ-app)
+ * @param calm tartósan áll (1 perce, a telefon fizikailag sem mozog, friss mozgásjel nélkül)
+ */
+data class PowerContext(val visible: Boolean, val sharing: Boolean, val watched: Boolean, val calm: Boolean, val navigating: Boolean = false)
 
-fun desiredGpsIntervalMs(ctx: PowerContext): Long {
-    if (ctx.visible) return ACTIVE_GPS_MS
-    if (!(ctx.sharing && ctx.viewers)) return IDLE_GPS_MS
-    return if (ctx.calm) STILL_GPS_MS else ACTIVE_GPS_MS
+/** Pontos (valós idejű) mód: látható képernyő, navigáció, vagy néző a megosztás alatt. */
+fun precise(ctx: PowerContext) = ctx.visible || ctx.navigating || (ctx.sharing && ctx.watched)
+
+fun desiredGpsIntervalMs(ctx: PowerContext): Long = when {
+    ctx.navigating || ctx.visible -> ACTIVE_GPS_MS
+    ctx.sharing && ctx.watched -> if (ctx.calm) STILL_GPS_MS else ACTIVE_GPS_MS
+    ctx.sharing -> if (ctx.calm) PAUSED_GPS_MS else ECO_GPS_MS
+    else -> IDLE_GPS_MS
+}
+
+/** Helyzetküldés gyakorisága: pontos módban 1–2 mp (állva 4), takarékosban 10 mp, állva percenként. */
+fun publishEveryMs(precise: Boolean, visible: Boolean, still: Boolean): Long = when {
+    precise -> if (still) STILL_PUBLISH_INTERVAL_MS else if (visible) PUBLISH_INTERVAL_MS else HIDDEN_PUBLISH_INTERVAL_MS
+    still -> 60_000L
+    else -> 10_000L
 }
 
 /** Ritkított mérésnél a nyers fixből észleli az indulást: ilyenkor azonnal vissza kell váltani 1 mp-re. */

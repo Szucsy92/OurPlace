@@ -15,5 +15,5 @@
 - Kerüld az új Google-függőséget. Jelenleg csak a `play-services-location` (Fused helyzet + helybeállítás-párbeszéd) maradt, Play-szolgáltatások nélkül a platform szolgáltatójára vált.
 - A mérésnapló formátuma a `domain/MeasureLog.kt` fejlécében van.
 - A Wi-Fi-felismerés (`domain/WifiPlaces.kt`) csak a megjelenített pontot rögzíti, a drift-szűrő állapotát nem módosítja.
-- Verzió: a `.github/workflows/app-build.yml` `APP_VERSION` értéke (jelenleg 3.0.0). Új verzióhoz csak ezt írd át.
+- Verzió: a `.github/workflows/app-build.yml` `APP_VERSION` értéke (jelenleg 3.1.0). Új verzióhoz csak ezt írd át.
 - Minden forrásfájl elején fejléc áll (mire való, milyen részekből áll), a nagyobb fájlokban `// ───────── … ─────────` szakaszjelölők. Új fájlnál és új résznél ezt kövesd.
