@@ -112,6 +112,9 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
     var shareToken by remember { mutableStateOf<String?>(null) }
     var pendingJoin by remember { mutableStateOf(invite) }
     var follow by remember { mutableStateOf<FollowReq?>(null) }
+    // Navigáció közben az érkezésre koppintva: áttekintés + lépéslista, 5 mp érintés nélkül után vissza a saját buborékra
+    var showSteps by remember { mutableStateOf(false) }
+    var stepsTick by remember { mutableIntStateOf(0) }
     var focusReq by remember { mutableStateOf<FocusReq?>(null) }
     // Nyitáskor (minden előtérbe lépésnél): 1 = pontos fixre vár, 2 = hozzávetőlegesen odaugrott, a pontosabbra vár, 0 = kész
     var openJump by remember { mutableIntStateOf(1) }
@@ -209,6 +212,14 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
     }
     fun hasPosition(id: String) = mapPeople.any { it.id == id }
     // Újraindítás után folytatott navigáció: a kamera a saját jelölőt követi
+    // Áttekintés vége: 5 mp érintés nélkül (vagy bezárásra azonnal) a lista eltűnik, és a kamera visszaugrik a saját buborékra
+    LaunchedEffect(stepsTick) {
+        if (!showSteps) return@LaunchedEffect
+        if (stepsTick >= 0) kotlinx.coroutines.delay(5000)
+        showSteps = false
+        if (navActive != null && hasPosition(SELF)) follow = FollowReq(SELF, (follow?.request ?: 0) + 1)
+    }
+    LaunchedEffect(navActive != null) { if (navActive == null) showSteps = false }
     LaunchedEffect(navActive != null, hasPosition(SELF)) { if (navActive != null && follow == null && hasPosition(SELF)) follow = FollowReq(SELF, 1) }
     // Nyitási ugrás: előbb pontosít (acc ≤ 25 m, friss fix), csak utána ugrik rám, vagy a követett személyre. 8 mp után a hozzávetőleges
     // fixre is odaugrik, de a pontosabb fixet még 25 mp-ig megvárja, és arra finomít. Érintésre / kapszulaválasztásra azonnal leáll.
@@ -349,8 +360,11 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
                 navActive?.let { a -> NavBar(a, prefs.navVoice, { g.updatePrefs { it.copy(navVoice = !it.navVoice) } },
                     VoiceMode.of(prefs.voiceMode), { val m = VoiceMode.of(prefs.voiceMode).next(); g.updatePrefs { it.copy(voiceMode = m.key) }
                         toasts.add(ToastMsg("info", "Bemondás: ${m.label}", icon = "volume-2", ms = 1800)) },
-                    onOverview = { follow = null; navFitN++ }, onStop = { g.navigator.stop() },
+                    onOverview = { follow = null; navFitN++; showSteps = true; stepsTick = Math.abs(stepsTick) + 1 }, onStop = { showSteps = false; g.navigator.stop() },
                     modifier = Modifier.align(Alignment.BottomStart).padding(bottom = 12.dp, start = 68.dp, end = 12.dp).fillMaxWidth()) }
+                // Lépéslista (az érkezési idő fölött); görgetéskor az 5 mp-es visszaugrás újraindul
+                navActive?.let { a -> if (showSteps) RouteStepsSheet(a, onTouch = { stepsTick = Math.abs(stepsTick) + 1 }, onClose = { stepsTick = -stepsTick - 1 },
+                    modifier = Modifier.align(Alignment.BottomStart).padding(bottom = 76.dp, start = 12.dp, end = 12.dp).fillMaxWidth()) }
                 // Cím-kérdés
                 if (askAddress && navActive == null) Row(Modifier.align(Alignment.BottomStart).padding(bottom = 16.dp, start = 72.dp, end = 64.dp).fillMaxWidth().heightIn(min = 48.dp).glass(shape = CircleShape).padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {
