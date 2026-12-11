@@ -131,7 +131,8 @@ fun roundaboutPhrase(m: Maneuver, names: Boolean, inRoundabout: Boolean): String
     if (m.exitCount <= 0) return "hajtson be a körforgalomba"
     val ord = ORD.getOrNull(m.exitCount - 1) ?: "${m.exitCount}."
     val to = if (names) target(m)?.let { " ${toward(it)}" } ?: "" else ""
-    return (if (inRoundabout) "a körforgalomban " else "") + "hajtson ki a $ord kijáraton$to"
+    // névelő a sorszám szerint: „az első”, „a második”, „a harmadik”, „a negyedik”, „az ötödik”…
+    return (if (inRoundabout) "a körforgalomban " else "") + "hajtson ki ${article(ord)} $ord kijáraton$to"
 }
 
 /** Csak az irány, nevek nélkül: „forduljon jobbra”, „hajtson le a jobb oldali kijáraton”, „a körforgalomból a 2. kijáraton hajtson ki”. */
@@ -154,6 +155,12 @@ fun cap(s: String) = s.replaceFirstChar { it.uppercase() }
 
 /** „Haladjon tovább a Csillagfény utcán 2 kilométert, majd forduljon jobbra a Fő utca felé.” */
 fun continuePhrase(current: Maneuver?, distM: Double, next: Maneuver, sayRoad: Boolean = true, names: Boolean = true, prevOfNext: Maneuver? = current): String {
+    // Normál mód: „Haladjon tovább egyenesen a Kossuth utcán, majd forduljon jobbra.” – utcanévvel (ha még nem hangzott el),
+    // de útszám (84106-os út…) és táv nélkül; körforgalomnál a kijárat sorszámával.
+    if (!names) {
+        val street = if (sayRoad) current?.streetName?.let { onRoad(it) } else null
+        return listOfNotNull("Haladjon tovább egyenesen", street).joinToString(" ") + ", majd ${actionPhrase(next, false, prevOfNext)}."
+    }
     val on = if (!sayRoad) (if (distM >= 950) "egyenesen" else null) else current?.let { c -> (c.streetName ?: c.ref)?.let { onRoad(it) } }
     val how = if (distM >= 950) "${kmWords(distM)}t" else null           // „2 kilométert”
     val head = listOfNotNull("Haladjon tovább", on, how).joinToString(" ")

@@ -287,13 +287,15 @@ class Navigator(
             Stage.CONTINUE -> {
                 val nowM = if (slow) 18.0 else maxOf(30.0, v * 4)
                 if (dist < nowM * 2.2) return                                // rögtön jön a manőver: a „most” bemondás elég
-                // Normál módban az út nevét csak akkor mondjuk, ha még nem hangzott el (egyszer); informatívban mindig
-                val road = cur?.let { it.streetName ?: it.ref }
+                // Informatív módban útszám, táv és a következő manőver is elhangzik; normál módban utcanév (egyszer) + a következő manőver, útszám és táv nélkül
+                val road = if (names) cur?.let { it.streetName ?: it.ref } else cur?.streetName   // normál módban útszám nincs
                 val sayRoad = names || (road != null && road != lastRoadSaid)
                 if (sayRoad && road != null) lastRoadSaid = road
                 say(continuePhrase(cur, dist, tm, sayRoad, names, prevT))
-                // a mondat már tartalmazta a távot: a közeli előre jelzéseket nem ismételjük
-                if (dist < 950) { spoken.add(Stage.SHORT); spoken.add(Stage.KM1); spoken.add(Stage.KM3) }
+                // Informatív módban a mondat már tartalmazta a távot: a közeli előre jelzéseket nem ismételjük
+                // (normál módban a mondat rövid, táv nélküli – a 3 km / 1 km / most jelzések maradnak)
+                if (!names) Unit
+                else if (dist < 950) { spoken.add(Stage.SHORT); spoken.add(Stage.KM1); spoken.add(Stage.KM3) }
                 else if (dist < 3200) { spoken.add(Stage.KM3); if (dist < 1150) spoken.add(Stage.KM1) }
             }
             Stage.KM3 -> say("3 kilométer múlva ${actionPhrase(tm, names, prevT)}.")
