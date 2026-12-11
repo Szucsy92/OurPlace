@@ -280,6 +280,7 @@ class Navigator(
         val arrive = tm.type in 4..6
         val mode = VoiceMode.of(prefs.value.voiceMode)
         val names = mode == VoiceMode.INFO
+        val prevT = r.maneuvers.getOrNull(ti - 1)                    // az út, amelyről a manőver letér (kijárat felismeréséhez)
         val st = nextStage(dist, v, fast, slow, spoken, mode) ?: return
         spoken.add(st)
         when (st) {
@@ -290,21 +291,23 @@ class Navigator(
                 val road = cur?.let { it.streetName ?: it.ref }
                 val sayRoad = names || (road != null && road != lastRoadSaid)
                 if (sayRoad && road != null) lastRoadSaid = road
-                say(continuePhrase(cur, dist, tm, sayRoad, names))
+                say(continuePhrase(cur, dist, tm, sayRoad, names, prevT))
                 // a mondat már tartalmazta a távot: a közeli előre jelzéseket nem ismételjük
                 if (dist < 950) { spoken.add(Stage.SHORT); spoken.add(Stage.KM1); spoken.add(Stage.KM3) }
                 else if (dist < 3200) { spoken.add(Stage.KM3); if (dist < 1150) spoken.add(Stage.KM1) }
             }
-            Stage.KM3 -> say("3 kilométer múlva ${actionPhrase(tm, names)}.")
-            Stage.KM1 -> say("1 kilométer múlva ${actionPhrase(tm, names)}.")
-            Stage.SHORT -> say("${spokenDist(dist)} ${actionPhrase(tm, names)}.")
+            Stage.KM3 -> say("3 kilométer múlva ${actionPhrase(tm, names, prevT)}.")
+            Stage.KM1 -> say("1 kilométer múlva ${actionPhrase(tm, names, prevT)}.")
+            Stage.SHORT -> say("${spokenDist(dist)} ${actionPhrase(tm, names, prevT)}.")
             Stage.NOW -> {
                 if (arrive) return                                           // a megérkezést a megérkezés-figyelő mondja
                 // ha a következő valódi manőver 150 m-en belül jön, egyben mondjuk: „…, majd utána balra.”
                 var nn = ti + 1
                 while (nn < r.maneuvers.size - 1 && silent(r.maneuvers[nn].type)) nn++
                 val after = r.maneuvers.getOrNull(nn)?.takeIf { r.mStart[nn] - r.mStart[ti] < 150 && it.type !in 4..6 }
-                say(cap(actionPhrase(tm, names)) + (after?.let { ", majd utána ${actionPhrase(it, false)}" } ?: "") + ".")
+                // a ponton körforgalomnál már csak „Hajtson ki a második kijáraton.”
+                val here = if (tm.type == 26) roundaboutPhrase(tm, names, inRoundabout = false) else actionPhrase(tm, names, prevT)
+                say(cap(here) + (after?.let { ", majd utána ${actionPhrase(it, false, tm)}" } ?: "") + ".")
                 preset = if (after != null) nn else -1
             }
         }

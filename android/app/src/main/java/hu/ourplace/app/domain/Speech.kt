@@ -75,7 +75,9 @@ enum class VoiceMode(val key: String, val label: String) {
 }
 
 /** Mit kell tenni ennél a manővernél (táv nélkül, kisbetűvel kezdve). `names`: utca / útszám / kijárat / település is (informatív mód). */
-fun actionPhrase(m: Maneuver, names: Boolean = true): String {
+fun actionPhrase(m: Maneuver, names: Boolean = true, prev: Maneuver? = null): String {
+    exitSide(m, prev)?.let { side -> return exitPhrase(m, side, names) }
+    if (m.type == 26) return roundaboutPhrase(m, names, inRoundabout = true)
     if (!names) return bareAction(m)
     val t = target(m)
     val to = t?.let { " ${toward(it)}" } ?: ""
@@ -101,6 +103,37 @@ fun actionPhrase(m: Maneuver, names: Boolean = true): String {
     }
 }
 
+/**
+ * Autópálya / gyorsút elhagyása: a tervező ezt gyakran „tartson jobbra”-ként adja; ha a manőver kijárat (táblaszám,
+ * irány-tábla, vagy autópályáról / gyorsútról tér le), „hajtson ki a jobb oldali kijáraton” lesz belőle. Visszaad: "jobb" / "bal" / null.
+ */
+fun exitSide(m: Maneuver, prev: Maneuver?): String? {
+    val right = m.type in setOf(9, 20, 23); val left = m.type in setOf(16, 21, 24)
+    if (!right && !left) return null
+    val fromFast = prev?.ref?.let { it.startsWith("M") || it.startsWith("E") } == true
+    // autópályáról másik autópályára (pl. M0 → M7) nem „kijárat”, hanem „tartson jobbra”
+    val ontoFast = m.ref?.let { it.startsWith("M") || it.startsWith("E") } == true
+    val leaving = m.type == 20 || m.type == 21 || (!ontoFast && (m.exitNo != null || fromFast))
+    return if (!leaving) null else if (right) "jobb" else "bal"
+}
+
+private fun exitPhrase(m: Maneuver, side: String, names: Boolean): String {
+    if (!names) return "hajtson ki a $side oldali kijáraton"
+    val n = m.exitNo?.substringBefore(',')?.trim()?.takeWhile { it.isDigit() }.orEmpty()
+    val no = if (n.isNotEmpty()) " $n-${numSuffix(n)}" else ""
+    val to = m.toward?.let { " $it felé" } ?: target(m)?.let { " ${toward(it)}" } ?: ""
+    return "hajtson ki a $side oldali$no kijáraton$to"
+}
+
+private val ORD = listOf("első", "második", "harmadik", "negyedik", "ötödik", "hatodik", "hetedik", "nyolcadik")
+/** Körforgalom: „hajtson ki a második kijáraton” (előre jelzésnél „a körforgalomban …”). */
+fun roundaboutPhrase(m: Maneuver, names: Boolean, inRoundabout: Boolean): String {
+    if (m.exitCount <= 0) return "hajtson be a körforgalomba"
+    val ord = ORD.getOrNull(m.exitCount - 1) ?: "${m.exitCount}."
+    val to = if (names) target(m)?.let { " ${toward(it)}" } ?: "" else ""
+    return (if (inRoundabout) "a körforgalomban " else "") + "hajtson ki a $ord kijáraton$to"
+}
+
 /** Csak az irány, nevek nélkül: „forduljon jobbra”, „hajtson le a jobb oldali kijáraton”, „a körforgalomból a 2. kijáraton hajtson ki”. */
 private fun bareAction(m: Maneuver): String = when (m.type) {
     4, 5, 6 -> when (m.type) { 5 -> "megérkezik, az úti cél jobb oldalon lesz"; 6 -> "megérkezik, az úti cél bal oldalon lesz"; else -> "megérkezik az úti célhoz" }
@@ -120,11 +153,11 @@ private fun bareAction(m: Maneuver): String = when (m.type) {
 fun cap(s: String) = s.replaceFirstChar { it.uppercase() }
 
 /** „Haladjon tovább a Csillagfény utcán 2 kilométert, majd forduljon jobbra a Fő utca felé.” */
-fun continuePhrase(current: Maneuver?, distM: Double, next: Maneuver, sayRoad: Boolean = true, names: Boolean = true): String {
+fun continuePhrase(current: Maneuver?, distM: Double, next: Maneuver, sayRoad: Boolean = true, names: Boolean = true, prevOfNext: Maneuver? = current): String {
     val on = if (!sayRoad) (if (distM >= 950) "egyenesen" else null) else current?.let { c -> (c.streetName ?: c.ref)?.let { onRoad(it) } }
     val how = if (distM >= 950) "${kmWords(distM)}t" else null           // „2 kilométert”
     val head = listOfNotNull("Haladjon tovább", on, how).joinToString(" ")
-    val then = if (distM < 950) "majd ${spokenDist(distM)} ${actionPhrase(next, names)}" else "majd ${actionPhrase(next, names)}"
+    val then = if (distM < 950) "majd ${spokenDist(distM)} ${actionPhrase(next, names, prevOfNext)}" else "majd ${actionPhrase(next, names, prevOfNext)}"
     return "$head, $then."
 }
 
