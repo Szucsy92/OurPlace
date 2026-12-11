@@ -136,6 +136,6 @@ class MainActivity : ComponentActivity() {
         val data = i?.dataString ?: i?.getStringExtra(Intent.EXTRA_TEXT) ?: return
         val room = parseRoomInput(data)
         if (room != null) { invite.value = room; return }
-        if (hu.ourplace.app.domain.parseCoordinates(data) != null || hu.ourplace.app.domain.isShortMapLink(data)) graph.navigator.incoming.tryEmit(data)
+        if (hu.ourplace.app.domain.parseCoordinates(data) != null || hu.ourplace.app.domain.looksLikeLink(data)) graph.navigator.incoming.tryEmit(data)   // bármilyen térkép- / navigációs app megosztása
     }
 }

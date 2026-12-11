@@ -56,6 +56,9 @@ A szobakódok/QR-formátum (`TOKEN` vagy `TOKEN.gazdaKulcs`) és a `#szoba=…&n
 | **Wi-Fi ↔ mobiladat** | Hálózatváltásnál / visszatérésnél azonnali P2P újracsatlakozás és újraközlés (`peers.wake()`) | ACCESS_NETWORK_STATE |
 | **Wi-Fi hozzáférési pontok, mobilcellák, közeli Bluetooth LE eszközök** | Környezeti ujjlenyomat: ha legalább két csatorna érdemben megváltozik → mozgásjel (az energia-ütemezést gyorsítja). Az azonosítók eszközön belüli, sózott, rövid életű hash-ek. Kivétel: a Saját helyek Wi-Fi-felismerése (lásd lent), ahol a tanított minta állandó sóval hash-elve, a telefonon tárolódik | helyengedély, BLUETOOTH_SCAN (Android 12+) |
 
+### Beillesztett hely bármilyen appból
+A keresőmezőbe (vagy megosztással) bármilyen térkép- / navigációs link vagy koordináta beilleszthető: Google Maps (rövid link is, EU-s hozzájárulási oldallal is), Waze, Apple Térképek, OpenStreetMap, HERE, Bing, Mapy.cz, Yandex, Sygic, OsmAnd, geo:, Plus Code (rövid kód településsel is), tizedes fok vagy fok-perc-másodperc, akár szöveg közepén. Ha a linkben nincs koordináta, a link vagy a megosztott szöveg helynevére keres; ha így sem, a linken kívüli szövegre – hibaüzenet nélkül.
+
 ### Energia: pontos és takarékos mód
 
 | Helyzet | GPS | Küldés | Érzékelők |

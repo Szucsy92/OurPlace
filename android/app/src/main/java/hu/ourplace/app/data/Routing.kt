@@ -174,18 +174,27 @@ private fun findTown(word: String): LatLng? {
 }
 
 /**
- * Hely a megosztott / beillesztett linkből: koordináta, ha a link tartalmazza (rövid linknél kibontás után); ha nem,
- * a link (vagy a megosztott szöveg) helynevére keresünk, és az első találatot adjuk. Null, ha semmi nem jön ki.
+ * Hely a beillesztett / megosztott szövegből, bármelyik térkép- vagy navigációs appból (Google Maps, Waze, Apple, OSM,
+ * HERE, Bing, Mapy, Yandex, Sygic, OsmAnd, Plus Code, nyers koordináta). Sorrend: koordináta a szövegben → a link
+ * kibontása (bármilyen rövid link, átirányítások követésével) → rövid Plus Code a település alapján → a link / szöveg
+ * helynevére keresés → a linken kívüli szövegre keresés. Csak akkor null, ha egyik sem ad helyet.
  */
 suspend fun placeFromLink(text: String, near: LatLng?): hu.ourplace.app.domain.CoordHit? {
     hu.ourplace.app.domain.parseCoordinates(text)?.let { return it }
-    val short = hu.ourplace.app.domain.shortMapLink(text)
-    val full = short?.let { runCatching { resolveShortLink(it) }.getOrNull() }
+    val url = Regex("https?://\\S+").find(text)?.value?.trimEnd('.', ',', ')', ']', '"', '\'')
+    val full = url?.let { runCatching { resolveShortLink(it) }.getOrNull() }
     full?.let { hu.ourplace.app.domain.parseCoordinates(it) }?.let { return it }
-    val name = hu.ourplace.app.domain.linkPlaceQuery(full ?: Regex("https?://\\S+").find(text)?.value, text) ?: return null
-    // Teljes cím („Név, Település, utca”) → ha így nincs találat: név + település
+    // Rövid Plus Code + település („9G8F+6X Várpalota”): a település közepéhez igazítva
+    hu.ourplace.app.domain.plusCode(text)?.takeIf { !it.full }?.let { pc ->
+        val ref = pc.locality?.let { runCatching { searchPlaces(it, near) }.getOrNull()?.firstOrNull() }?.let { LatLng(it.lat, it.lng) } ?: near
+        if (ref != null) hu.ourplace.app.domain.recoverPlusCode(pc.code, ref.lat, ref.lng)?.let { (la, lo) ->
+            return hu.ourplace.app.domain.CoordHit(la, lo, listOfNotNull(pc.code, pc.locality).joinToString(" ")) }
+    }
+    val rest = text.replace(Regex("https?://\\S+"), " ").replace(Regex("\\s+"), " ").trim()
+    val name = hu.ourplace.app.domain.linkPlaceQuery(full ?: url, text) ?: rest.takeIf { it.length >= 3 } ?: return null
+    // Teljes cím („Név, Település, utca”) → ha így nincs találat: név + település → csak a név
     val parts = name.split(",").map { it.trim() }.filter { it.isNotEmpty() }
-    val tries = listOfNotNull(name, if (parts.size >= 2) "${parts[0]} ${parts[1]}" else null, parts.firstOrNull()).distinct()
+    val tries = listOfNotNull(name, if (parts.size >= 2) "${parts[0]} ${parts[1]}" else null, parts.firstOrNull(), rest.takeIf { it.length >= 3 }).distinct()
     for (q in tries) {
         val hit = runCatching { searchPlaces(q, near) }.getOrNull()?.firstOrNull() ?: continue
         return hu.ourplace.app.domain.CoordHit(hit.lat, hit.lng, parts.firstOrNull() ?: hit.title)
@@ -194,23 +203,26 @@ suspend fun placeFromLink(text: String, near: LatLng?): hu.ourplace.app.domain.C
 }
 
 /**
- * Rövid térképlink (maps.app.goo.gl) kibontása: csak az átirányításokat követjük (a céloldalt nem töltjük le), a
+ * Bármilyen (rövid) link kibontása (maps.app.goo.gl, waze, apple, here, bit.ly, osm.org/go…): csak az átirányításokat követjük (a céloldalt nem töltjük le), a
  * végső cím tartalmazza a koordinátát. Csak akkor hívjuk, ha a felhasználó ilyen linket illesztett be / osztott meg.
  */
 suspend fun resolveShortLink(url: String): String = withContext(Dispatchers.IO) {
     var u = url
-    repeat(6) {
-        val c = URL(u).openConnection() as HttpURLConnection
-        c.instanceFollowRedirects = false; c.requestMethod = "HEAD"; c.setRequestProperty("User-Agent", USER_AGENT)
-        c.connectTimeout = 8000; c.readTimeout = 8000
-        try {
-            val loc = if (c.responseCode in 300..399) c.getHeaderField("Location") else null
-            if (loc.isNullOrEmpty()) return@withContext u
-            u = URL(URL(u), loc).toString()
-            // EU-s hozzájárulási oldal: a valódi cím a continue paraméterben – oda nem megyünk tovább
-            if (u.contains("consent.google.")) return@withContext hu.ourplace.app.domain.unwrapConsent(u)
-            if (hu.ourplace.app.domain.parseCoordinates(u) != null) return@withContext u
-        } finally { c.disconnect() }
+    repeat(8) {
+        if (hu.ourplace.app.domain.parseCoordinates(u) != null && u != url) return@withContext u
+        // Előbb HEAD; ha a szerver nem engedi (405/403), GET – a törzset nem olvassuk be
+        var loc: String? = null; var code = 0
+        for (method in listOf("HEAD", "GET")) {
+            val c = URL(u).openConnection() as HttpURLConnection
+            c.instanceFollowRedirects = false; c.requestMethod = method; c.setRequestProperty("User-Agent", USER_AGENT)
+            c.connectTimeout = 8000; c.readTimeout = 8000
+            try { code = c.responseCode; loc = if (code in 300..399) c.getHeaderField("Location") else null } finally { c.disconnect() }
+            if (code != 405 && code != 403 && code != 400) break
+        }
+        if (loc.isNullOrEmpty()) return@withContext u
+        u = URL(URL(u), loc).toString()
+        // EU-s hozzájárulási oldal: a valódi cím a continue paraméterben – oda nem megyünk tovább
+        if (u.contains("consent.google.")) return@withContext hu.ourplace.app.domain.unwrapConsent(u)
     }
     u
 }

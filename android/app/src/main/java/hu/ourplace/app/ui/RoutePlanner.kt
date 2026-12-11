@@ -151,16 +151,19 @@ fun RoutePlannerSheet(people: List<PersonTarget>, compact: Boolean, onCompact: (
         val q = query.trim(); searchErr = null; linkHit = null
         // Koordináta, Google Maps / Waze link: azonnal (rövid linknél kibontás után), névkeresés nélkül
         parseCoordinates(q)?.let { linkHit = it; hits = emptyList(); searching = false; return@LaunchedEffect }
-        (shortMapLink(q) ?: q.takeIf { Regex("https?://\\S*(google\\.[a-z.]+/maps|maps\\.google\\.)").containsMatchIn(it) })?.let { _ ->
+        // Bármilyen térkép- / navigációs link vagy Plus Code: kibontás, és ha nincs benne koordináta, a helynevére keresünk.
+        // Ha így sem jön ki hely, panasz nélkül a linken kívüli szövegre keres tovább (alább).
+        var nameQuery = q
+        if (looksLikeLink(q)) {
             searching = true; hits = emptyList()
-            // Koordináta a linkben, vagy (ha nincs) a link helynevére keresünk
-            runCatching { hu.ourplace.app.data.placeFromLink(q, me.point) }.onSuccess { linkHit = it; if (it == null) searchErr = "Ebből a linkből nem olvasható ki hely." }
-                .onFailure { searchErr = "A link most nem bontható ki." }
-            searching = false; return@LaunchedEffect
+            val found = runCatching { hu.ourplace.app.data.placeFromLink(q, me.point) }.getOrNull()
+            if (found != null) { linkHit = found; searching = false; return@LaunchedEffect }
+            nameQuery = q.replace(Regex("\\S+://\\S+"), " ").replace(Regex("\\s+"), " ").trim()
+            if (nameQuery.length < 3) { searching = false; return@LaunchedEffect }
         }
-        if (q.length < 3) { hits = emptyList(); searching = false; return@LaunchedEffect }
+        if (nameQuery.length < 3) { hits = emptyList(); searching = false; return@LaunchedEffect }
         delay(350); searching = true
-        runCatching { searchPlaces(q, me.point) }.onSuccess { hits = it }.onFailure { searchErr = it.message ?: "A keresés most nem megy." }
+        runCatching { searchPlaces(nameQuery, me.point) }.onSuccess { hits = it }.onFailure { searchErr = it.message ?: "A keresés most nem megy." }
         searching = false
     }
     fun add(name: String, at: LatLng) {
