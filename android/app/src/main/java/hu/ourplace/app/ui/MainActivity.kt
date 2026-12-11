@@ -147,12 +147,21 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-/** A link megnyitása az alapértelmezett böngészőben (nem az OurPlace-ben) – nem térképes oldalakhoz. */
+/**
+ * A link megnyitása a böngészőben, sosem az OurPlace-ben (nem térképes oldalak, pl. fiók-megerősítés).
+ * A böngészőt egy semleges címmel keressük meg (amit egyetlen app sem „foglal le”): az alapértelmezett böngésző,
+ * ha nincs ilyen, az első telepített böngésző; csomagra irányítva nyitjuk meg, így nem jön választó.
+ */
 fun openInBrowser(ctx: android.content.Context, uri: android.net.Uri) {
-    val view = Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    view.selector = Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_BROWSER)
+    val pm = ctx.packageManager
+    val probe = Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://example.com/")).addCategory(Intent.CATEGORY_BROWSABLE)
+    val mine = ctx.packageName
+    val default = pm.resolveActivity(probe, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName
+        ?.takeIf { it != mine && it != "android" && !it.contains("resolver", ignoreCase = true) }
+    val browser = default ?: pm.queryIntentActivities(probe, 0).map { it.activityInfo.packageName }.firstOrNull { it != mine }
+    val view = Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    if (browser != null) view.setPackage(browser)
     runCatching { ctx.startActivity(view) }.onFailure {
-        // nincs kijelölt böngésző: választó, az OurPlace nélkül
         runCatching { ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_VIEW, uri), "Megnyitás böngészőben").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             .putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(android.content.ComponentName(ctx, MainActivity::class.java)))) }
     }

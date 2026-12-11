@@ -37,6 +37,15 @@
     <uses-feature android:name="android.hardware.camera" android:required="false"/>
     <uses-feature android:name="android.hardware.location.gps" android:required="false"/>
 
+    <!-- A nem térképes linkeket a böngészőnek adjuk tovább: ehhez látnunk kell a telepített böngészőket (Android 11+) -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <category android:name="android.intent.category.BROWSABLE"/>
+            <data android:scheme="https"/>
+        </intent>
+    </queries>
+
     <application
         android:name=".OurPlaceApp"
         android:allowBackup="false"
@@ -85,24 +94,8 @@
                 <data android:host="mapy.com"/>
                 <data android:host="plus.codes"/>
             </intent-filter>
-            <!-- OpenStreetMap: csak a térképnézet és helylinkek (a fiók-, regisztráció-, szerkesztő-oldalak a böngészőben maradnak) -->
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW"/>
-                <category android:name="android.intent.category.DEFAULT"/>
-                <category android:name="android.intent.category.BROWSABLE"/>
-                <data android:scheme="https"/>
-                <data android:scheme="http"/>
-                <data android:host="openstreetmap.org"/>
-                <data android:host="www.openstreetmap.org"/>
-                <data android:host="osm.org"/>
-                <data android:path="/"/>
-                <data android:pathPrefix="/node/"/>
-                <data android:pathPrefix="/way/"/>
-                <data android:pathPrefix="/relation/"/>
-                <data android:pathPrefix="/directions"/>
-                <data android:pathPrefix="/search"/>
-                <data android:pathPrefix="/go/"/>
-            </intent-filter>
+            <!-- OpenStreetMap-weblinkeket szándékosan NEM veszünk át: az osm.org a fiók-, regisztráció- és szerkesztőoldalakat
+                 ugyanazon a címen adja, és ezek a böngészőbe valók. OSM-helylinket megosztással vagy beillesztéssel lehet átadni. -->
             <!-- Waze: csak a helylinkek (/ul, /live-map) -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW"/>
