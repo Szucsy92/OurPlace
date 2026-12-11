@@ -328,6 +328,10 @@ fun LiveMap(
     val markers = remember { mutableStateMapOf<String, MState>() }
     val headings = remember { HashMap<String, Double>() }
     var flying by remember { mutableStateOf(false) }
+    // A kamera-animáció kezdete: ha a „vége” jelzés (onCameraIdle) elmarad, a követés legfeljebb 2,6 mp után akkor is folytatódik
+    var flyAt by remember { mutableLongStateOf(0L) }
+    // Ujj a térképen (amíg rajta van, nem követünk; ha a felengedés elveszne, a követés ettől függetlenül visszaáll)
+    var touching by remember { mutableStateOf(false) }
     var camMoving by remember { mutableStateOf(false) }
     var holdUntil by remember { mutableLongStateOf(0L) }
     val zoomKmh = remember { doubleArrayOf(0.0) }   // a követett személy simított sebessége (km/h) a dinamikus követési zoomhoz
@@ -358,8 +362,8 @@ fun LiveMap(
         // és a görgetés / nagyítás nem megy); az ujj felemelése után FOLLOW_RESUME_MS múlva folytatódik a követés. Az eseményt nem nyeljük el.
         view.setOnTouchListener { _, e ->
             when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> { holdUntil = Long.MAX_VALUE; onUserTouchNow() }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> holdUntil = System.currentTimeMillis() + FOLLOW_RESUME_MS
+                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> { touching = true; holdUntil = Long.MAX_VALUE; onUserTouchNow() }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { touching = false; holdUntil = System.currentTimeMillis() + FOLLOW_RESUME_MS }
             }
             false
         }
@@ -570,7 +574,7 @@ fun LiveMap(
         val d = ctx.resources.displayMetrics.density
         val b = org.maplibre.android.geometry.LatLngBounds.Builder().also { bb -> pts.forEach { bb.include(MLatLng(it.lat, it.lng)) }; nav.stops.forEach { bb.include(MLatLng(it.lat, it.lng)) } }
         val h = view.height.coerceAtLeast(1)
-        flying = true
+        flying = true; flyAt = System.currentTimeMillis()
         runCatching { m.animateCamera(CameraUpdateFactory.newLatLngBounds(b.build(), (36 * d).toInt(), (70 * d).toInt(), (36 * d).toInt(), (h * nav.bottomFrac + 36 * d).toInt().coerceAtMost((h * 0.8).toInt())), 900) }
             .onFailure { flying = false }
     }
@@ -581,7 +585,7 @@ fun LiveMap(
         val m = map ?: return@LaunchedEffect
         val me = peopleNow.firstOrNull { it.isSelf }?.points?.lastOrNull(); val tg = peopleNow.firstOrNull { it.id == s.id }?.points?.lastOrNull()
         if (!ready || me == null || tg == null || s.id == SELF) return@LaunchedEffect
-        flying = true
+        flying = true; flyAt = System.currentTimeMillis()
         if (distanceMeters(LatLng(me.lat, me.lng), LatLng(tg.lat, tg.lng)) < 30) m.animateCamera(CameraUpdateFactory.newLatLngZoom(MLatLng(tg.lat, tg.lng), 17.0), 900)
         else m.animateCamera(CameraUpdateFactory.newLatLngBounds(org.maplibre.android.geometry.LatLngBounds.Builder().include(MLatLng(me.lat, me.lng)).include(MLatLng(tg.lat, tg.lng)).build(), (90 * ctx.resources.displayMetrics.density).toInt()), 1000)
     }
@@ -593,7 +597,7 @@ fun LiveMap(
         val last = r.points.lastOrNull() ?: return@LaunchedEffect
         selected = null; selRec = r.id to MLatLng(last.lat, last.lng)
         val m = map ?: return@LaunchedEffect; if (!ready) return@LaunchedEffect
-        flying = true
+        flying = true; flyAt = System.currentTimeMillis()
         val pts = if (r.points.size > 300) simplifyTrack(r.points, 300, 3.0) else r.points
         val span = pts.maxOf { it.lat } - pts.minOf { it.lat } + pts.maxOf { it.lng } - pts.minOf { it.lng }
         if (pts.size < 2 || span < 0.0003) m.animateCamera(CameraUpdateFactory.newLatLngZoom(MLatLng(last.lat, last.lng), 17.0), 900)
@@ -645,7 +649,10 @@ fun LiveMap(
             if (sr != null) {
                 val pt = m.projection.toScreenLocation(sr.second); recBubblePos = IntOffset(pt.x.roundToInt(), pt.y.roundToInt()); recBubbleBelow = pt.y < 250 * ctx.resources.displayMetrics.density
             } else recBubblePos = null
-            if (flying) return@withFrameMillis
+            if (flying && System.currentTimeMillis() - flyAt < 2600) return@withFrameMillis
+            flying = false
+            // Beragadt „tartás” (pl. elveszett felengedés vagy elmaradt idle-jelzés): ujj nélkül legfeljebb FOLLOW_RESUME_MS után tovább követünk
+            if (holdUntil == Long.MAX_VALUE && !touching) holdUntil = System.currentTimeMillis() + FOLLOW_RESUME_MS
             val f = followNow; val o = orientNow
             if (f != null) {
                 val s = markers[f.id] ?: return@withFrameMillis
@@ -661,7 +668,7 @@ fun LiveMap(
                 val zoomFor = { k: Double -> followZoomForKmh(k) - if (navCam && k > 20) 0.7 else 0.0 }
                 if (holdUntil != 0L) {
                     if (System.currentTimeMillis() < holdUntil) return@withFrameMillis
-                    holdUntil = 0; flying = true
+                    holdUntil = 0; flying = true; flyAt = System.currentTimeMillis()
                     m.animateCamera(CameraUpdateFactory.newCameraPosition(CameraPosition.Builder(m.cameraPosition).target(MLatLng(s.lat, s.lng)).bearing(target).zoom(zoomFor(zoomKmh[0]))
                         .padding(0.0, padTop, 0.0, 0.0).build()), 1000)
                     return@withFrameMillis
@@ -687,7 +694,7 @@ fun LiveMap(
         val fr = focus ?: return@LaunchedEffect
         val m = map ?: return@LaunchedEffect; if (!ready) return@LaunchedEffect
         val s = kotlinx.coroutines.withTimeoutOrNull(2000) { snapshotFlow { markers[fr.id] }.filterNotNull().first() } ?: return@LaunchedEffect
-        flying = true
+        flying = true; flyAt = System.currentTimeMillis()
         m.animateCamera(CameraUpdateFactory.newLatLngZoom(MLatLng(s.lat, s.lng), FOCUS_ZOOM), 1200)
     }
     // Új követési kérés: lágy kameramozgással odacsúszik (a webes flyTo, 1,4 mp); a hold törlődik.
@@ -699,7 +706,7 @@ fun LiveMap(
         if (m == null || !ready || s == null) { flying = false; return@LaunchedEffect }
         peopleNow.firstOrNull { it.id == f.id }?.let { p -> zoomKmh[0] = if (p.stoppedSince != null) 0.0 else ((p.speed ?: 0.0) * 3.6).coerceAtLeast(0.0) }
         val target = if (orientNow == "heading") (headings[f.id] ?: m.cameraPosition.bearing) else 0.0
-        flying = true
+        flying = true; flyAt = System.currentTimeMillis()
         val navCam = navNow.active != null && peopleNow.any { it.id == f.id && it.isSelf }
         val padTop = if (navCam) view.height * (if (orientNow == "heading") 0.34 else 0.14) else 0.0
         m.animateCamera(CameraUpdateFactory.newCameraPosition(CameraPosition.Builder().target(MLatLng(s.lat, s.lng))

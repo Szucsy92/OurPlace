@@ -114,6 +114,8 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
     var follow by remember { mutableStateOf<FollowReq?>(null) }
     // Navigáció közben az érkezésre koppintva: áttekintés + lépéslista, 5 mp érintés nélkül után vissza a saját buborékra
     var showSteps by remember { mutableStateOf(false) }
+    // Utolsó érintés a térképen: a saját buborékra visszaugrás ennyi tétlenség után
+    var mapTouchAt by remember { mutableLongStateOf(0L) }
     var stepsTick by remember { mutableIntStateOf(0) }
     var focusReq by remember { mutableStateOf<FocusReq?>(null) }
     // Nyitáskor (minden előtérbe lépésnél): 1 = pontos fixre vár, 2 = hozzávetőlegesen odaugrott, a pontosabbra vár, 0 = kész
@@ -220,6 +222,16 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
         if (navActive != null && hasPosition(SELF)) follow = FollowReq(SELF, (follow?.request ?: 0) + 1)
     }
     LaunchedEffect(navActive != null) { if (navActive == null) showSteps = false }
+    // ALAPSZABÁLY: ha nem követünk senkit (és nem éppen másik személyt), a térkép magától visszatér a saját buborékra –
+    // kivéve, amíg térképes kijelölés, nyitott útvonaltervező, lépéslista vagy személy-menü van. Navigáció közben 5 mp,
+    // egyébként 8 mp tétlenség (térképérintés) után.
+    val camBusy = pickNav || pickTarget != null || showSteps || menuFor != null || (plannerOpen && navActive == null)
+    LaunchedEffect(follow == null, camBusy, mapTouchAt, hasPosition(SELF), navActive != null) {
+        if (follow != null || camBusy || !hasPosition(SELF)) return@LaunchedEffect
+        val idle = if (navActive != null) 5000L else 8000L
+        kotlinx.coroutines.delay((idle - (System.currentTimeMillis() - mapTouchAt)).coerceIn(600L, idle))
+        if (follow == null) follow = FollowReq(SELF, 1)
+    }
     LaunchedEffect(navActive != null, hasPosition(SELF)) { if (navActive != null && follow == null && hasPosition(SELF)) follow = FollowReq(SELF, 1) }
     // Nyitási ugrás: előbb pontosít (acc ≤ 25 m, friss fix), csak utána ugrik rám, vagy a követett személyre. 8 mp után a hozzávetőleges
     // fixre is odaugrik, de a pontosabb fixet még 25 mp-ig megvárja, és arra finomít. Érintésre / kapszulaválasztásra azonnal leáll.
@@ -319,7 +331,7 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
                 }) {
                 LiveMap(mapPeople, follow, prefs.showTrails, prefs.trailIds, prefs.orientation, prefs.mapTheme == "dark", cam, { compassRot = it }, addressAllowed,
                     { g.updatePrefs { it.copy(addressConsent = "yes") } }, recsShown, recActions, selectReq, fitReq, Modifier.fillMaxSize(), centerRef,
-                    focus = focusReq, onUserTouch = { openJump = 0 },
+                    focus = focusReq, onUserTouch = { openJump = 0; mapTouchAt = System.currentTimeMillis() },
                     nav = NavMap(plan.routes.takeIf { navActive == null && (plannerOpen || pickNav) } ?: emptyList(), plan.selected, navActive?.route,
                         navActive?.progress?.snap?.seg?.let { it / 5 * 5 } ?: 0, navActive?.legStops ?: if (plannerOpen || pickNav) plan.stops else emptyList(),
                         remote.mapNotNull { p -> p.nav?.takeIf { p.online && p.sharing }?.let { p.color to it } }, navFitN, if (!plannerOpen) 0f else if (plannerCompact) .18f else .5f,

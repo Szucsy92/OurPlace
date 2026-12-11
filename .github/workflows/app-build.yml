@@ -19,7 +19,7 @@ permissions:
 
 # Az app verziószáma (Android versionName, kiadás címe, APK fájlnév). Új verzióhoz csak ezt kell átírni.
 env:
-  APP_VERSION: "3.4.2"
+  APP_VERSION: "3.4.3"
 
 jobs:
   stamp:
@@ -138,7 +138,7 @@ jobs:
         run: |
           mkdir -p ../out
           gradle --no-daemon :app:assembleRelease
-          # Egyetlen APK, a fájlnévben a verzió és a dátumjelző: ourplace-3.4.2-2026-12-10_2047.apk
+          # Egyetlen APK, a fájlnévben a verzió és a dátumjelző: ourplace-3.4.3-2026-12-10_2047.apk
           cp app/build/outputs/apk/release/app-release.apk "../out/ourplace-${APP_VERSION_NAME}-${BUILD_STAMP}.apk"
 
       - name: Aláírás ellenőrzése
@@ -161,7 +161,7 @@ jobs:
       - name: Kiadás
         uses: softprops/action-gh-release@v2
         with:
-          # A címke a versionCode-dal végződik (v3.4.2-2026-12-09_1530-42): az OTA-frissítő ebből ismeri fel az újabb verziót.
+          # A címke a versionCode-dal végződik (v3.4.3-2026-12-09_1530-42): az OTA-frissítő ebből ismeri fel az újabb verziót.
           tag_name: v${{ needs.stamp.outputs.version }}-${{ needs.stamp.outputs.stamp }}-${{ needs.stamp.outputs.code }}
           name: ${{ needs.stamp.outputs.title }}
           body: |
