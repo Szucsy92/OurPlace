@@ -530,10 +530,16 @@ fun RoundaboutGlyph(exit: Int, size: androidx.compose.ui.unit.Dp, color: android
 
 // ───────── Navigáció: érkezés és vezérlők (lent) ─────────
 @Composable
-fun NavBar(a: ActiveNav, voice: Boolean, onVoice: () -> Unit, mode: VoiceMode, onMode: () -> Unit, onOverview: () -> Unit, onStop: () -> Unit, modifier: Modifier = Modifier) {
+fun NavBar(a: ActiveNav, voice: Boolean, onVoice: () -> Unit, mode: VoiceMode, onMode: () -> Unit, onOverview: () -> Unit, onStop: () -> Unit, modifier: Modifier = Modifier,
+           expanded: Boolean = false, onStepsTouch: () -> Unit = {}, stepsMaxHeight: androidx.compose.ui.unit.Dp = 320.dp) {
     val pr = a.progress
     val remS = pr?.remainingS ?: a.route.timeS; val remM = pr?.remainingM ?: a.route.lengthM
-    Row(modifier.height(56.dp).glass(shape = RoundedCornerShape(28.dp)).padding(start = 18.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+    // Kinyitva maga a sáv nő felfelé (legfeljebb a képernyő feléig); ilyenkor átlátszatlan, hogy a térkép feliratai ne keveredjenek a lépésekkel
+    val shape = RoundedCornerShape(28.dp)
+    Column(modifier.animateContentSize(tween(260)).then(if (expanded) Modifier.shadow(18.dp, shape).clip(shape).background(pal.glassStrong.copy(alpha = 1f), shape)
+        .border(1.dp, pal.glassEdge, shape) else Modifier.glass(shape = shape))) {
+    if (expanded) RouteStepsList(a, onStepsTouch, stepsMaxHeight)
+    Row(Modifier.fillMaxWidth().height(56.dp).padding(start = 18.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).press(onClick = onOverview)) {
             Txt(clock(System.currentTimeMillis() + (remS * 1000).toLong()), size = 18f, weight = 700, mono = true, color = pal.primary, lineHeight = 22f)
             Txt("${fmtDuration(remS)} · ${fmtDist(remM)}" + if (a.legStops.size > 1) " · ${a.legStops.size - 1} megálló" else "", size = 12f, color = pal.mutedForeground, maxLines = 1)
@@ -544,14 +550,15 @@ fun NavBar(a: ActiveNav, voice: Boolean, onVoice: () -> Unit, mode: VoiceMode, o
         IconBtn(if (voice) "volume-2" else "volume-x", "Hang", onVoice, size = 44.dp, iconSize = 20.dp, tint = if (voice) pal.foreground else pal.mutedForeground)
         IconBtn("x", "Navigáció leállítása", onStop, size = 44.dp, iconSize = 20.dp, tint = pal.destructive)
     }
+    }
 }
 
 /**
- * A teljes hátralévő útvonal lépésenként (az érkezésre koppintva): merre, hány km múlva, körforgalomban hányadik
- * kijárat, és mikor érsz oda. [onTouch]: görgetés / érintés – a hívó ilyenkor újraindítja az automatikus bezárást.
+ * A teljes hátralévő útvonal lépésenként (a navigációs sáv felfelé nyíló része): merre, hány km múlva, körforgalomban
+ * hányadik kijárat, és mikor érsz oda. [onTouch]: görgetés – a hívó újraindítja az automatikus becsukást.
  */
 @Composable
-fun RouteStepsSheet(a: ActiveNav, onTouch: () -> Unit, onClose: () -> Unit, modifier: Modifier = Modifier) {
+fun RouteStepsList(a: ActiveNav, onTouch: () -> Unit, maxHeight: androidx.compose.ui.unit.Dp) {
     val r = a.route
     val along = a.progress?.snap?.along ?: 0.0
     val first = a.progress?.next ?: 1
@@ -559,32 +566,29 @@ fun RouteStepsSheet(a: ActiveNav, onTouch: () -> Unit, onClose: () -> Unit, modi
     val steps = (first until r.maneuvers.size).map { i -> i to r.maneuvers[i] }.filter { (_, m) -> m.type !in setOf(1, 2, 3) }
     val list = androidx.compose.foundation.lazy.rememberLazyListState()
     LaunchedEffect(list.isScrollInProgress) { if (list.isScrollInProgress) onTouch() }
-    Column(modifier.glass(shape = RoundedCornerShape(24.dp)).padding(top = 10.dp, bottom = 8.dp)) {
-        Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Txt("Útvonal lépésenként", size = 15f, weight = 700)
-                Txt("${fmtDist(a.progress?.remainingM ?: r.lengthM)} · ${fmtDuration(a.progress?.remainingS ?: r.timeS)}", size = 12f, color = pal.mutedForeground)
-            }
-            IconBtn("x", "Bezárás", onClose, size = 36.dp, iconSize = 16.dp)
+    Column(Modifier.fillMaxWidth().padding(top = 14.dp)) {
+        Column(Modifier.padding(horizontal = 18.dp)) {
+            Txt("Útvonal lépésenként", size = 15f, weight = 700)
+            Txt("${fmtDist(a.progress?.remainingM ?: r.lengthM)} · ${fmtDuration(a.progress?.remainingS ?: r.timeS)}", size = 12f, color = pal.mutedForeground)
         }
-        androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxWidth().heightIn(max = 340.dp), state = list,
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) {
+        androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxWidth().heightIn(max = maxHeight), state = list,
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) {
             items(steps.size) { k ->
                 val (i, m) = steps[k]
                 val dist = (r.mStart[i] - along).coerceAtLeast(0.0)
-                // Érkezés a manőverhez: az addigi manőverek ideje (a progresszhez igazítva)
                 val tS = (first until i).sumOf { r.maneuvers[it].timeS }.coerceAtLeast(0.0)
-                val text = cap(actionPhrase(m, names = true, prev = r.maneuvers.getOrNull(i - 1)))
+                val (main, sub) = bannerText(m, r.maneuvers.getOrNull(i - 1))
                 Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Box(Modifier.size(34.dp).clip(CircleShape).background(pal.primary.copy(alpha = .14f)), contentAlignment = Alignment.Center) {
+                    Box(Modifier.size(36.dp).clip(CircleShape).background(pal.primary.copy(alpha = .14f)), contentAlignment = Alignment.Center) {
                         if (m.type == 26 && m.exitCount > 0) RoundaboutGlyph(m.exitCount, 26.dp, pal.primary) else LIcon(maneuverIcon(m.type), size = 17.dp, tint = pal.primary) }
                     Column(Modifier.weight(1f)) {
-                        Txt(text, size = 13f, weight = 600, lineHeight = 17f)
-                        Txt("${fmtDist(dist)} múlva · ${clock(now + (tS * 1000).toLong())}", size = 11f, color = pal.mutedForeground)
+                        Txt("${fmtDist(dist)} · $main", size = 13f, weight = 600, lineHeight = 17f, maxLines = 2)
+                        Txt(listOfNotNull(sub, clock(now + (tS * 1000).toLong())).joinToString(" · "), size = 11f, color = pal.mutedForeground, maxLines = 1)
                     }
                 }
             }
         }
+        Box(Modifier.fillMaxWidth().padding(horizontal = 18.dp).height(1.dp).background(pal.tint.copy(alpha = .08f)))
     }
 }
 

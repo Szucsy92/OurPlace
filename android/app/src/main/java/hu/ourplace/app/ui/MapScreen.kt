@@ -369,14 +369,16 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
                 // Útvonaltervező buborék (jobbra lent) / navigáció közben az érkezés és a vezérlők
                 if (navActive == null && !pickNav) SearchBubble(plan.stops.isNotEmpty(), { plannerOpen = true; if (plan.stops.isNotEmpty() && plan.routes.isEmpty()) g.navigator.replan() },
                     Modifier.align(Alignment.BottomEnd).padding(bottom = 16.dp, end = 12.dp))
+                // Kinyitott lépéslista: bárhova koppintva a térképen becsukódik
+                if (showSteps && navActive != null) Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { stepsTick = -Math.abs(stepsTick) - 1 } })
                 navActive?.let { a -> NavBar(a, prefs.navVoice, { g.updatePrefs { it.copy(navVoice = !it.navVoice) } },
                     VoiceMode.of(prefs.voiceMode), { val m = VoiceMode.of(prefs.voiceMode).next(); g.updatePrefs { it.copy(voiceMode = m.key) }
                         toasts.add(ToastMsg("info", "Bemondás: ${m.label}", icon = "volume-2", ms = 1800)) },
                     onOverview = { follow = null; navFitN++; showSteps = true; stepsTick = Math.abs(stepsTick) + 1 }, onStop = { showSteps = false; g.navigator.stop() },
-                    modifier = Modifier.align(Alignment.BottomStart).padding(bottom = 12.dp, start = 68.dp, end = 12.dp).fillMaxWidth()) }
+                    modifier = Modifier.align(Alignment.BottomStart).padding(bottom = 12.dp, start = if (showSteps) 12.dp else 68.dp, end = 12.dp).fillMaxWidth(),
+                    expanded = showSteps, onStepsTouch = { stepsTick = Math.abs(stepsTick) + 1 },
+                    stepsMaxHeight = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 0.5f).dp - 140.dp) }
                 // Lépéslista (az érkezési idő fölött); görgetéskor az 5 mp-es visszaugrás újraindul
-                navActive?.let { a -> if (showSteps) RouteStepsSheet(a, onTouch = { stepsTick = Math.abs(stepsTick) + 1 }, onClose = { stepsTick = -stepsTick - 1 },
-                    modifier = Modifier.align(Alignment.BottomStart).padding(bottom = 76.dp, start = 12.dp, end = 12.dp).fillMaxWidth()) }
                 // Cím-kérdés
                 if (askAddress && navActive == null) Row(Modifier.align(Alignment.BottomStart).padding(bottom = 16.dp, start = 72.dp, end = 64.dp).fillMaxWidth().heightIn(min = 48.dp).glass(shape = CircleShape).padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {
