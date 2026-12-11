@@ -179,7 +179,8 @@ private fun findTown(word: String): LatLng? {
  * kibontása (bármilyen rövid link, átirányítások követésével) → rövid Plus Code a település alapján → a link / szöveg
  * helynevére keresés → a linken kívüli szövegre keresés. Csak akkor null, ha egyik sem ad helyet.
  */
-suspend fun placeFromLink(text: String, near: LatLng?): hu.ourplace.app.domain.CoordHit? {
+suspend fun placeFromLink(input: String, near: LatLng?): hu.ourplace.app.domain.CoordHit? {
+    val text = hu.ourplace.app.domain.normalizeMapUri(input.trim())
     hu.ourplace.app.domain.parseCoordinates(text)?.let { return it }
     val url = Regex("https?://\\S+").find(text)?.value?.trimEnd('.', ',', ')', ']', '"', '\'')
     val full = url?.let { runCatching { resolveShortLink(it) }.getOrNull() }

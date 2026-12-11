@@ -15,6 +15,7 @@
 //   • parseCoordinates
 //   • isShortMapLink
 //   • plusCode / decodePlusCode / recoverPlusCode – Open Location Code
+//   • normalizeMapUri – app-sémák (google.navigation:, waze://, here-location://, osmand.geo:) webes alakra
 //   • looksLikeLink – link vagy kód van-e a szövegben
 //   • unwrapConsent / linkPlaceQuery – EU-s hozzájárulási oldal kibontása, helynév a linkből / megosztott szövegből
 //   • decodeGeohash
@@ -32,7 +33,7 @@ private const val NUM = "[-+]?\\d{1,3}(?:\\.\\d+)?"
 
 /** Koordináta vagy térképlink a szövegből; null, ha nincs benne. */
 fun parseCoordinates(input: String): CoordHit? {
-    val raw = input.trim()
+    val raw = normalizeMapUri(input.trim())
     if (raw.isEmpty()) return null
     val text = runCatching { URLDecoder.decode(raw.replace("+", "%2B"), "UTF-8") }.getOrDefault(raw)
     val name = Regex("/maps/place/([^/@?]+)").find(text)?.groupValues?.get(1)?.replace('+', ' ')?.trim()?.takeIf { it.isNotEmpty() && parsePair(it) == null }
@@ -157,6 +158,12 @@ fun recoverPlusCode(short: String, refLat: Double, refLng: Double): Pair<Double,
     return lat to lng
 }
 
+/** Navigációs app-sémák egységesítése, hogy a link-feldolgozás egyformán kezelje őket. */
+fun normalizeMapUri(t: String): String = t
+    .replace(Regex("(?i)google\\.navigation:/*\\??"), "https://maps.google.com/?")
+    .replace(Regex("(?i)waze://\\??"), "https://waze.com/ul?")
+    .replace(Regex("(?i)(?:here-location|osmand\\.geo)://?"), "geo:")
+
 /** Link (http, geo:, app-séma) vagy Plus Code van-e a szövegben – ilyenkor helyként értelmezzük, nem névkeresésként. */
 fun looksLikeLink(t: String) = Regex("(?i)(https?://|geo:|[a-z][a-z0-9.+-]{2,}://)").containsMatchIn(t) || plusCode(t) != null
 
@@ -172,6 +179,8 @@ fun unwrapConsent(url: String): String {
  * első sora (a Google Maps a hely nevét a link elé írja). Null, ha egyik sincs.
  */
 fun linkPlaceQuery(url: String?, sharedText: String? = null): String? {
+    if (url == null && sharedText != null && Regex("(?i)^(google\\.navigation|waze):").containsMatchIn(sharedText.trim()))
+        return linkPlaceQuery(normalizeMapUri(sharedText.trim()), null)
     fun dec(v: String) = runCatching { URLDecoder.decode(v, "UTF-8") }.getOrDefault(v).trim()
     val u = url?.let { unwrapConsent(it) }
     val fromUrl = u?.let {

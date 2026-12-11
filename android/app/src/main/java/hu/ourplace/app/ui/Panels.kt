@@ -511,6 +511,14 @@ private fun SettingsMain(selfColor: String, onRooms: () -> Unit, onNav: () -> Un
             else PPButton({ g.checkForUpdate(true) }, variant = Variant.Outline, small = true, enabled = check != "checking") { BtnText("Keresés", it, true) }
         }
         nav("Térkép forrás", "info", onSource)
+        // Térképlinkek megnyitása az OurPlace-szel (Android 12+: a rendszer csak a felhasználó engedélyével nyit webes linket appban)
+        nav("Térképlinkek megnyitása ezzel az appal", "link") {
+            val pkg = android.net.Uri.parse("package:${ctx.packageName}")
+            runCatching { ctx.startActivity(android.content.Intent(if (android.os.Build.VERSION.SDK_INT >= 31) android.provider.Settings.ACTION_APP_OPEN_BY_DEFAULT_SETTINGS
+                else android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkg).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                .onFailure { ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkg).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            g.toast("info", "Alapértelmezett megnyitás → Link hozzáadása: pipáld be mindet")
+        }
         // Mélyalvás álló helyzetben: alapból ki; 30% alatt (töltés nélkül) magától is él
         val prefs by g.prefs.collectAsState()
         Row(Modifier.fillMaxWidth().glassInset().padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
