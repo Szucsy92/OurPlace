@@ -156,6 +156,8 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
     val snapRef = remember { mutableStateOf<(((android.graphics.Bitmap) -> Unit) -> Unit)?>(null) }
     var stepsBackdrop by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
     var navPanelRect by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
+    // A panel még látszik (nyitva vagy éppen csukódik): addig marad a homályos háttér
+    var stepsPanelOpen by remember { mutableStateOf(false) }
     val selfColor = colors[SELF_COLOR_KEY] ?: SELF_COLOR
     val addressAllowed = prefs.addressConsent == "yes"
     // Útvonaltervező és navigáció
@@ -231,7 +233,7 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
     LaunchedEffect(navActive != null) { if (navActive == null) showSteps = false }
     // Kinyitáskor a térkép pillanatképe (a kamera ráúszása után, majd még egyszer, ha közben mozgott) a homályos háttérhez
     LaunchedEffect(showSteps) {
-        if (!showSteps) { stepsBackdrop = null; return@LaunchedEffect }
+        if (!showSteps) { kotlinx.coroutines.delay(320); if (!showSteps) stepsBackdrop = null; return@LaunchedEffect }
         repeat(2) {
             kotlinx.coroutines.delay(if (it == 0) 250 else 1300)
             snapRef.value?.invoke { b -> stepsBackdrop = b.asImageBitmap() }
@@ -386,7 +388,7 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
                     Modifier.align(Alignment.BottomEnd).padding(bottom = 16.dp, end = 12.dp))
                 // A kinyitott panel mögött a térkép elmosott képe (Android 12+), csak a panel alakjában
                 val bd = stepsBackdrop
-                if (showSteps && bd != null && android.os.Build.VERSION.SDK_INT >= 31) {
+                if (stepsPanelOpen && bd != null && android.os.Build.VERSION.SDK_INT >= 31) {
                     val rect = navPanelRect
                     androidx.compose.foundation.Image(bd, null, Modifier.fillMaxSize().drawWithContent {
                         val path = androidx.compose.ui.graphics.Path().apply { addRoundRect(androidx.compose.ui.geometry.RoundRect(rect, androidx.compose.ui.geometry.CornerRadius(28.dp.toPx()))) }
@@ -399,9 +401,10 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
                     VoiceMode.of(prefs.voiceMode), { val m = VoiceMode.of(prefs.voiceMode).next(); g.updatePrefs { it.copy(voiceMode = m.key) }
                         toasts.add(ToastMsg("info", "Bemondás: ${m.label}", icon = "volume-2", ms = 1800)) },
                     onOverview = { follow = null; navFitN++; showSteps = true; stepsTick = Math.abs(stepsTick) + 1 }, onStop = { showSteps = false; g.navigator.stop() },
-                    modifier = Modifier.align(Alignment.BottomStart).padding(bottom = 12.dp, start = if (showSteps) 12.dp else 68.dp, end = 12.dp).fillMaxWidth()
+                    modifier = Modifier.align(Alignment.BottomStart).padding(bottom = 12.dp, start = if (stepsPanelOpen) 12.dp else 68.dp, end = 12.dp).fillMaxWidth()
                         .onGloballyPositioned { navPanelRect = it.boundsInParent() },
-                    expanded = showSteps, onStepsTouch = { stepsTick = Math.abs(stepsTick) + 1 }, frosted = stepsBackdrop != null && android.os.Build.VERSION.SDK_INT >= 31,
+                    expanded = showSteps, onStepsTouch = { stepsTick = Math.abs(stepsTick) + 1 },
+                    onCollapse = { stepsTick = -Math.abs(stepsTick) - 1 }, onOpenChange = { stepsPanelOpen = it }, frosted = stepsBackdrop != null && android.os.Build.VERSION.SDK_INT >= 31,
                     stepsMaxHeight = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 0.5f).dp - 140.dp) }
                 // Lépéslista (az érkezési idő fölött); görgetéskor az 5 mp-es visszaugrás újraindul
                 // Cím-kérdés

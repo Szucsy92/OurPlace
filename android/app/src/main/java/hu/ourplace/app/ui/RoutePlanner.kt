@@ -25,6 +25,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -531,15 +532,36 @@ fun RoundaboutGlyph(exit: Int, size: androidx.compose.ui.unit.Dp, color: android
 // ───────── Navigáció: érkezés és vezérlők (lent) ─────────
 @Composable
 fun NavBar(a: ActiveNav, voice: Boolean, onVoice: () -> Unit, mode: VoiceMode, onMode: () -> Unit, onOverview: () -> Unit, onStop: () -> Unit, modifier: Modifier = Modifier,
-           expanded: Boolean = false, onStepsTouch: () -> Unit = {}, stepsMaxHeight: androidx.compose.ui.unit.Dp = 320.dp, frosted: Boolean = false) {
+           expanded: Boolean = false, onStepsTouch: () -> Unit = {}, stepsMaxHeight: androidx.compose.ui.unit.Dp = 320.dp, frosted: Boolean = false,
+           onCollapse: () -> Unit = {}, onOpenChange: (Boolean) -> Unit = {}) {
     val pr = a.progress
     val remS = pr?.remainingS ?: a.route.timeS; val remM = pr?.remainingM ?: a.route.lengthM
     // Kinyitva maga a sáv nő felfelé (legfeljebb a képernyő feléig); ilyenkor átlátszatlan, hogy a térkép feliratai ne keveredjenek a lépésekkel
     val shape = RoundedCornerShape(28.dp)
     // Kinyitva homályos üveg: mögötte a térkép elmosott képe (frosted), erre egy félig áttetsző réteg – így olvasható, de nem tömör
-    Column(modifier.animateContentSize(tween(260)).then(if (expanded) Modifier.shadow(18.dp, shape).clip(shape).background(pal.glassStrong.copy(alpha = if (frosted) .62f else .9f), shape)
+    // A lista ugyanazzal az animációval csukódik vissza, amivel kinyílt; a homályos háttér a csukás végéig marad
+    val vis = remember { MutableTransitionState(false) }
+    vis.targetState = expanded
+    val open = vis.currentState || vis.targetState
+    LaunchedEffect(open) { onOpenChange(open) }
+    // A panel teteje (fogantyú) lefelé húzható: húzás közben a lista követi az ujjat, elég messze engedve becsukódik
+    var drag by remember { mutableStateOf(0f) }
+    LaunchedEffect(expanded) { if (expanded) drag = 0f }
+    val density = LocalDensity.current
+    Column(modifier.then(if (open) Modifier.shadow(18.dp, shape).clip(shape).background(pal.glassStrong.copy(alpha = if (frosted) .62f else .9f), shape)
         .border(1.dp, pal.glassEdge, shape) else Modifier.glass(shape = shape))) {
-    if (expanded) RouteStepsList(a, onStepsTouch, stepsMaxHeight)
+    AnimatedVisibility(vis, enter = expandVertically(tween(280), expandFrom = Alignment.Bottom) + fadeIn(tween(200)),
+        exit = shrinkVertically(tween(280), shrinkTowards = Alignment.Bottom) + fadeOut(tween(200))) {
+        Column(Modifier.pointerInput(Unit) {
+            detectVerticalDragGestures(onDragEnd = { if (drag > 70 * density.density) onCollapse() else drag = 0f }, onDragCancel = { drag = 0f }) { ch, dy ->
+                ch.consume(); drag = (drag + dy).coerceAtLeast(0f); onStepsTouch()
+            }
+        }) {
+            Box(Modifier.fillMaxWidth().padding(top = 8.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.width(40.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(pal.mutedForeground.copy(alpha = .5f))) }
+            RouteStepsList(a, onStepsTouch, (stepsMaxHeight - with(density) { drag.toDp() }).coerceAtLeast(40.dp))
+        }
+    }
     Row(Modifier.fillMaxWidth().height(56.dp).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
         // Érkezés, hátralévő idő és táv: tömör alakban, hogy mindig kiférjen („1 ó 8 p · 98 km”)
         Column(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).press(onClick = onOverview)) {
@@ -569,7 +591,7 @@ fun RouteStepsList(a: ActiveNav, onTouch: () -> Unit, maxHeight: androidx.compos
     val steps = (first until r.maneuvers.size).map { i -> i to r.maneuvers[i] }.filter { (_, m) -> m.type !in setOf(1, 2, 3, 27) }
     val list = androidx.compose.foundation.lazy.rememberLazyListState()
     LaunchedEffect(list.isScrollInProgress) { if (list.isScrollInProgress) onTouch() }
-    Column(Modifier.fillMaxWidth().padding(top = 14.dp)) {
+    Column(Modifier.fillMaxWidth().padding(top = 6.dp)) {
         Column(Modifier.padding(horizontal = 18.dp)) {
             Txt("Útvonal lépésenként", size = 15f, weight = 700)
             Txt("${fmtDist(a.progress?.remainingM ?: r.lengthM)} · ${fmtDuration(a.progress?.remainingS ?: r.timeS)}", size = 12f, color = pal.mutedForeground)
