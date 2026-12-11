@@ -77,19 +77,44 @@
                 <data android:scheme="http"/>
                 <data android:host="maps.google.com"/>
                 <data android:host="maps.app.goo.gl"/>
-                <data android:host="waze.com"/>
-                <data android:host="www.waze.com"/>
-                <data android:host="ul.waze.com"/>
                 <data android:host="maps.apple.com"/>
-                <data android:host="openstreetmap.org"/>
-                <data android:host="www.openstreetmap.org"/>
-                <data android:host="osm.org"/>
                 <data android:host="share.here.com"/>
                 <data android:host="wego.here.com"/>
                 <data android:host="mapy.cz"/>
                 <data android:host="en.mapy.cz"/>
                 <data android:host="mapy.com"/>
                 <data android:host="plus.codes"/>
+            </intent-filter>
+            <!-- OpenStreetMap: csak a térképnézet és helylinkek (a fiók-, regisztráció-, szerkesztő-oldalak a böngészőben maradnak) -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="https"/>
+                <data android:scheme="http"/>
+                <data android:host="openstreetmap.org"/>
+                <data android:host="www.openstreetmap.org"/>
+                <data android:host="osm.org"/>
+                <data android:path="/"/>
+                <data android:pathPrefix="/node/"/>
+                <data android:pathPrefix="/way/"/>
+                <data android:pathPrefix="/relation/"/>
+                <data android:pathPrefix="/directions"/>
+                <data android:pathPrefix="/search"/>
+                <data android:pathPrefix="/go/"/>
+            </intent-filter>
+            <!-- Waze: csak a helylinkek (/ul, /live-map) -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="https"/>
+                <data android:scheme="http"/>
+                <data android:host="waze.com"/>
+                <data android:host="www.waze.com"/>
+                <data android:host="ul.waze.com"/>
+                <data android:pathPrefix="/ul"/>
+                <data android:pathPrefix="/live-map"/>
             </intent-filter>
             <!-- Google Maps a google.com/maps és google.hu/maps címen -->
             <intent-filter>
