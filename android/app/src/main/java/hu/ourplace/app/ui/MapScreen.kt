@@ -338,6 +338,9 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
         }
 
         val land = isLandscapeLayout(); val narrow = isNarrow()
+        // Fekvő módban a térkép az állapotsor / navigációs sáv alá ér: a térképen belüli felső és alsó elemek ennyivel beljebb
+        val mapInTop = if (land) with(LocalDensity.current) { (WindowInsets.statusBars.getTop(this) - 8.dp.roundToPx()).coerceAtLeast(0).toDp() } else 0.dp
+        val mapInBottom = if (land) with(LocalDensity.current) { (WindowInsets.navigationBars.getBottom(this) - 8.dp.roundToPx()).coerceAtLeast(0).toDp() } else 0.dp
         val panelShape = RoundedCornerShape(28.dp)
         val mapPanelBody: @Composable (Modifier) -> Unit = { mod ->
             Box(mod.shadow(10.dp, panelShape, ambientColor = pal.shade.copy(.4f), spotColor = pal.shade.copy(.4f)).clip(panelShape).border(1.dp, pal.glassEdge, panelShape)
@@ -358,8 +361,8 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
 
                 // Navigáció: a következő manőver felugró sávja fent; alatta tolódnak a térképgombok
                 var bannerH by remember { mutableIntStateOf(0) }
-                val btnTop = if (navActive != null) with(density) { bannerH.toDp() } + 20.dp else 12.dp
-                navActive?.let { a -> NavBanner(a, Modifier.align(Alignment.TopCenter).padding(top = 10.dp, start = 10.dp, end = 10.dp).fillMaxWidth().onGloballyPositioned { bannerH = it.size.height }) }
+                val btnTop = (if (navActive != null) with(density) { bannerH.toDp() } + 20.dp else 12.dp) + mapInTop
+                navActive?.let { a -> NavBanner(a, Modifier.align(Alignment.TopCenter).padding(top = 10.dp + mapInTop, start = 10.dp, end = 10.dp).fillMaxWidth().onGloballyPositioned { bannerH = it.size.height }) }
                 // Iránytű
                 Box(Modifier.align(Alignment.TopEnd).padding(top = btnTop, end = 12.dp).size(44.dp).glass(shape = CircleShape).indicator(prefs.orientation == "heading").clip(CircleShape)
                     .clickable {
@@ -380,18 +383,18 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
                 key(follow?.id ?: SELF) {
                     val own = follow == null || follow?.id == SELF
                     TransportControl(if (!own) net.people[follow!!.id]?.transport?.wire?.let { TransportMode.fromWire(it) } else self.transport, own, self.manualTransport != null, transportDemo,
-                        Modifier.align(Alignment.BottomStart).padding(bottom = 16.dp, start = 12.dp)) { mode -> g.engine.setManualTransport(mode) }
+                        Modifier.align(Alignment.BottomStart).padding(bottom = 16.dp + mapInBottom, start = 12.dp)) { mode -> g.engine.setManualTransport(mode) }
                 }
                 // Útvonaltervező buborék (jobbra lent) / navigáció közben az érkezés és a vezérlők
                 if (navActive == null && !pickNav) SearchBubble(plan.stops.isNotEmpty(), { plannerOpen = true; if (plan.stops.isNotEmpty() && plan.routes.isEmpty()) g.navigator.replan() },
-                    Modifier.align(Alignment.BottomEnd).padding(bottom = 16.dp, end = 12.dp))
+                    Modifier.align(Alignment.BottomEnd).padding(bottom = 16.dp + mapInBottom, end = 12.dp))
                 // Kinyitott lépéslista: bárhova koppintva a térképen becsukódik
                 if (showSteps && navActive != null) Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { stepsTick = -Math.abs(stepsTick) - 1 } })
                 navActive?.let { a -> NavBar(a, prefs.navVoice, { g.updatePrefs { it.copy(navVoice = !it.navVoice) } },
                     VoiceMode.of(prefs.voiceMode), { val m = VoiceMode.of(prefs.voiceMode).next(); g.updatePrefs { it.copy(voiceMode = m.key) }
                         toasts.add(ToastMsg("info", "Bemondás: ${m.label}", icon = "volume-2", ms = 1800)) },
                     onOverview = { follow = null; navFitN++; showSteps = true; stepsTick = Math.abs(stepsTick) + 1 }, onStop = { showSteps = false; g.navigator.stop() },
-                    modifier = Modifier.align(Alignment.BottomStart).padding(bottom = 12.dp, start = if (stepsPanelOpen) 12.dp else 68.dp, end = 12.dp).fillMaxWidth()
+                    modifier = Modifier.align(Alignment.BottomStart).padding(bottom = 12.dp + mapInBottom, start = if (stepsPanelOpen) 12.dp else 68.dp, end = 12.dp).fillMaxWidth()
                         .onGloballyPositioned { navPanelRect = it.boundsInParent() },
                     expanded = showSteps, onStepsTouch = { stepsTick = Math.abs(stepsTick) + 1 },
                     onCollapse = { stepsTick = -Math.abs(stepsTick) - 1 }, onOpenChange = { stepsPanelOpen = it },
@@ -466,10 +469,12 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
                     contentPadding = PaddingValues(start = 21.dp, end = 21.dp, top = 10.dp, bottom = maxOf(15.2.dp, insBottom + 8.dp)),
                     horizontalArrangement = Arrangement.spacedBy(9.6.dp), content = railContent)
             }
-        } else Row(Modifier.fillMaxSize().windowInsetsPadding(SafeInsets).padding(horizontal = 9.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            // ── Fekvő mód: bal oldalt a térkép, jobb oldalt egy kapszula széles kezelősáv ──
+        } else Row(Modifier.fillMaxSize().windowInsetsPadding(SafeInsets.only(WindowInsetsSides.Horizontal)).padding(horizontal = 9.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            // ── Fekvő mód: bal oldalt a térkép (felül-alul szinte a kijelző széléig, mint álló módban oldalt),
+            //    jobb oldalt egy kapszula széles kezelősáv (az az állapotsor / navigációs sáv alatt marad) ──
             mapPanel(Modifier.weight(1f).fillMaxHeight())
-            Column(Modifier.width(176.dp).fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween) {
+            Column(Modifier.width(176.dp).fillMaxHeight().windowInsetsPadding(SafeInsets.only(WindowInsetsSides.Vertical)), verticalArrangement = Arrangement.SpaceBetween) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Box(Modifier.fillMaxWidth().padding(start = 4.dp, bottom = 4.dp)) { Brand() }
                     SharingControl(sharingStatus, landscape = true) { setSharing(!self.sharing) }
