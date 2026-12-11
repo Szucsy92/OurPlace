@@ -70,6 +70,8 @@ class AppGraph(val app: Application) {
     // ───────── OTA-frissítés ─────────
     // OTA-frissítés (GitHub Releases): induláskor, előtérbe lépéskor (legfeljebb 10 percenként) és kézzel a Beállításokban
     val updater = Updater(app)
+    /** OpenStreetMap-fiók a fejlesztői fülhöz (új hely beküldése). */
+    val osm = hu.ourplace.app.data.OsmAccount(store)
     val availableUpdate = MutableStateFlow<hu.ourplace.app.domain.AppRelease?>(null)
     val updateDismissed = MutableStateFlow(false)
     val updateStatus = MutableStateFlow("idle")          // idle | downloading | ready (letöltve, telepíthető) | permission

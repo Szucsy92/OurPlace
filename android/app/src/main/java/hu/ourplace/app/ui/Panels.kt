@@ -135,7 +135,9 @@ fun DialogHost(
                         "nav" -> NavSettingsPanel(onBack = { onSettingsView("main") })
                         "source" -> MapSourcePanel(onBack = { onSettingsView("main") })
                         "favs" -> FavoritesPanel(onBack = { onSettingsView("main") })
-                        else -> SettingsMain(selfColor, onRooms = { onDialog(DialogKind.ROOMS) }, onNav = { onSettingsView("nav") }, onFavs = { onSettingsView("favs") }, onSource = { onSettingsView("source") }, onTrails = { onSettingsView("trails") }, onPlaces = { onSettingsView("places") }, onPermissions = { onDialog(DialogKind.PERMISSIONS) }, onResetHints = onResetHints)
+                        "dev" -> DevPanel(onBack = { onSettingsView("main") }, onAdd = { onSettingsView("osmadd") })
+                        "osmadd" -> OsmAddPanel(onBack = { onSettingsView("dev") })
+                        else -> SettingsMain(selfColor, onRooms = { onDialog(DialogKind.ROOMS) }, onNav = { onSettingsView("nav") }, onFavs = { onSettingsView("favs") }, onSource = { onSettingsView("source") }, onTrails = { onSettingsView("trails") }, onPlaces = { onSettingsView("places") }, onPermissions = { onDialog(DialogKind.PERMISSIONS) }, onResetHints = onResetHints, onDev = { onSettingsView("dev") })
                     }
                     else -> {}
                 }
@@ -472,7 +474,7 @@ private fun ColorPicker(value: String, custom: Boolean, onChange: (String?) -> U
 
 // ───────── Beállítások ─────────
 @Composable
-private fun SettingsMain(selfColor: String, onRooms: () -> Unit, onNav: () -> Unit, onFavs: () -> Unit, onSource: () -> Unit, onTrails: () -> Unit, onPlaces: () -> Unit, onPermissions: () -> Unit, onResetHints: () -> Unit) {
+private fun SettingsMain(selfColor: String, onRooms: () -> Unit, onNav: () -> Unit, onFavs: () -> Unit, onSource: () -> Unit, onTrails: () -> Unit, onPlaces: () -> Unit, onPermissions: () -> Unit, onResetHints: () -> Unit, onDev: () -> Unit = {}) {
     val ctx = LocalContext.current; val g = (ctx.applicationContext as OurPlaceApp).graph
     val profile by g.profile.collectAsState(); val places by g.places.collectAsState(); val rooms by g.rooms.collectAsState()
     val check by g.updateCheck.collectAsState(); val avail by g.availableUpdate.collectAsState(); val updStatus by g.updateStatus.collectAsState(); val updPct by g.updatePercent.collectAsState()
@@ -511,6 +513,7 @@ private fun SettingsMain(selfColor: String, onRooms: () -> Unit, onNav: () -> Un
             else PPButton({ g.checkForUpdate(true) }, variant = Variant.Outline, small = true, enabled = check != "checking") { BtnText("Keresés", it, true) }
         }
         nav("Térkép forrás", "info", onSource)
+        nav("Fejlesztői (OpenStreetMap)", "wrench", onDev)
         // Térképlinkek megnyitása az OurPlace-szel (Android 12+: a rendszer csak a felhasználó engedélyével nyit webes linket appban)
         nav("Térképlinkek megnyitása ezzel az appal", "link") {
             val pkg = android.net.Uri.parse("package:${ctx.packageName}")

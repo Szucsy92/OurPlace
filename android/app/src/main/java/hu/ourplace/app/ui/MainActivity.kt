@@ -145,6 +145,8 @@ class MainActivity : ComponentActivity() {
 
     private fun handleIntent(i: Intent?) {
         val data = i?.dataString ?: i?.getStringExtra(Intent.EXTRA_TEXT) ?: return
+        // OpenStreetMap-bejelentkezés visszatérése (fejlesztői fül)
+        if (data.startsWith(hu.ourplace.app.data.OsmAccount.REDIRECT)) { i?.data?.let { u -> lifecycleScope.launch { graph.osm.handleCallback(u) } }; return }
         // Térképszolgáltató nem-térképes oldala (regisztráció megerősítése, fiók, szerkesztő…): a böngészőnek adjuk tovább
         if (i?.action == Intent.ACTION_VIEW && i.data?.scheme?.startsWith("http") == true && hu.ourplace.app.domain.parseCoordinates(data) == null &&
             Regex("^/(user|login|logout|signup|account|session|oauth|oauth2|messages|diary|edit|changeset|history|traces|welcome|about|copyright|help|settings|preferences|reports|issues|dashboard|communities|export)(/|$)").containsMatchIn(i.data?.path ?: "")) {

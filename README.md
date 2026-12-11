@@ -1,4 +1,4 @@
-# OurPlace 3.3.4
+# OurPlace 3.3.5
 
 Szerver nélküli, végponttól végpontig titkosított helymegosztás: **Android** (Kotlin, Jetpack Compose) és **iOS** (Swift, SwiftUI). Nincs fiók, nincs WebView, nincs Node.
 
@@ -59,6 +59,9 @@ A szobakódok/QR-formátum (`TOKEN` vagy `TOKEN.gazdaKulcs`) és a `#szoba=…&n
 ### Beillesztett hely bármilyen appból
 A keresőmezőbe (vagy megosztással) bármilyen térkép- / navigációs link vagy koordináta beilleszthető: Google Maps (rövid link is, EU-s hozzájárulási oldallal is), Waze, Apple Térképek, OpenStreetMap, HERE, Bing, Mapy.cz, Yandex, Sygic, OsmAnd, geo:, Plus Code (rövid kód településsel is), MGRS (34TBT 83622 31887), UTM (34T 283622 5231887), tizedes fok vagy fok-perc-másodperc, akár szöveg közepén. Weboldalon vagy üzenetben rákattintva is felajánlódik az OurPlace (Google Maps, Waze, Apple, OSM, HERE, Bing, Mapy, Yandex, OsmAnd, Plus Codes linkek; google.navigation:, waze://, geo: sémák). Android 12+ alatt a webes linkekhez egyszer engedélyezni kell: Beállítások → „Térképlinkek megnyitása ezzel az appal” → Link hozzáadása. A településeket és irányítószámokat („8100” → Várpalota) az app a beépített táblából ismeri fel, internet nélkül: a build a GeoNames irányítószám-listájából (CC BY 4.0) készíti (`scripts/fetch-assets.py` → `assets/hu_places.tsv`). Ha a linkben nincs koordináta, a link vagy a megosztott szöveg helynevére keres; ha így sem, a linken kívüli szövegre – hibaüzenet nélkül.
 
+### Fejlesztői fül: új hely az OpenStreetMapbe
+Beállítások → Fejlesztői (OpenStreetMap). A saját OSM-fiókkal (OAuth2 + PKCE, kliens-titok nélkül) bejelentkezve egy hiányzó hely beküldhető: a pont ott, ahol állsz, méteres finomhangolással (é/d/k/ny, 1/5/20 m), típus (hivatal, katonai iroda, cég, bolt, étterem, csak cím), név, cím (a település és az irányítószám előtöltve), megjegyzés. Beküldés előtt ellenőrzi, van-e már hasonló nevű hely 150 m-en belül; siker után kedvencként is elmenti. Egyszeri beállítás: az openstreetmap.org-on OAuth 2 alkalmazás regisztrálása (átirányítás: `ourplace://osm-callback`, nem bizalmas, engedélyek: felhasználói beállítások olvasása, a térkép módosítása), a Client ID az appba másolva. A token csak a telefonon van.
+
 ### Energia: pontos és takarékos mód
 
 | Helyzet | GPS | Küldés | Érzékelők |
@@ -95,10 +98,10 @@ Az új engedélyek az Engedélyek panelen külön sorként jelennek meg („Mozg
 
 Indítás: minden `main`-re érkező commit után magától (vagy Actions → „OurPlace build” → Run workflow):
 
-- **verzió**: `APP_VERSION` (most 3.3.4) + build-szám (versionCode); **egyetlen APK** a verzióval és a dátumjelzővel (budapesti idő) a nevében: `ourplace-3.3.4-2026-12-09_1530.apk`;
+- **verzió**: `APP_VERSION` (most 3.3.5) + build-szám (versionCode); **egyetlen APK** a verzióval és a dátumjelzővel (budapesti idő) a nevében: `ourplace-3.3.5-2026-12-09_1530.apk`;
 - **Android**: saját OurPlace-aláírókulcs a `signing` ágon, mint a RepoPush-ban (alias `ourplace`). Az első futás egyszer legenerálja, AES-256-tal titkosítva a `signing` ágra teszi, a jelszót pedig az `ANDROID_KEYSTORE_PASSWORD` secretből veszi, vagy ha az nincs, mellé teszi (`keystore.pass`). Minden további futás ugyanezt tölti vissza. Utána `apksigner verify` + a tanúsítvány összevetése a kulccsal. **A `signing` ágat ne töröld**: új kulccsal aláírt APK nem települ a meglévő fölé;
 - **iOS**: a workflow nem épít IPA-t (az `ios/` kód a repóban marad, kézzel Xcode-ban építhető). Build-csomag (artifact) sincs, mert a fiók közös tárhelykvótáját fogyasztaná;
-- **kiadás** (Releases): cím `OurPlace 3.3.4 (#versionCode)`, címke `v3.3.4-<dátum>-<versionCode>`, benne csak az APK; csak sikeres build után készül.
+- **kiadás** (Releases): cím `OurPlace 3.3.5 (#versionCode)`, címke `v3.3.5-<dátum>-<versionCode>`, benne csak az APK; csak sikeres build után készül.
 - Opcionális titkok: `TURN_URLS`, `TURN_USERNAME`, `TURN_CREDENTIAL`.
 
 **versionCode**: = futás sorszáma (+ `VERSION_CODE_OFFSET`, Settings → Variables, ha valaha kell). Az OTA csak nagyobb versionCode-ra frissít.

@@ -14,6 +14,7 @@
 //   • Saját helyek (pontok, tanult eltérés, Wi-Fi-minta)
 //   • Rögzített útvonalak (fájlonként)
 //   • Engedélykérés megtörtént-e
+//   • OpenStreetMap-fiók (kliensazonosító, token, felhasználónév)
 // ══════════════════════════════════════════════════════════════════════════════
 
 package hu.ourplace.app.data
@@ -231,4 +232,21 @@ class Store(context: Context) {
     var permissionsAsked: Boolean
         get() = sp.getBoolean("permAsked", false)
         set(v) { sp.edit().putBoolean("permAsked", v).apply() }
+
+    // ───────── OpenStreetMap-fiók (fejlesztői fül) ─────────
+    /** Az OSM-en regisztrált OAuth2-alkalmazás azonosítója (nyilvános, nem titok). */
+    var osmClientId: String?
+        get() = get("osmClientId")
+        set(v) { if (v == null) sp.edit().remove("osmClientId").apply() else put("osmClientId", v) }
+    /** OSM hozzáférési token (csak ezen a telefonon; kijelentkezéskor törlődik). */
+    var osmToken: String?
+        get() = get("osmToken")
+        set(v) { if (v == null) sp.edit().remove("osmToken").apply() else put("osmToken", v) }
+    var osmUser: String?
+        get() = get("osmUser")
+        set(v) { if (v == null) sp.edit().remove("osmUser").apply() else put("osmUser", v) }
+    /** A bejelentkezés közbeni PKCE-ellenőrző (a böngészőből visszatéréskor kell). */
+    var osmVerifier: String?
+        get() = get("osmVerifier")
+        set(v) { if (v == null) sp.edit().remove("osmVerifier").apply() else put("osmVerifier", v) }
 }
