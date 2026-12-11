@@ -159,8 +159,9 @@ fun continuePhrase(current: Maneuver?, distM: Double, next: Maneuver, sayRoad: B
     // de útszám (84106-os út…) és táv nélkül; körforgalomnál a kijárat sorszámával.
     if (!names) {
         val street = if (sayRoad) current?.streetName?.let { onRoad(it) } else null
-        // Körforgalomnál a távolság is elhangzik („…, majd 800 méter múlva a körforgalomban hajtson ki a harmadik kijáraton.”)
-        val dist = if (next.type == 26 && distM >= 60) "${spokenDist(distM)} " else ""
+        // A következő manőver mindig a távolságával hangzik el („…, majd 1,5 kilométer múlva hajtson ki a jobb oldali kijáraton.”),
+        // hogy a „majd” ne tűnjön azonnalinak, és a később jövő „1 kilométer múlva …” ne legyen meglepetés
+        val dist = if (distM >= 60) "${spokenDist(distM)} " else ""
         // Messzi manővert (3 km fölött, pl. autópályán 47 km múlva) nem jelzünk előre: azt a 3 km / 1 km bemondás hozza
         if (distM > FAR_NEXT_M) return listOfNotNull("Haladjon tovább egyenesen", street).joinToString(" ") + "."
         return listOfNotNull("Haladjon tovább egyenesen", street).joinToString(" ") + ", majd $dist${actionPhrase(next, false, prevOfNext)}."

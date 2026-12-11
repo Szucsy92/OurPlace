@@ -251,7 +251,8 @@ class Navigator(
             // Az értesítés szövege: manőverenként és nagyobb távolság-lépcsőnként frissül (nem méterenként)
             val bucket = when { pr.distToNext > 2000 -> (pr.distToNext / 1000).toInt() * 1000; pr.distToNext > 500 -> (pr.distToNext / 250).toInt() * 250; else -> (pr.distToNext / 50).toInt() * 50 }
             val key = "$ni/$bucket"
-            if (key != lastNotifKey) { lastNotifKey = key; notifText.value = "${fmtDist(pr.distToNext)} · ${m.text}" }
+            // Az értesítésben is a rövid táblaszöveg (nem a tervező hosszú mondata)
+            if (key != lastNotifKey) { lastNotifKey = key; notifText.value = "${fmtDist(pr.distToNext)} · ${bannerText(m, r.maneuvers.getOrNull(ni - 1)).first}" }
         }
         if (now - lastPeerSend > 60_000) sendPeers(false)
     }
@@ -285,18 +286,22 @@ class Navigator(
         spoken.add(st)
         when (st) {
             Stage.CONTINUE -> {
-                val nowM = if (slow) 18.0 else maxOf(30.0, v * 4)
-                if (dist < nowM * 2.2) return                                // rögtön jön a manőver: a „most” bemondás elég
+                // Közeli manőver (a „pár száz méter” ablakon belül): nincs „haladjon tovább …, majd …” – a táv szerinti
+                // előre jelzés és a „most” elég, különben ugyanaz hangozna el kétszer egymás után
+                val shortM = if (slow) 90.0 else maxOf(220.0, v * 13)
+                if (dist <= shortM * 1.3) return
                 // Informatív módban útszám, táv és a következő manőver is elhangzik; normál módban utcanév (egyszer) + a következő manőver, útszám és táv nélkül
                 val road = if (names) cur?.let { it.streetName ?: it.ref } else cur?.streetName   // normál módban útszám nincs
                 val sayRoad = names || (road != null && road != lastRoadSaid)
                 if (sayRoad && road != null) lastRoadSaid = road
                 say(continuePhrase(cur, dist, tm, sayRoad, names, prevT))
-                // Informatív módban a mondat már tartalmazta a távot: a közeli előre jelzéseket nem ismételjük
-                // (normál módban a mondat rövid, táv nélküli – a 3 km / 1 km / most jelzések maradnak)
-                if (!names) Unit
-                else if (dist < 950) { spoken.add(Stage.SHORT); spoken.add(Stage.KM1); spoken.add(Stage.KM3) }
-                else if (dist < 3200) { spoken.add(Stage.KM3); if (dist < 1150) spoken.add(Stage.KM1) }
+                // Ha a mondat a következő manővert a távjával már bejelentette, a hamarosan jövő azonos előre jelzést nem
+                // mondjuk el újra (pl. „…, majd 1,2 km múlva hajtson ki” után 10 mp-cel ne jöjjön „1 kilométer múlva hajtson ki”)
+                if (dist <= FAR_NEXT_M) {
+                    if (dist < 3500) spoken.add(Stage.KM3)
+                    if (dist < 1600) spoken.add(Stage.KM1)
+                    if (dist < shortM * 1.8) spoken.add(Stage.SHORT)
+                }
             }
             Stage.KM3 -> say("3 kilométer múlva ${actionPhrase(tm, names, prevT)}.")
             Stage.KM1 -> say("1 kilométer múlva ${actionPhrase(tm, names, prevT)}.")
