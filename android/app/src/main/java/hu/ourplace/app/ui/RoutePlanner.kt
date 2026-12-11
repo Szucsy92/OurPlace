@@ -540,16 +540,17 @@ fun NavBar(a: ActiveNav, voice: Boolean, onVoice: () -> Unit, mode: VoiceMode, o
     Column(modifier.animateContentSize(tween(260)).then(if (expanded) Modifier.shadow(18.dp, shape).clip(shape).background(pal.glassStrong.copy(alpha = if (frosted) .62f else .9f), shape)
         .border(1.dp, pal.glassEdge, shape) else Modifier.glass(shape = shape))) {
     if (expanded) RouteStepsList(a, onStepsTouch, stepsMaxHeight)
-    Row(Modifier.fillMaxWidth().height(56.dp).padding(start = 18.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().height(56.dp).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        // Érkezés, hátralévő idő és táv: tömör alakban, hogy mindig kiférjen („1 ó 8 p · 98 km”)
         Column(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).press(onClick = onOverview)) {
-            Txt(clock(System.currentTimeMillis() + (remS * 1000).toLong()), size = 18f, weight = 700, mono = true, color = pal.primary, lineHeight = 22f)
-            Txt("${fmtDuration(remS)} · ${fmtDist(remM)}" + if (a.legStops.size > 1) " · ${a.legStops.size - 1} megálló" else "", size = 12f, color = pal.mutedForeground, maxLines = 1)
+            Txt(clock(System.currentTimeMillis() + (remS * 1000).toLong()), size = 18f, weight = 700, mono = true, color = pal.primary, lineHeight = 22f, maxLines = 1)
+            Txt("${fmtDurationShort(remS)} · ${fmtDist(remM)}" + if (a.legStops.size > 1) " · ${a.legStops.size - 1} megálló" else "", size = 12f, color = pal.mutedForeground, maxLines = 1)
         }
-        // Bemondási mód: egy koppintással vált (Informatív → Normál → Navigáció)
-        Box(Modifier.height(36.dp).clip(RoundedCornerShape(18.dp)).background(pal.primary.copy(alpha = .16f)).press(onClick = onMode).padding(horizontal = 10.dp),
-            contentAlignment = Alignment.Center) { Txt(modeShort(mode), size = 12f, weight = 700, color = pal.primary, mono = true) }
-        IconBtn(if (voice) "volume-2" else "volume-x", "Hang", onVoice, size = 44.dp, iconSize = 20.dp, tint = if (voice) pal.foreground else pal.mutedForeground)
-        IconBtn("x", "Navigáció leállítása", onStop, size = 44.dp, iconSize = 20.dp, tint = pal.destructive)
+        // Bemondási mód: kompakt, fix szélességű gomb (INFO / NORM / NAVI) – egy koppintással vált
+        Box(Modifier.width(48.dp).height(32.dp).clip(RoundedCornerShape(16.dp)).background(pal.primary.copy(alpha = .16f)).press(onClick = onMode),
+            contentAlignment = Alignment.Center) { Txt(modeShort(mode), size = 10.5f, weight = 700, color = pal.primary, mono = true, maxLines = 1) }
+        IconBtn(if (voice) "volume-2" else "volume-x", "Hang", onVoice, size = 40.dp, iconSize = 19.dp, tint = if (voice) pal.foreground else pal.mutedForeground)
+        IconBtn("x", "Navigáció leállítása", onStop, size = 40.dp, iconSize = 19.dp, tint = pal.destructive)
     }
     }
 }
@@ -594,7 +595,10 @@ fun RouteStepsList(a: ActiveNav, onTouch: () -> Unit, maxHeight: androidx.compos
     }
 }
 
-fun modeShort(m: VoiceMode) = when (m) { VoiceMode.INFO -> "INFO"; VoiceMode.NORMAL -> "NORMÁL"; VoiceMode.NAV -> "NAVI" }
+fun modeShort(m: VoiceMode) = when (m) { VoiceMode.INFO -> "INFO"; VoiceMode.NORMAL -> "NORM"; VoiceMode.NAV -> "NAVI" }
+
+/** Tömör időtartam a navigációs sávhoz: „45 perc”, „1 ó 8 p”. */
+fun fmtDurationShort(s: Double): String { val min = Math.round(s / 60).toInt(); return if (min < 60) "$min perc" else "${min / 60} ó ${min % 60} p" }
 
 /** A bemondási mód választója (tervező, beállítások): Informatív / Normál / Navigáció. */
 @Composable
