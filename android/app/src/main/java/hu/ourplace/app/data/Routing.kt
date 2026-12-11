@@ -2,14 +2,14 @@
 // Routing.kt — Útvonaltervezés és helykeresés (hálózat)
 //
 // Útvonal: a FOSSGIS nyilvános Valhalla-szervere (ha nem érhető el: tartalékként a FOSSGIS OSRM-szervere) (OSM-adatok; autó, teherautó a méret/tömeg-korlátozásokkal,
-// gyalog, kerékpár; fizetős utak kerülése; alternatívák; magyar utasítások). Helykeresés: Photon (komoot, OSM).
+// gyalog, kerékpár; fizetős utak kerülése; alternatívák; magyar utasítások). Helykeresés: Photon (komoot, OSM), tartalékként Nominatim (OSM).
 // Mindkettő csak a felhasználó kérésére hív (tervezés, újratervezés, gépelés): a koordináták és a keresett szöveg
 // ehhez a két szolgáltatóhoz kerülnek. Nincs kulcs, nincs fiók.
 //
 // Részei:
 //   • fetchRoutes – útvonal(ak) lekérése
 //   • PlaceHit / searchPlaces – helykeresés gépelés közben (rövidítés-változatok, településre szűkítés, sorrend: Search.kt)
-//   • photon / findTown – egy Photon-lekérdezés, település felismerése
+//   • geocode / photon / nominatim / findTown – egy keresés (Photon, tartalék: Nominatim), település felismerése
 //   • resolveShortLink – rövid Google Maps-link kibontása (csak az átirányítást követi)
 // ══════════════════════════════════════════════════════════════════════════════
 
@@ -30,6 +30,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -39,6 +41,7 @@ import java.util.Optional
 
 private const val VALHALLA = "https://valhalla1.openstreetmap.de/route"
 private const val PHOTON = "https://photon.komoot.io/api/"
+private const val NOMINATIM = "https://nominatim.openstreetmap.org/search"
 private const val OSRM = "https://routing.openstreetmap.de"
 
 /**
@@ -116,22 +119,74 @@ private fun osrm(stops: List<LatLng>, o: RouteOptions, alternatives: Boolean): L
 data class PlaceHit(val title: String, val subtitle: String?, val lat: Double, val lng: Double)
 
 /** Helykeresés (Photon) a megadott pont közelébe súlyozva. */
+/** Rövid életű találat-gyorsítótár (gépelés / törlés közben ugyanarra a szövegre ne kérdezzünk újra). */
+private val searchCache = object : LinkedHashMap<String, List<PlaceHit>>(32, .75f, true) {
+    override fun removeEldestEntry(e: MutableMap.MutableEntry<String, List<PlaceHit>>?) = size > 40
+}
+/** Egyszerre legfeljebb 2 kérés a keresőszolgáltatóhoz (a sok párhuzamos kérést a Photon elutasíthatja). */
+private val geoSlots = kotlinx.coroutines.sync.Semaphore(2)
+
 suspend fun searchPlaces(q: String, near: LatLng?): List<PlaceHit> = withContext(Dispatchers.IO) {
-    val variants = queryVariants(q)
+    val key = norm(q) + (near?.let { String.format(Locale.US, "@%.2f,%.2f", it.lat, it.lng) } ?: "")
+    synchronized(searchCache) { searchCache[key] }?.let { return@withContext it }
+    val variants = queryVariants(q).take(2)
     // 1) Település a keresés elején / végén (pl. „várpalota magyar honvédség”): ha valódi település, a maradékot ott keressük
     val town = async {
-        townCandidates(q).map { c -> async { runCatching { findTown(c.town) }.getOrNull()?.let { c to it } } }.awaitAll().firstOrNull { it != null }
+        townCandidates(q).filter { ' ' !in it.town }.map { c -> async { runCatching { findTown(c.town) }.getOrNull()?.let { c to it } } }
+            .awaitAll().firstOrNull { it != null }
     }
-    // 2) Az eredeti és a rövidítéses változatok, a saját helyzet közelében előnyben
-    val general = variants.map { v -> async { runCatching { photon(v, near, 8) } } }
+    // 2) Az eredeti és a rövidítéses változat, a saját helyzet közelében előnyben
+    val general = variants.map { v -> async { runCatching { geocode(v, near, 8) } } }
     val t = town.await()
-    val local = t?.let { (split, at) -> queryVariants(split.rest).map { v -> async { runCatching { photon(v, at, 8, local = true) } } } }.orEmpty()
+    val local = t?.let { (split, at) -> queryVariants(split.rest).take(2).map { v -> async { runCatching { geocode(v, at, 8, local = true) } } } }.orEmpty()
     val results = (local + general).awaitAll()
-    // Ha minden kérés elbukott, a hibát jelezzük (különben üres lista = nincs találat)
-    if (results.all { it.isFailure }) results.first().getOrThrow()
+    // Ha minden kérés elbukott: barátságos hibaüzenet (a nyers hálózati hiba nem jut a felületre)
+    if (results.all { it.isFailure }) error("A helykereső most nem érhető el. Próbáld újra pár másodperc múlva.")
     val hits = results.flatMap { it.getOrDefault(emptyList()) }.distinctBy { "${norm(it.title)}|${norm(it.subtitle ?: "")}" }
     val allVariants = (variants + (t?.first?.rest?.let { queryVariants(it) } ?: emptyList())).distinct()
-    rankHits(hits, allVariants, t?.second, { it.title }, { it.subtitle }, { LatLng(it.lat, it.lng) }).take(10)
+    val ranked = rankHits(hits, allVariants, t?.second, { it.title }, { it.subtitle }, { LatLng(it.lat, it.lng) }).take(10)
+    if (results.none { it.isFailure }) synchronized(searchCache) { searchCache[key] = ranked }
+    ranked
+}
+
+/**
+ * Egy keresés: Photon (egy újrapróbálással); ha nem érhető el, tartalékként a Nominatim (OSM). Ugyanazok az OSM-adatok,
+ * kulcs és fiók nélkül. A Nominatim szabálya szerint legfeljebb 1 kérés / mp.
+ */
+private suspend fun geocode(q: String, near: LatLng?, limit: Int, local: Boolean = false): List<PlaceHit> = geoSlots.withPermit {
+    runCatching { photon(q, near, limit, local) }.recoverCatching { kotlinx.coroutines.delay(400); photon(q, near, limit, local) }
+        .getOrElse { nominatim(q, near, limit, local) }
+}
+
+private val nominatimLock = kotlinx.coroutines.sync.Mutex()
+private var nominatimAt = 0L
+private suspend fun nominatim(q: String, near: LatLng?, limit: Int, local: Boolean): List<PlaceHit> = nominatimLock.withLock {
+    val wait = 1100 - (System.currentTimeMillis() - nominatimAt)
+    if (wait > 0) kotlinx.coroutines.delay(wait)
+    nominatimAt = System.currentTimeMillis()
+    val params = buildList {
+        add("q" to q); add("format" to "jsonv2"); add("limit" to "$limit"); add("addressdetails" to "1"); add("accept-language" to "hu")
+        if (near != null) {
+            val d = if (local) .15 else 1.5    // a település körül szűk, egyébként tág előnyben részesített terület (nem szűrés)
+            add("viewbox" to String.format(Locale.US, "%.4f,%.4f,%.4f,%.4f", near.lng - d, near.lat + d, near.lng + d, near.lat - d))
+        }
+    }.joinToString("&") { "${it.first}=${URLEncoder.encode(it.second, "UTF-8")}" }
+    val c = URL("$NOMINATIM?$params").openConnection() as HttpURLConnection
+    c.setRequestProperty("User-Agent", USER_AGENT); c.connectTimeout = 8000; c.readTimeout = 8000
+    try {
+        if (c.responseCode != 200) error("A helykereső most nem érhető el.")
+        val arr = org.json.JSONArray(c.inputStream.bufferedReader().readText())
+        (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            val a = o.optJSONObject("address") ?: JSONObject()
+            fun s(k: String) = a.optString(k).trim().takeIf { it.isNotEmpty() }
+            val street = listOfNotNull(s("road"), s("house_number")).joinToString(" ").ifEmpty { null }
+            val place = s("city") ?: s("town") ?: s("village") ?: s("county")
+            val title = o.optString("name").trim().ifEmpty { null } ?: street ?: place ?: return@mapNotNull null
+            val sub = listOfNotNull(street.takeIf { it != title }, place.takeIf { it != title }).joinToString(", ").ifEmpty { null }
+            PlaceHit(title, sub, o.optString("lat").toDoubleOrNull() ?: return@mapNotNull null, o.optString("lon").toDoubleOrNull() ?: return@mapNotNull null)
+        }
+    } finally { c.disconnect() }
 }
 
 /** Egy Photon-lekérdezés. [local]: erős helyhez kötés (a megnevezett település körül), a fontosság kevésbé számít. */
@@ -164,10 +219,10 @@ private fun photon(q: String, near: LatLng?, limit: Int, local: Boolean = false,
 
 /** A szó valódi település-e (pontos névegyezés, ékezet-függetlenül); ha igen, a középpontja. Gyorsítótárazva: gépelés közben ne kérdezzük újra. */
 private val townCache = java.util.concurrent.ConcurrentHashMap<String, Optional<LatLng>>()
-private fun findTown(word: String): LatLng? {
+private suspend fun findTown(word: String): LatLng? {
     val key = norm(word)
     townCache[key]?.let { return it.orElse(null) }
-    val hit = photon(word, null, 3, placeOnly = true).firstOrNull { norm(it.title) == key }?.let { LatLng(it.lat, it.lng) }
+    val hit = geoSlots.withPermit { photon(word, null, 3, placeOnly = true) }.firstOrNull { norm(it.title) == key }?.let { LatLng(it.lat, it.lng) }
     if (townCache.size > 200) townCache.clear()
     townCache[key] = Optional.ofNullable(hit)
     return hit
