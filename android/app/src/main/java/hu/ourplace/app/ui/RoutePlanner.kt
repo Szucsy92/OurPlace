@@ -664,6 +664,14 @@ fun NavSettingsPanel(onBack: () -> Unit) {
                 }
                 PPSwitch(prefs.resumeNav, { on -> g.updatePrefs { it.copy(resumeNav = on) } })
             }
+            Row(Modifier.fillMaxWidth().glassInset(16.dp).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Txt("Zárképernyő felett is", size = 14f, weight = 600)
+                    Txt("Ha az app előtérben volt, a bekapcsoló gombra a zár feloldása nélkül is látszik. Navigáció közben mindig így működik; ez a navigáción kívülre is kiterjeszti. Ilyenkor a telefonod feloldás nélkül is mutatja a térképet.",
+                        size = 12f, color = pal.mutedForeground, lineHeight = 16f)
+                }
+                PPSwitch(prefs.overLock, { on -> g.updatePrefs { it.copy(overLock = on) } })
+            }
             Txt("Bemondási mód", size = 13f, weight = 600, modifier = Modifier.padding(start = 4.dp))
             VoiceModePicker(VoiceMode.of(prefs.voiceMode)) { m -> g.updatePrefs { it.copy(voiceMode = m.key) } }
             Txt("Alapértelmezett jármű", size = 13f, weight = 600, modifier = Modifier.padding(start = 4.dp))

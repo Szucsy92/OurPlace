@@ -100,6 +100,9 @@ class Navigator(
     val cues = MutableSharedFlow<NavCue>(extraBufferCapacity = 8)
     /** Az állandó értesítés szövege navigáció közben (a következő manőver); null, ha nem navigálunk. */
     val notifText = MutableStateFlow<String?>(null)
+    /** Az értesítés (és a zárképernyő / AOD) tartalma: piktogram, táv + teendő, részletek; [alert] nő, ha bemondás volt. */
+    val navNotif = MutableStateFlow<NavNotif?>(null)
+    private var alertSeq = 0
 
     // ───────── Kedvenc helyek, parkoló, előzmények ─────────
     private val _favs = MutableStateFlow(store.loadFavorites())
@@ -191,7 +194,7 @@ class Navigator(
         watch?.cancel(); watch = null
         resumeJob?.cancel()
         if (_active.value == null) return
-        _active.value = null; notifText.value = null
+        _active.value = null; notifText.value = null; navNotif.value = null
         engine.setNavigating(false)
         voice.stop()
         peers().sendNav(null)
@@ -231,6 +234,7 @@ class Navigator(
                 _active.value = a.copy(progress = pr, arrived = true, offRoute = false)
                 val msg = "Megérkeztél" + (leg?.let { ": ${it.name}" } ?: "")
                 say("Megérkezett az úti célhoz."); cues.tryEmit(NavCue("flag", msg)); notifText.value = msg
+                navNotif.value = NavNotif("Megérkeztél", leg?.name, "flag", 0, ++alertSeq)
                 peers().sendNav(null)
                 scope.launch { delay(8000); if (_active.value?.arrived == true) stop(silent = true) }
                 return
@@ -252,7 +256,12 @@ class Navigator(
             val bucket = when { pr.distToNext > 2000 -> (pr.distToNext / 1000).toInt() * 1000; pr.distToNext > 500 -> (pr.distToNext / 250).toInt() * 250; else -> (pr.distToNext / 50).toInt() * 50 }
             val key = "$ni/$bucket"
             // Az értesítésben is a rövid táblaszöveg (nem a tervező hosszú mondata)
-            if (key != lastNotifKey) { lastNotifKey = key; notifText.value = "${fmtDist(pr.distToNext)} · ${bannerText(m, r.maneuvers.getOrNull(ni - 1)).first}" }
+            if (key != lastNotifKey) {
+                lastNotifKey = key
+                val (main, sub) = bannerText(m, r.maneuvers.getOrNull(ni - 1))
+                notifText.value = "${fmtDist(pr.distToNext)} · $main"
+                navNotif.value = NavNotif("${fmtDist(pr.distToNext)} · $main", sub, maneuverIcon(m.type), if (m.type == 26) m.exitCount else 0, navNotif.value?.alert ?: alertSeq)
+            }
         }
         if (now - lastPeerSend > 60_000) sendPeers(false)
     }
@@ -284,6 +293,11 @@ class Navigator(
         val prevT = r.maneuvers.getOrNull(ti - 1)                    // az út, amelyről a manőver letér (kijárat felismeréséhez)
         val st = nextStage(dist, v, fast, slow, spoken, mode) ?: return
         spoken.add(st)
+        // Manőver-bemondás (3 km, 1 km, rövid táv, ott): az értesítés is jelez – zárt képernyőn / AOD-n felvillan a piktogrammal
+        if (st != Stage.CONTINUE) {
+            val (main, sub) = bannerText(tm, prevT)
+            navNotif.value = NavNotif("${fmtDist(dist)} · $main", sub, maneuverIcon(tm.type), if (tm.type == 26) tm.exitCount else 0, ++alertSeq)
+        }
         when (st) {
             Stage.CONTINUE -> {
                 // Közeli manőver (a „pár száz méter” ablakon belül): nincs „haladjon tovább …, majd …” – a táv szerinti
@@ -398,3 +412,6 @@ class Navigator(
 
     fun shutdown() { stop(silent = true); voice.shutdown(); scope.cancel() }
 }
+
+/** A navigációs értesítés tartalma (egyetlen, folyamatosan frissülő értesítés). */
+data class NavNotif(val title: String, val text: String?, val icon: String, val exit: Int, val alert: Int)

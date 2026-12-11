@@ -202,6 +202,8 @@ class SharingEngine(
     val filterLog = ArrayDeque<String>()
     fun setPermissionGranted(g: Boolean) { granted = g; evaluate() }
     fun setVisible(v: Boolean) { visible = v; evaluate() }
+    /** Az app előtérben látszik-e (az értesítés ilyenkor nem jelez külön). */
+    val isVisible get() = visible
     fun setManualTransport(m: TransportMode?) {
         transportState = updateTransport(transportState, _state.value.speed, System.currentTimeMillis(), m)
         _state.update { it.copy(manualTransport = m, transport = transportState.mode) }

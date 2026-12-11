@@ -71,7 +71,7 @@ class SharingService : Service() {
             if (intent.getBooleanExtra(EXTRA_EXIT, false)) graph.exitRequests.tryEmit(Unit)
             stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(); return START_NOT_STICKY
         }
-        val n = notification(this, graph.navigator.notifText.value, graph.engine.state.value.sharing)
+        val n = notification(this, graph.navigator.notifText.value, graph.engine.state.value.sharing, graph.navigator.navNotif.value)
         if (Build.VERSION.SDK_INT >= 29) startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION) else startForeground(NOTIF_ID, n)
         if (intent?.action == ACTION_PULSE) {
             // Ébresztés mélyalvásból: rövid ideig ébren (P2P újraépül, „itt vagyok” kimegy, néző esetén pontos módra vált)
@@ -93,19 +93,59 @@ class SharingService : Service() {
         const val CHANNEL = "sharing"; const val NOTIF_ID = 7; const val ACTION_STOP = "hu.ourplace.STOP"; const val EXTRA_EXIT = "exit"; const val ACTION_PULSE = "hu.ourplace.PULSE"
 
         /** Az állandó értesítés: navigáció közben a következő manőver (távolság + utasítás), különben a megosztás ténye. */
-        fun notification(ctx: Context, nav: String?, sharing: Boolean): android.app.Notification {
+        const val CHANNEL_TURN = "nav_turn"
+
+        /**
+         * Az egyetlen, folyamatosan frissülő értesítés. Navigáció közben: a manőver piktogramja (nagy ikon: irány, körforgalomnál
+         * a kijárat száma; kis ikon: az irány nyila az állapotsoron), „táv · teendő” és a részletek. Zárképernyőn teljes tartalommal
+         * látszik. [alert]: manőver-bemondás – ilyenkor (ha az app nincs előtérben) a „Navigáció – manőverek” csatornán, hang és
+         * rezgés nélkül jelez, így a zárképernyő / Always On Display felvillan vele. Android 16+: „élő értesítésként” kiemelést kér.
+         */
+        fun notification(ctx: Context, nav: String?, sharing: Boolean, nn: hu.ourplace.app.location.NavNotif? = null, alert: Boolean = false): android.app.Notification {
             val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             nm.createNotificationChannel(NotificationChannel(CHANNEL, "Helymegosztás és navigáció", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) })
+            nm.createNotificationChannel(NotificationChannel(CHANNEL_TURN, "Navigáció – manőverek", NotificationManager.IMPORTANCE_HIGH).apply {
+                setShowBadge(false); setSound(null, null); enableVibration(false); lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+                description = "Kanyar, kijárat, körforgalom előtt felvillan a zárképernyőn / Always On Display-en (hang nélkül; a bemondás a hangszóróból szól)."
+            })
             val open = PendingIntent.getActivity(ctx, 0, Intent(ctx, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
             fun action(label: String, exit: Boolean) = NotificationCompat.Action.Builder(0, label, PendingIntent.getService(ctx, if (exit) 2 else 1,
                 Intent(ctx, SharingService::class.java).setAction(ACTION_STOP).putExtra(EXTRA_EXIT, exit), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)).build()
-            return NotificationCompat.Builder(ctx, CHANNEL).setSmallIcon(R.drawable.ic_stat)
-                .setContentTitle(if (nav != null) "OurPlace · navigáció" else "OurPlace")
-                .setContentText(nav ?: if (sharing) "A helyzeted meg van osztva a szobáiddal" else "Helymeghatározás")
-                .setOngoing(true).setOnlyAlertOnce(true).setShowWhen(false)
-                .setCategory(if (nav != null) NotificationCompat.CATEGORY_NAVIGATION else NotificationCompat.CATEGORY_SERVICE).setContentIntent(open)
+            val iconId = nn?.let { ctx.resources.getIdentifier("ic_" + it.icon.replace('-', '_'), "drawable", ctx.packageName) }?.takeIf { it != 0 } ?: R.drawable.ic_stat
+            val b = NotificationCompat.Builder(ctx, if (alert && nn != null) CHANNEL_TURN else CHANNEL).setSmallIcon(iconId)
+                .setContentTitle(nn?.title ?: if (nav != null) "OurPlace · navigáció" else "OurPlace")
+                .setContentText(nn?.text ?: nav ?: if (sharing) "A helyzeted meg van osztva a szobáiddal" else "Helymeghatározás")
+                .setOngoing(true).setOnlyAlertOnce(!alert).setShowWhen(false).setSilent(!alert)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setCategory(if (nav != null || nn != null) NotificationCompat.CATEGORY_NAVIGATION else NotificationCompat.CATEGORY_SERVICE).setContentIntent(open)
                 .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-                .addAction(action("Leállítás", false)).addAction(action("Kilépés", true)).build()
+                .addAction(action("Leállítás", false)).addAction(action("Kilépés", true))
+            if (nn != null) {
+                b.setLargeIcon(pictogram(ctx, iconId, nn.exit)).setPriority(if (alert) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_LOW)
+                // Android 16+ „élő értesítés” (állapotsor-chip, zárképernyő teteje); régebbi rendszeren hatástalan
+                b.addExtras(android.os.Bundle().apply { putBoolean("android.requestPromotedOngoing", true) })
+            }
+            return b.build()
+        }
+
+        /** A manőver piktogramja: zöld lekerekített négyzet, benne az irány; körforgalomnál gyűrű a kijárat számával. */
+        private fun pictogram(ctx: Context, iconId: Int, exit: Int): android.graphics.Bitmap {
+            val px = (64 * ctx.resources.displayMetrics.density).toInt().coerceAtLeast(96)
+            val bmp = android.graphics.Bitmap.createBitmap(px, px, android.graphics.Bitmap.Config.ARGB_8888)
+            val c = android.graphics.Canvas(bmp)
+            val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+            p.color = 0xFF6EDC82.toInt(); c.drawRoundRect(0f, 0f, px.toFloat(), px.toFloat(), px * .28f, px * .28f, p)
+            val ink = 0xFF0B1410.toInt()
+            if (exit > 0) {
+                p.style = android.graphics.Paint.Style.STROKE; p.strokeWidth = px * .07f; p.color = ink
+                c.drawCircle(px / 2f, px / 2f, px * .32f, p)
+                p.style = android.graphics.Paint.Style.FILL; p.textAlign = android.graphics.Paint.Align.CENTER; p.textSize = px * .36f
+                p.typeface = android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD)
+                c.drawText("$exit", px / 2f, px / 2f - (p.descent() + p.ascent()) / 2f, p)
+            } else androidx.core.content.ContextCompat.getDrawable(ctx, iconId)?.mutate()?.let { d ->
+                d.setTint(ink); val m = (px * .2f).toInt(); d.setBounds(m, m, px - m, px - m); d.draw(c)
+            }
+            return bmp
         }
     }
 }

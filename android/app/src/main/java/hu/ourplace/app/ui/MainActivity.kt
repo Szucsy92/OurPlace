@@ -93,6 +93,15 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
         )
         if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
+        // Amíg az app előtérben van, a képernyő nem alszik el magától (a bekapcsoló gombbal lehet lezárni)
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // Zárképernyő felett: navigáció közben mindig, egyébként a beállítás szerint. Csak akkor látszik a zár felett, ha
+        // lezáráskor az app volt előtérben; ha közben elhagytad (kezdőképernyő), a szokásos zárképernyő jön.
+        lifecycleScope.launch {
+            kotlinx.coroutines.flow.combine(graph.navigator.active, graph.prefs) { a, p -> a != null || p.overLock }.collect { on ->
+                if (Build.VERSION.SDK_INT >= 27) setShowWhenLocked(on) else legacyShowWhenLocked(on)
+            }
+        }
         handleIntent(intent)
         ProcessLifecycleOwner.get().lifecycle.addObserver(appVisible)
         lifecycleScope.launch { graph.exitRequests.collect { finishAndRemoveTask() } }
@@ -132,6 +141,12 @@ class MainActivity : ComponentActivity() {
      * Meghívó link (…#szoba=…), ACTION_SEND-ből érkező kód, vagy megosztott hely: Google Maps / Waze link, koordináta,
      * geo: URI – ez utóbbiak az útvonaltervezőbe kerülnek úticélként.
      */
+    @Suppress("DEPRECATION")
+    private fun legacyShowWhenLocked(on: Boolean) {
+        val f = android.view.WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
+        if (on) window.addFlags(f) else window.clearFlags(f)
+    }
+
     private fun handleIntent(i: Intent?) {
         val data = i?.dataString ?: i?.getStringExtra(Intent.EXTRA_TEXT) ?: return
         // OpenStreetMap-bejelentkezés visszatérése (fejlesztői fül)

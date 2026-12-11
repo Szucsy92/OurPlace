@@ -147,10 +147,14 @@ class AppGraph(val app: Application) {
         }
         // Az állandó értesítés szövege: navigáció közben a következő manőver
         scope.launch {
-            combine(navigator.notifText, engine.state.map { it.sharing }.distinctUntilChanged()) { t, s -> t to s }.collect { (t, s) ->
+            var lastAlert = -1
+            combine(navigator.notifText, navigator.navNotif, engine.state.map { it.sharing }.distinctUntilChanged()) { t, n, s -> Triple(t, n, s) }.collect { (t, n, s) ->
                 if (!s && navigator.active.value == null) return@collect
+                // Manőver-bemondásnál jelez (zárképernyő / AOD felvillan) – de csak ha az app nincs előtérben
+                val alert = n != null && n.alert != lastAlert && lastAlert != -1 && !engine.isVisible
+                lastAlert = n?.alert ?: lastAlert
                 val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                runCatching { nm.notify(SharingService.NOTIF_ID, SharingService.notification(app, t, s)) }
+                runCatching { nm.notify(SharingService.NOTIF_ID, SharingService.notification(app, t, s, n, alert)) }
             }
         }
         // Újraindított folyamat: ha a megosztás be volt kapcsolva és a helyengedély megvan, folytatjuk; különben kikapcsoljuk (ne maradjon „be” állapot működés nélkül)
