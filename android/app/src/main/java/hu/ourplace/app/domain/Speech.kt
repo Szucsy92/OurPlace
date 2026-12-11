@@ -64,8 +64,19 @@ fun toward(name: String): String = "${article(name)} ${name.trim()} felé"
 
 private fun target(m: Maneuver): String? = m.streetName ?: m.ref
 
-/** Mit kell tenni ennél a manővernél (táv nélkül, kisbetűvel kezdve). */
-fun actionPhrase(m: Maneuver): String {
+/**
+ * Bemondási mód: INFO – nevekkel, irányokkal (utca, útszám, kijárat száma, település); NORMAL (alap) – a nevet csak
+ * a továbbhaladásnál, egyszer mondja, a manővereknél csak az irányt; NAV – csak az irány és a táv (3 km, 1 km, ott).
+ */
+enum class VoiceMode(val key: String, val label: String) {
+    INFO("info", "Informatív"), NORMAL("normal", "Normál"), NAV("nav", "Navigáció");
+    fun next() = entries[(ordinal + 1) % entries.size]
+    companion object { fun of(k: String?) = entries.firstOrNull { it.key == k } ?: NORMAL }
+}
+
+/** Mit kell tenni ennél a manővernél (táv nélkül, kisbetűvel kezdve). `names`: utca / útszám / kijárat / település is (informatív mód). */
+fun actionPhrase(m: Maneuver, names: Boolean = true): String {
+    if (!names) return bareAction(m)
     val t = target(m)
     val to = t?.let { " ${toward(it)}" } ?: ""
     return when (m.type) {
@@ -90,14 +101,30 @@ fun actionPhrase(m: Maneuver): String {
     }
 }
 
+/** Csak az irány, nevek nélkül: „forduljon jobbra”, „hajtson le a jobb oldali kijáraton”, „a körforgalomból a 2. kijáraton hajtson ki”. */
+private fun bareAction(m: Maneuver): String = when (m.type) {
+    4, 5, 6 -> when (m.type) { 5 -> "megérkezik, az úti cél jobb oldalon lesz"; 6 -> "megérkezik, az úti cél bal oldalon lesz"; else -> "megérkezik az úti célhoz" }
+    9, 23 -> "tartson jobbra"; 10 -> "forduljon jobbra"; 11 -> "forduljon élesen jobbra"
+    16, 24 -> "tartson balra"; 15 -> "forduljon balra"; 14 -> "forduljon élesen balra"
+    12, 13 -> "forduljon vissza"
+    17 -> "hajtson fel a felhajtóra"; 18 -> "hajtson fel jobbra a felhajtóra"; 19 -> "hajtson fel balra a felhajtóra"
+    20 -> "hajtson le a jobb oldali kijáraton"; 21 -> "hajtson le a bal oldali kijáraton"
+    22 -> "haladjon egyenesen"
+    25, 37, 38 -> "csatlakozzon a forgalomhoz"
+    26 -> if (m.exitCount > 0) "a körforgalomból a ${m.exitCount}. kijáraton hajtson ki" else "hajtson be a körforgalomba"
+    27 -> "hajtson ki a körforgalomból"
+    28 -> "hajtson fel a kompra"; 29 -> "hajtson le a kompról"
+    else -> "haladjon tovább"
+}
+
 fun cap(s: String) = s.replaceFirstChar { it.uppercase() }
 
 /** „Haladjon tovább a Csillagfény utcán 2 kilométert, majd forduljon jobbra a Fő utca felé.” */
-fun continuePhrase(current: Maneuver?, distM: Double, next: Maneuver): String {
-    val on = current?.let { c -> (c.streetName ?: c.ref)?.let { onRoad(it) } }
+fun continuePhrase(current: Maneuver?, distM: Double, next: Maneuver, sayRoad: Boolean = true, names: Boolean = true): String {
+    val on = if (!sayRoad) (if (distM >= 950) "egyenesen" else null) else current?.let { c -> (c.streetName ?: c.ref)?.let { onRoad(it) } }
     val how = if (distM >= 950) "${kmWords(distM)}t" else null           // „2 kilométert”
     val head = listOfNotNull("Haladjon tovább", on, how).joinToString(" ")
-    val then = if (distM < 950) "majd ${spokenDist(distM)} ${actionPhrase(next)}" else "majd ${actionPhrase(next)}"
+    val then = if (distM < 950) "majd ${spokenDist(distM)} ${actionPhrase(next, names)}" else "majd ${actionPhrase(next, names)}"
     return "$head, $then."
 }
 
@@ -114,15 +141,16 @@ enum class Stage { CONTINUE, KM3, KM1, SHORT, NOW }
  * A következő bemondás (ha esedékes). `done`: a már elhangzott szakaszok ennél a manővernél. `fast`: gyors úton
  * vagyunk (3 és 1 km-es előre jelzés), `slow`: gyalog / kerékpár.
  */
-fun nextStage(dist: Double, speedMs: Double, fast: Boolean, slow: Boolean, done: Set<Stage>): Stage? {
+fun nextStage(dist: Double, speedMs: Double, fast: Boolean, slow: Boolean, done: Set<Stage>, mode: VoiceMode = VoiceMode.NORMAL): Stage? {
     val now = if (slow) 18.0 else maxOf(30.0, speedMs * 4)
     val short = if (slow) 90.0 else maxOf(220.0, speedMs * 13)
+    // Széles ablakok: zsebben ritkább / pontatlanabb fixnél se maradjon ki (egyszer, a határ átlépése után bármikor)
     return when {
         dist <= now -> Stage.NOW.takeIf { it !in done }
-        Stage.CONTINUE !in done -> Stage.CONTINUE
-        !slow && fast && dist in 2000.0..3100.0 && Stage.KM3 !in done -> Stage.KM3
-        !slow && dist in 650.0..1100.0 && Stage.KM1 !in done && (fast || speedMs > 11) -> Stage.KM1
-        dist <= short && dist > now * 1.8 && Stage.SHORT !in done -> Stage.SHORT
+        Stage.CONTINUE !in done && mode != VoiceMode.NAV -> Stage.CONTINUE
+        !slow && fast && dist in 1250.0..3150.0 && Stage.KM3 !in done -> Stage.KM3
+        !slow && dist in maxOf(short, 380.0)..1150.0 && Stage.KM1 !in done && (fast || speedMs > 11) -> Stage.KM1
+        dist <= short && dist > now * 1.8 && Stage.SHORT !in done && Stage.KM1 !in done -> Stage.SHORT
         else -> null
     }
 }

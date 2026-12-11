@@ -264,6 +264,9 @@ fun RoutePlannerSheet(people: List<PersonTarget>, compact: Boolean, onCompact: (
                 // ── Jármű és beállítások ──
                 Segmented(Vehicle.entries, vehicle, { it.label }, { v -> g.updatePrefs { it.copy(vehicle = v.key) }; nav.replan() })
                 Spacer(Modifier.height(8.dp))
+                Txt("Bemondás", size = 12f, weight = 600, color = pal.mutedForeground, modifier = Modifier.padding(start = 4.dp, bottom = 4.dp))
+                VoiceModePicker(VoiceMode.of(prefs.voiceMode)) { m -> g.updatePrefs { it.copy(voiceMode = m.key) } }
+                Spacer(Modifier.height(8.dp))
                 if (vehicle == Vehicle.CAR || vehicle == Vehicle.TRUCK) Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Txt("Fizetős utak kerülése", Modifier.weight(1f), size = 13f)
                     PPSwitch(prefs.avoidTolls, { on -> g.updatePrefs { it.copy(avoidTolls = on) }; nav.replan() })
@@ -501,7 +504,7 @@ fun NavBanner(a: ActiveNav, modifier: Modifier = Modifier) {
 
 // ───────── Navigáció: érkezés és vezérlők (lent) ─────────
 @Composable
-fun NavBar(a: ActiveNav, voice: Boolean, onVoice: () -> Unit, onOverview: () -> Unit, onStop: () -> Unit, modifier: Modifier = Modifier) {
+fun NavBar(a: ActiveNav, voice: Boolean, onVoice: () -> Unit, mode: VoiceMode, onMode: () -> Unit, onOverview: () -> Unit, onStop: () -> Unit, modifier: Modifier = Modifier) {
     val pr = a.progress
     val remS = pr?.remainingS ?: a.route.timeS; val remM = pr?.remainingM ?: a.route.lengthM
     Row(modifier.height(56.dp).glass(shape = RoundedCornerShape(28.dp)).padding(start = 18.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -509,8 +512,26 @@ fun NavBar(a: ActiveNav, voice: Boolean, onVoice: () -> Unit, onOverview: () -> 
             Txt(clock(System.currentTimeMillis() + (remS * 1000).toLong()), size = 18f, weight = 700, mono = true, color = pal.primary, lineHeight = 22f)
             Txt("${fmtDuration(remS)} · ${fmtDist(remM)}" + if (a.legStops.size > 1) " · ${a.legStops.size - 1} megálló" else "", size = 12f, color = pal.mutedForeground, maxLines = 1)
         }
+        // Bemondási mód: egy koppintással vált (Informatív → Normál → Navigáció)
+        Box(Modifier.height(36.dp).clip(RoundedCornerShape(18.dp)).background(pal.primary.copy(alpha = .16f)).press(onClick = onMode).padding(horizontal = 10.dp),
+            contentAlignment = Alignment.Center) { Txt(modeShort(mode), size = 12f, weight = 700, color = pal.primary, mono = true) }
         IconBtn(if (voice) "volume-2" else "volume-x", "Hang", onVoice, size = 44.dp, iconSize = 20.dp, tint = if (voice) pal.foreground else pal.mutedForeground)
         IconBtn("x", "Navigáció leállítása", onStop, size = 44.dp, iconSize = 20.dp, tint = pal.destructive)
+    }
+}
+
+fun modeShort(m: VoiceMode) = when (m) { VoiceMode.INFO -> "INFO"; VoiceMode.NORMAL -> "NORMÁL"; VoiceMode.NAV -> "NAVI" }
+
+/** A bemondási mód választója (tervező, beállítások): Informatív / Normál / Navigáció. */
+@Composable
+fun VoiceModePicker(mode: VoiceMode, onPick: (VoiceMode) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Segmented(VoiceMode.entries, mode, { it.label }, onPick)
+        Txt(when (mode) {
+            VoiceMode.INFO -> "Utcák, útszámok, kijárat száma és település is."
+            VoiceMode.NORMAL -> "Az út nevét egyszer mondja, utána csak az irányt és a távot."
+            VoiceMode.NAV -> "Csak az irány: 3 km-nél, 1 km-nél és ott."
+        }, size = 11f, color = pal.mutedForeground, modifier = Modifier.padding(start = 4.dp))
     }
 }
 
@@ -529,6 +550,8 @@ fun NavSettingsPanel(onBack: () -> Unit) {
                 }
                 PPSwitch(prefs.navVoice, { on -> g.updatePrefs { it.copy(navVoice = on) } })
             }
+            Txt("Bemondási mód", size = 13f, weight = 600, modifier = Modifier.padding(start = 4.dp))
+            VoiceModePicker(VoiceMode.of(prefs.voiceMode)) { m -> g.updatePrefs { it.copy(voiceMode = m.key) } }
             Txt("Alapértelmezett jármű", size = 13f, weight = 600, modifier = Modifier.padding(start = 4.dp))
             Segmented(Vehicle.entries, Vehicle.of(prefs.vehicle), { it.label }, { v -> g.updatePrefs { it.copy(vehicle = v.key) } })
             Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {

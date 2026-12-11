@@ -169,6 +169,7 @@ class Navigator(
     private var hint: Int? = null
     /** A bemondás melyik manőverhez tart, és ott mely szakaszok hangzottak már el (Speech.kt: Stage). */
     private var speechFor = -1; private val spoken = mutableSetOf<Stage>(); private var preset = -1
+    private var lastRoadSaid: String? = null
     private var offSince = 0L; private var lastReroute = 0L; private var lastPeerSend = 0L
     private var lastNotifKey = ""
 
@@ -177,7 +178,7 @@ class Navigator(
         val veh = options().vehicle
         _active.value = ActiveNav(r, p.stops, veh)
         recordStops(p.stops)
-        hint = null; speechFor = -1; spoken.clear(); preset = -1; offSince = 0; lastReroute = 0; lastPeerSend = 0; lastNotifKey = ""
+        hint = null; speechFor = -1; spoken.clear(); preset = -1; lastRoadSaid = null; offSince = 0; lastReroute = 0; lastPeerSend = 0; lastNotifKey = ""
         engine.setNavigating(true)
         if (prefs.value.navVoice) voice.warm()
         // az első bemondás („Haladjon tovább a … utcán, majd …”) az első helyzettel jön
@@ -209,10 +210,10 @@ class Navigator(
         if (snap.off > limit) {
             if (offSince == 0L) offSince = now
             _active.value = a.copy(offRoute = true)
-            if (now - offSince > 6000 && now - lastReroute > 12_000) reroute(p)
-            return
-        }
-        offSince = 0
+            if (now - offSince > 6000 && now - lastReroute > 12_000) { reroute(p); return }
+            // Zsebben a pontatlanabb fix könnyen „letérésnek” látszik: közeli eltérésnél a bemondások nem maradnak ki
+            if (snap.off > 150) return
+        } else offSince = 0
         val pr = progressOn(r, snap)
         // ── Megérkezés megállóhoz / úticélhoz ──
         // A még hátralévő megállók az útvonal utolsó szakaszai: az aktuális szakasz indexe ebből adódik
@@ -240,7 +241,7 @@ class Navigator(
                 return
             }
         }
-        _active.value = a.copy(progress = pr, offRoute = false)
+        _active.value = a.copy(progress = pr, offRoute = snap.off > limit)
         // ── Bemondások: „Haladjon tovább …, majd …”, előre jelzés (3 km / 1 km / pár száz méter), a manőver pontján rövid felszólítás ──
         val ni = pr.next
         if (ni != null) {
@@ -276,27 +277,33 @@ class Navigator(
         val cur = r.maneuvers.getOrNull(ni - 1)
         val fast = v > 19 || (cur?.ref?.startsWith("M") == true)
         val arrive = tm.type in 4..6
-        val st = nextStage(dist, v, fast, slow, spoken) ?: return
+        val mode = VoiceMode.of(prefs.value.voiceMode)
+        val names = mode == VoiceMode.INFO
+        val st = nextStage(dist, v, fast, slow, spoken, mode) ?: return
         spoken.add(st)
         when (st) {
             Stage.CONTINUE -> {
                 val nowM = if (slow) 18.0 else maxOf(30.0, v * 4)
                 if (dist < nowM * 2.2) return                                // rögtön jön a manőver: a „most” bemondás elég
-                say(continuePhrase(cur, dist, tm))
+                // Normál módban az út nevét csak akkor mondjuk, ha még nem hangzott el (egyszer); informatívban mindig
+                val road = cur?.let { it.streetName ?: it.ref }
+                val sayRoad = names || (road != null && road != lastRoadSaid)
+                if (sayRoad && road != null) lastRoadSaid = road
+                say(continuePhrase(cur, dist, tm, sayRoad, names))
                 // a mondat már tartalmazta a távot: a közeli előre jelzéseket nem ismételjük
                 if (dist < 950) { spoken.add(Stage.SHORT); spoken.add(Stage.KM1); spoken.add(Stage.KM3) }
                 else if (dist < 3200) { spoken.add(Stage.KM3); if (dist < 1150) spoken.add(Stage.KM1) }
             }
-            Stage.KM3 -> say("3 kilométer múlva ${actionPhrase(tm)}.")
-            Stage.KM1 -> say("1 kilométer múlva ${actionPhrase(tm)}.")
-            Stage.SHORT -> say("${spokenDist(dist)} ${actionPhrase(tm)}.")
+            Stage.KM3 -> say("3 kilométer múlva ${actionPhrase(tm, names)}.")
+            Stage.KM1 -> say("1 kilométer múlva ${actionPhrase(tm, names)}.")
+            Stage.SHORT -> say("${spokenDist(dist)} ${actionPhrase(tm, names)}.")
             Stage.NOW -> {
                 if (arrive) return                                           // a megérkezést a megérkezés-figyelő mondja
                 // ha a következő valódi manőver 150 m-en belül jön, egyben mondjuk: „…, majd utána balra.”
                 var nn = ti + 1
                 while (nn < r.maneuvers.size - 1 && silent(r.maneuvers[nn].type)) nn++
                 val after = r.maneuvers.getOrNull(nn)?.takeIf { r.mStart[nn] - r.mStart[ti] < 150 && it.type !in 4..6 }
-                say(cap(actionPhrase(tm)) + (after?.let { ", majd utána ${actionPhrase(it)}" } ?: "") + ".")
+                say(cap(actionPhrase(tm, names)) + (after?.let { ", majd utána ${actionPhrase(it, false)}" } ?: "") + ".")
                 preset = if (after != null) nn else -1
             }
         }

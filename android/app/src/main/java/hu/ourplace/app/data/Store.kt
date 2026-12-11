@@ -33,6 +33,8 @@ data class Prefs(
     val colorTheme: String = "default", // színtéma (ThemeId.key): dupla koppintás a fejlécben lévő márkanévre
     // Navigáció: hangos bemondás, jármű, fizetős utak kerülése, teherautó adatai
     val navVoice: Boolean = true, val vehicle: String = "car", val avoidTolls: Boolean = false,
+    /** Bemondási mód: info / normal (alap) / nav – VoiceMode.key */
+    val voiceMode: String = "normal",
     val truck: hu.ourplace.app.domain.TruckSpec = hu.ourplace.app.domain.TruckSpec(),
 )
 
@@ -70,7 +72,7 @@ class Store(context: Context) {
         Prefs(o.optBoolean("sharing"), o.optBoolean("showTrails"),
             o.optJSONArray("trailIds")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList(),
             o.optString("orientation", "north"), o.optString("mapTheme", "dark"), o.optString("addressConsent", "ask"), o.optBoolean("debug"), o.optInt("hint", 0),
-            o.optString("colorTheme", "default"), o.optBoolean("navVoice", true), o.optString("vehicle", "car"), o.optBoolean("avoidTolls"),
+            o.optString("colorTheme", "default"), o.optBoolean("navVoice", true), o.optString("vehicle", "car"), o.optBoolean("avoidTolls"), o.optString("voiceMode", "normal"),
             o.optJSONObject("truck")?.let { t -> val d = hu.ourplace.app.domain.TruckSpec()
                 hu.ourplace.app.domain.TruckSpec(t.optDouble("h", d.height), t.optDouble("w", d.width), t.optDouble("l", d.length), t.optDouble("t", d.weight), t.optDouble("a", d.axleLoad), t.optBoolean("hz")) }
                 ?: hu.ourplace.app.domain.TruckSpec())
@@ -78,7 +80,7 @@ class Store(context: Context) {
     fun savePrefs(p: Prefs) = put("prefs", JSONObject().put("sharing", p.sharing).put("showTrails", p.showTrails)
         .put("trailIds", JSONArray(p.trailIds)).put("orientation", p.orientation).put("mapTheme", p.mapTheme)
         .put("addressConsent", p.addressConsent).put("debug", p.debug).put("hint", p.hint).put("colorTheme", p.colorTheme)
-        .put("navVoice", p.navVoice).put("vehicle", p.vehicle).put("avoidTolls", p.avoidTolls)
+        .put("navVoice", p.navVoice).put("vehicle", p.vehicle).put("avoidTolls", p.avoidTolls).put("voiceMode", p.voiceMode)
         .put("truck", JSONObject().put("h", p.truck.height).put("w", p.truck.width).put("l", p.truck.length).put("t", p.truck.weight).put("a", p.truck.axleLoad).put("hz", p.truck.hazmat))
         .toString())
 

@@ -339,6 +339,8 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
                 if (navActive == null && !pickNav) SearchBubble(plan.stops.isNotEmpty(), { plannerOpen = true; if (plan.stops.isNotEmpty() && plan.routes.isEmpty()) g.navigator.replan() },
                     Modifier.align(Alignment.BottomEnd).padding(bottom = 16.dp, end = 12.dp))
                 navActive?.let { a -> NavBar(a, prefs.navVoice, { g.updatePrefs { it.copy(navVoice = !it.navVoice) } },
+                    VoiceMode.of(prefs.voiceMode), { val m = VoiceMode.of(prefs.voiceMode).next(); g.updatePrefs { it.copy(voiceMode = m.key) }
+                        toasts.add(ToastMsg("info", "Bemondás: ${m.label}", icon = "volume-2", ms = 1800)) },
                     onOverview = { follow = null; navFitN++ }, onStop = { g.navigator.stop() },
                     modifier = Modifier.align(Alignment.BottomStart).padding(bottom = 12.dp, start = 68.dp, end = 12.dp).fillMaxWidth()) }
                 // Cím-kérdés
