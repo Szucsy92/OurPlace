@@ -325,6 +325,11 @@ fun LiveMap(
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
     var ready by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<String?>(null) }
+    // Színválasztó kör: kinek a jelölőjén nyílt meg, és nyitva van-e (bezáráskor a visszaugrás végéig megmarad)
+    var ringFor by remember { mutableStateOf<String?>(null) }
+    var ringOpen by remember { mutableStateOf(false) }
+    val hapticRing = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val appGraph = remember { (ctx.applicationContext as OurPlaceApp).graph }
     var bubblePos by remember { mutableStateOf<IntOffset?>(null) }
     var bubbleBelow by remember { mutableStateOf(false) }
     val markers = remember { mutableStateMapOf<String, MState>() }
@@ -725,8 +730,20 @@ fun LiveMap(
             recMarks[r.id]?.let { mk -> RecPins(r, mk) { at -> selected = null; selRec = r.id to MLatLng(at.lat, at.lng) } }
         }
         for (p in people) key(p.id) {
-            markers[p.id]?.let { st -> MapMarker(p, st) { selRec = null; selected = if (selected == p.id) null else p.id } }
+            markers[p.id]?.let { st -> MapMarker(p, st, onLongPress = {
+                hapticRing.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                selected = null; selRec = null; ringFor = p.id; ringOpen = true
+            }) { if (ringFor == null) { selRec = null; selected = if (selected == p.id) null else p.id } } }
         }
+        // Hosszú nyomásra: színválasztó kör a jelölő körül (a buborék helyett)
+        val ringPerson = people.firstOrNull { it.id == ringFor }
+        val ringState = ringFor?.let { markers[it] }
+        if (ringPerson != null && ringState != null) key("ring-" + ringPerson.id) {
+            ColorRing(ringPerson, ringState, ringOpen, onPick = { c ->
+                if (c.isNotEmpty()) appGraph.setPersonColor(if (ringPerson.isSelf) hu.ourplace.app.domain.SELF_COLOR_KEY else ringPerson.id, c)
+                ringOpen = false
+            }, onClosed = { ringFor = null })
+        } else if (ringFor != null) SideEffect { ringFor = null }
         val bp = bubblePos; val sel = selected
         val person = people.firstOrNull { it.id == sel }
         if (bp != null && person != null) PersonBubbleHost(person, people.firstOrNull { it.isSelf }, bp, bubbleBelow, addressAllowed, onAllowAddress,

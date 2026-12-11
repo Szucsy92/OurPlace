@@ -1,4 +1,4 @@
-# OurPlace 3.5.6
+# OurPlace 3.5.7
 
 Szerver nélküli, végponttól végpontig titkosított helymegosztás: **Android** (Kotlin, Jetpack Compose) és **iOS** (Swift, SwiftUI). Nincs fiók, nincs WebView, nincs Node.
 
@@ -85,7 +85,7 @@ Az új engedélyek az Engedélyek panelen külön sorként jelennek meg („Mozg
 ## Ami nincs portolva
 
 - **Napló/debug nézet** és a hibakereső réteg a térképen.
-- A térképen a jelölők **monogramot** mutatnak (a profilkép a sávban és a listákban látszik).
+- A térképen a jelölők **monogramot** mutatnak (a profilkép a sávban és a listákban látszik). Egy jelölőn hosszan nyomva a választható színek körbe kiugranak belőle; koppintásra a szín azonnal érvényes, a korongok visszaugranak (bárhová érintve bezárul).
 - Meghívó-link: `ourplace://join/#szoba=…` nyitja az appot; https-linkhez saját domain + Android App Link / iOS Universal Link kell.
 
 ## Korlátok (platform)
@@ -98,10 +98,10 @@ Az új engedélyek az Engedélyek panelen külön sorként jelennek meg („Mozg
 
 Indítás: minden `main`-re érkező commit után magától (vagy Actions → „OurPlace build” → Run workflow):
 
-- **verzió**: `APP_VERSION` (most 3.5.6) + build-szám (versionCode); **egyetlen APK** a verzióval és a dátumjelzővel (budapesti idő) a nevében: `ourplace-3.5.6-2026-12-09_1530.apk`;
+- **verzió**: `APP_VERSION` (most 3.5.7) + build-szám (versionCode); **egyetlen APK** a verzióval és a dátumjelzővel (budapesti idő) a nevében: `ourplace-3.5.7-2026-12-09_1530.apk`;
 - **Android**: saját OurPlace-aláírókulcs a `signing` ágon, mint a RepoPush-ban (alias `ourplace`). Az első futás egyszer legenerálja, AES-256-tal titkosítva a `signing` ágra teszi, a jelszót pedig az `ANDROID_KEYSTORE_PASSWORD` secretből veszi, vagy ha az nincs, mellé teszi (`keystore.pass`). Minden további futás ugyanezt tölti vissza. Utána `apksigner verify` + a tanúsítvány összevetése a kulccsal. **A `signing` ágat ne töröld**: új kulccsal aláírt APK nem települ a meglévő fölé;
 - **iOS**: a workflow nem épít IPA-t (az `ios/` kód a repóban marad, kézzel Xcode-ban építhető). Build-csomag (artifact) sincs, mert a fiók közös tárhelykvótáját fogyasztaná;
-- **kiadás** (Releases): cím `OurPlace 3.5.6 (#versionCode)`, címke `v3.5.6-<dátum>-<versionCode>`, benne csak az APK; csak sikeres build után készül.
+- **kiadás** (Releases): cím `OurPlace 3.5.7 (#versionCode)`, címke `v3.5.7-<dátum>-<versionCode>`, benne csak az APK; csak sikeres build után készül.
 - Opcionális titkok: `TURN_URLS`, `TURN_USERNAME`, `TURN_CREDENTIAL`.
 
 **versionCode**: = futás sorszáma (+ `VERSION_CODE_OFFSET`, Settings → Variables, ha valaha kell). Az OTA csak nagyobb versionCode-ra frissít.
@@ -117,7 +117,7 @@ A natív UI az eredeti (webes) app felülete alapján készült, nem szabad ért
 - **Színek**: a `styles.css` oklch-tokenjei sRGB-re átszámítva (`Palette.kt` / `Palette.swift`), sötét és világos téma (a térkép-téma az egész felületet váltja). Újragenerálás: a tokenek a `scripts`-ben nincsenek, a fájlok a forrás értékeiből készültek.
 - **Betűk**: Androidon a rendszer betűje + monospace a márkanévhez, alcímekhez és számokhoz (mint az AudioPull-ban); iOS-en DM Sans (törzs) + Space Grotesk (cím). **Ikonok**: ugyanaz a Lucide-készlet és verzió, mint a lucide-react-ben. Mindkettőt a `scripts/fetch-assets.py` tölti le (a CI minden build előtt lefuttatja; helyben: `python3 scripts/fetch-assets.py`). Letöltés nélkül a felület rendszerbetűvel és ikonok nélkül indul.
 - **Elrendezés**: fejléc („OurPlace” márkanév, megosztás-kapszula, beállítások az online társak számával; a szobák a Beállításokból nyílnak) → lekerekített (28) térképablak, amelyen kívül a térkép **elmosva** látszik (veil) → iránytű és téma gomb jobbra fent, közlekedés-választó és címkérdés lent → személykapszulák (176×72) a sávban, szélein elhalványulva.
-- **Térkép**: ugyanaz a stílus (OpenFreeMap dark) a webes `applyMapContrast` átszínezésével (víz, épületek, parkok, utak, feliratok +25%); avatár-jelölők, haladási irány nyíl, pulzáló saját jelölő, glow-os nyomvonal; a webes követés-logika (kézi mozgatás után 4 mp-re visszaáll, északra simítás, irány szerinti forgatás); személy-buborék (akku, távolság, cím, mióta áll).
+- **Térkép**: ugyanaz a stílus (OpenFreeMap dark) a webes `applyMapContrast` átszínezésével (víz, épületek, parkok, utak, feliratok +25%); avatár-jelölők, haladási irány nyíl, folyékony saját jelölő, hosszú nyomásra színválasztó kör, glow-os nyomvonal; a webes követés-logika (kézi mozgatás után 4 mp-re visszaáll, északra simítás, irány szerinti forgatás); személy-buborék (akku, távolság, cím, mióta áll).
 - **Ablakok**: középre igazított üveg-ablakok (Üdvözlő, Engedélyek, Csatlakozás, Megosztás-QR lekerekített kóddal, Szobák, Beállítások → Útvonalak / Saját helyek), az eredeti szövegekkel; a szoba-sorok és szakaszok **harmónikaként** (240 ms) nyílnak, a nézetváltás és az ablak magassága lágyan igazodik.
 - **Súgóbuborékok**: az eredeti üveges stílus, rövidített, egymondatos szöveggel; a közlekedés-buboréknál a mini-demó is megvan.
 - **Értesítések**: üveg-toast (akciógombbal, pl. „Megosztás”, „Kérés”).

@@ -5,6 +5,7 @@
 //
 // Részei:
 //   • LiquidBlob – a saját jelölő folyékony, cseppeket eresztő buboréka (a személy színével)
+//   • ColorRing – hosszú nyomásra a jelölőből körbe kiugró színválasztó (koppintásra alkalmaz, majd visszaugrik)
 //   • MapMarker
 // ══════════════════════════════════════════════════════════════════════════════
 
@@ -18,6 +19,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -30,6 +32,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.background
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,6 +45,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.input.pointer.pointerInput
 
 /**
  * Folyékony buborék (a „goo” effektus): hullámzó szélű folt + időnként kiváló és visszaolvadó cseppek. Android 12+ alatt
@@ -98,7 +103,8 @@ private fun LiquidBlob(color: androidx.compose.ui.graphics.Color, modifier: Modi
  * A pozíciót és a forgatást csak a graphicsLayer/rajzolás olvassa, így mozgás közben nincs rekomponálás.
  */
 @Composable
-internal fun MapMarker(p: MapPerson, s: MState, onClick: () -> Unit) {
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+internal fun MapMarker(p: MapPerson, s: MState, onLongPress: () -> Unit = {}, onClick: () -> Unit) {
     val pl = pal
     val bmp = remember(p.avatar) { decodeDataUrl(p.avatar) }
     val color = remember(p.color) { parseColor(p.color) }
@@ -122,11 +128,61 @@ internal fun MapMarker(p: MapPerson, s: MState, onClick: () -> Unit) {
             .drawBehind { drawCircle(pl.tint.copy(alpha = .12f), radius = size.minDimension / 2f + 0.5.dp.toPx(), style = Stroke(1.dp.toPx())) }
             .shadow(9.dp, CircleShape, ambientColor = pl.shade.copy(alpha = .6f), spotColor = pl.shade.copy(alpha = .6f))
             .clip(CircleShape).background(pl.glassStrong, CircleShape).border(3.dp, color, CircleShape)
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick)
+            .combinedClickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onLongClick = onLongPress, onClick = onClick)
             .padding(6.dp),
             contentAlignment = Alignment.Center) {
             if (bmp != null) androidx.compose.foundation.Image(bmp.asImageBitmap(), null, Modifier.fillMaxSize().clip(CircleShape), contentScale = ContentScale.Crop)
             else Txt((p.name.ifBlank { "?" }).take(1).uppercase(), size = 18.4f, weight = 600)
+        }
+    }
+}
+
+
+/** Túllövéses kifutás (easeOutBack): a színek kicsit túlszaladnak, majd visszarugóznak a helyükre. */
+private fun easeOutBack(x: Float): Float { val c1 = 1.70158f; val c3 = c1 + 1f; val t = x - 1f; return 1f + c3 * t * t * t + c1 * t * t }
+
+/**
+ * Színválasztó kör a jelölő körül (hosszú nyomásra): a színek egymás után kiugranak a buborékból körbe, koppintásra a szín
+ * azonnal érvényes, és a korongok visszaugranak a buborékba. Bárhová érintve a kör bezárul. A kör a jelölővel együtt mozog;
+ * képernyőszélen a kör közepe beljebb tolódik, hogy minden szín látsszon.
+ */
+@Composable
+internal fun ColorRing(p: MapPerson, s: MState, open: Boolean, onPick: (String) -> Unit, onClosed: () -> Unit) {
+    val opts = hu.ourplace.app.domain.PERSON_COLOR_OPTIONS
+    val prog = remember { androidx.compose.animation.core.Animatable(0f) }
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    androidx.compose.runtime.LaunchedEffect(open) {
+        if (open) prog.animateTo(1f, tween(560, easing = LinearEasing))
+        else { prog.animateTo(0f, tween(400, easing = LinearEasing)); onClosed() }
+    }
+    var box by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
+    val n = opts.size; val stagger = .07f; val span = 1f + stagger * (n - 1)
+    Box(Modifier.fillMaxSize().onSizeChanged { box = it }) {
+        // Bárhová érintve bezárul; külön réteg a korongok alatt, így a korong a saját koppintását kapja
+        Box(Modifier.fillMaxSize().pointerInput(Unit) {
+            awaitPointerEventScope { while (true) { val e = awaitPointerEvent(); if (e.changes.any { it.pressed && !it.previousPressed }) onPick("") } }
+        })
+        for ((i, o) in opts.withIndex()) {
+            val c = remember(o.value) { parseColor(o.value) }
+            val active = o.value.equals(p.color, true)
+            Box(Modifier.size(38.dp).graphicsLayer {
+                // Egyenként: a sorrendben későbbiek kicsit később indulnak (és bezáráskor korábban érnek vissza)
+                val local = ((prog.value * span) - i * stagger).coerceIn(0f, 1f)
+                val e = easeOutBack(local)
+                val r = 74.dp.toPx(); val pad = r + 24.dp.toPx()
+                val cx = if (box.width > 0) s.sx.coerceIn(pad, box.width - pad) else s.sx
+                val cy = if (box.height > 0) s.sy.coerceIn(pad, box.height - pad) else s.sy
+                val ang = -Math.PI / 2 + i * 2 * Math.PI / n
+                translationX = cx + (r * e * Math.cos(ang)).toFloat() - size.width / 2f
+                translationY = cy + (r * e * Math.sin(ang)).toFloat() - size.height / 2f
+                val sc = local.coerceAtMost(1f).let { if (it < .02f) 0f else .35f + .65f * e.coerceAtMost(1.15f) }
+                scaleX = sc; scaleY = sc; alpha = if (local <= 0f || s.sx <= HIDDEN + 1f) 0f else 1f
+            }.shadow(6.dp, CircleShape).clip(CircleShape).background(c, CircleShape)
+                .border(if (active) 3.dp else 1.5.dp, if (active) androidx.compose.ui.graphics.Color.White else androidx.compose.ui.graphics.Color.White.copy(alpha = .55f), CircleShape)
+                .clickable(enabled = open) { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); onPick(o.value) },
+                contentAlignment = Alignment.Center) {
+                if (active) LIcon("check", size = 18.dp, tint = androidx.compose.ui.graphics.Color.Black.copy(alpha = .7f))
+            }
         }
     }
 }
