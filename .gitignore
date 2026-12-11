@@ -8,3 +8,5 @@ local.properties
 xcuserdata/
 DerivedData/
 .DS_Store
+# letöltött települési adatok (scripts/fetch-assets.py)
+android/app/src/main/assets/hu_places.tsv

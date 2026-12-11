@@ -36,6 +36,8 @@ import hu.ourplace.app.domain.AddressQuery
 import hu.ourplace.app.domain.TownSplit
 import hu.ourplace.app.domain.matchScore
 import hu.ourplace.app.domain.nameCandidates
+import hu.ourplace.app.domain.houseNo
+import hu.ourplace.app.domain.estimateHouse
 import hu.ourplace.app.domain.parseAddress
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.withLock
@@ -169,7 +171,7 @@ suspend fun searchPlaces(q: String, near: LatLng?, onPartial: (List<PlaceHit>) -
     val col = Collector(onPartial) { l -> rankHits(l, variants + (town?.first?.rest?.let { queryVariants(it) } ?: emptyList()), town?.second, { it.title }, { it.subtitle }, { LatLng(it.lat, it.lng) }) }
     // 1) Település a keresés elején / végén (pl. „várpalota magyar honvédség”): ha valódi település, a maradékot ott is keressük
     val townJob = async {
-        town = townCandidates(q).filter { ' ' !in it.town }.map { c -> async { runCatching { findTown(c.town) }.getOrNull()?.let { c to it } } }
+        town = townCandidates(q).filter { hu.ourplace.app.domain.GazetteerHolder.data != null || ' ' !in it.town }   // beépített táblával a kétszavas név is ingyen ellenőrizhető.map { c -> async { runCatching { findTown(c.town) }.getOrNull()?.let { c to it } } }
             .awaitAll().firstOrNull { it != null }
         town?.let { (split, at) -> queryVariants(split.rest).take(2).map { v -> async { col.add(runCatching { geocode(v, at, 8, local = true) }) } }.awaitAll() }
     }
@@ -196,13 +198,16 @@ private suspend fun searchAddress(a0: AddressQuery, near: LatLng?, onPartial: (L
     // Vessző nélküli címnél a település az utcanév elejére kerül („8100 várpalota árpád utca 1” → utca: „várpalota árpád utca”):
     // ha az első 1–2 szó valódi település, leválasztjuk
     var a = a0
+    val gz = hu.ourplace.app.domain.GazetteerHolder.data
     if (a.town == null) {
         val w = a.street.split(" ")
         for (k in 1..minOf(2, w.size - 2)) {
             val t = w.take(k).joinToString(" ")
-            if (runCatching { findTown(t) }.getOrNull() != null) { a = a.copy(town = t, street = w.drop(k).joinToString(" ")); break }
+            if (runCatching { findTown(t) }.getOrNull() != null) { a = a.copy(town = gz?.town(t)?.name ?: t, street = w.drop(k).joinToString(" ")); break }
         }
     }
+    // Irányítószám → település a beépített táblából („Árpád u. 1, 8100” → Várpalota)
+    if (a.town == null && a.postcode != null) gz?.townFor(a.postcode!!)?.let { a = a.copy(town = it.name) }
     fun fits(h: PlaceHit) = (a.postcode == null || h.postcode == null || h.postcode == a.postcode) &&
         (a.town == null || h.town == null || norm(h.town) == norm(a.town) || a.postcode != null && h.postcode == a.postcode)
     val streetKey = norm(a.street).substringBeforeLast(' ')                    // „arpad”
@@ -229,6 +234,21 @@ private suspend fun searchAddress(a0: AddressQuery, near: LatLng?, onPartial: (L
         }
     }
     jobs.awaitAll()
+    // A házszám nincs a térképen (sok magyar címnél hiányzik az OSM-ből): az utca ismert házaiból becsüljük
+    houseNo(a.house)?.let { n ->
+        if (col.result().none { houseNo(it.house) == n && fits(it) }) {
+            val at = a.town?.let { runCatching { findTown(it) }.getOrNull() } ?: near
+            val houses = runCatching { geoSlots.withPermit { photon(listOfNotNull(a.street, a.town).joinToString(" "), at, 50, local = at != null, layer = "house") } }
+                .getOrDefault(emptyList()).filter { fits(it) && norm(it.title).startsWith(norm(a.street)) }
+            val known = houses.mapNotNull { h -> houseNo(h.house)?.let { it to LatLng(h.lat, h.lng) } }
+            estimateHouse(n, known)?.let { (p, note) ->
+                val street = houses.firstOrNull()?.title?.substringBeforeLast(' ') ?: a.street.replaceFirstChar { it.uppercase() }
+                val town = a.town?.replaceFirstChar { it.uppercase() } ?: houses.firstOrNull()?.town
+                col.add(Result.success(listOf(PlaceHit("$street ${a.house}", listOfNotNull(if (note.isEmpty()) null else "Becsült hely ($note)", town).joinToString(" · "),
+                    p.lat, p.lng, a.postcode, town, a.house))))
+            }
+        }
+    }
     // Semmi: házszám nélkül az utca a településen, végül a beírt szöveg úgy, ahogy van
     if (col.isEmpty()) col.add(runCatching { geocode(listOfNotNull(a.street, a.town ?: a.postcode).joinToString(" "), near, 8) })
     if (col.isEmpty()) col.add(runCatching { geocode(original, near, 8) })
@@ -280,11 +300,12 @@ private suspend fun nominatim(q: String?, near: LatLng?, limit: Int, local: Bool
 }
 
 /** Egy Photon-lekérdezés. [local]: erős helyhez kötés (a megnevezett település körül), a fontosság kevésbé számít. */
-private fun photon(q: String, near: LatLng?, limit: Int, local: Boolean = false, placeOnly: Boolean = false): List<PlaceHit> {
+private fun photon(q: String, near: LatLng?, limit: Int, local: Boolean = false, placeOnly: Boolean = false, layer: String? = null): List<PlaceHit> {
     val params = buildList {
         add("q" to q); add("limit" to "$limit")
         if (near != null) { add("lat" to String.format(Locale.US, "%.5f", near.lat)); add("lon" to String.format(Locale.US, "%.5f", near.lng)) }
         if (local) { add("zoom" to "13"); add("location_bias_scale" to "0.1") }
+        if (layer != null) add("layer" to layer)
         if (placeOnly) { add("osm_tag" to "place:city"); add("osm_tag" to "place:town"); add("osm_tag" to "place:village") }
     }.joinToString("&") { "${it.first}=${URLEncoder.encode(it.second, "UTF-8")}" }
     val c = URL("$PHOTON?$params").openConnection() as HttpURLConnection
@@ -311,6 +332,8 @@ private fun photon(q: String, near: LatLng?, limit: Int, local: Boolean = false,
 /** A szó valódi település-e (pontos névegyezés, ékezet-függetlenül); ha igen, a középpontja. Gyorsítótárazva: gépelés közben ne kérdezzük újra. */
 private val townCache = java.util.concurrent.ConcurrentHashMap<String, Optional<LatLng>>()
 private suspend fun findTown(word: String): LatLng? {
+    // A beépített településtábla (ha betöltődött) azonnal és hálózat nélkül dönt – ami nincs benne, az nem település
+    hu.ourplace.app.domain.GazetteerHolder.data?.let { g -> return g.town(word)?.at }
     val key = norm(word)
     townCache[key]?.let { return it.orElse(null) }
     val hit = geoSlots.withPermit { photon(word, null, 3, placeOnly = true) }.firstOrNull { norm(it.title) == key }?.let { LatLng(it.lat, it.lng) }

@@ -1,4 +1,4 @@
-# OurPlace 3.2.8
+# OurPlace 3.3.0
 
 Szerver nélküli, végponttól végpontig titkosított helymegosztás: **Android** (Kotlin, Jetpack Compose) és **iOS** (Swift, SwiftUI). Nincs fiók, nincs WebView, nincs Node.
 
@@ -57,7 +57,7 @@ A szobakódok/QR-formátum (`TOKEN` vagy `TOKEN.gazdaKulcs`) és a `#szoba=…&n
 | **Wi-Fi hozzáférési pontok, mobilcellák, közeli Bluetooth LE eszközök** | Környezeti ujjlenyomat: ha legalább két csatorna érdemben megváltozik → mozgásjel (az energia-ütemezést gyorsítja). Az azonosítók eszközön belüli, sózott, rövid életű hash-ek. Kivétel: a Saját helyek Wi-Fi-felismerése (lásd lent), ahol a tanított minta állandó sóval hash-elve, a telefonon tárolódik | helyengedély, BLUETOOTH_SCAN (Android 12+) |
 
 ### Beillesztett hely bármilyen appból
-A keresőmezőbe (vagy megosztással) bármilyen térkép- / navigációs link vagy koordináta beilleszthető: Google Maps (rövid link is, EU-s hozzájárulási oldallal is), Waze, Apple Térképek, OpenStreetMap, HERE, Bing, Mapy.cz, Yandex, Sygic, OsmAnd, geo:, Plus Code (rövid kód településsel is), MGRS (34TBT 83622 31887), UTM (34T 283622 5231887), tizedes fok vagy fok-perc-másodperc, akár szöveg közepén. Weboldalon vagy üzenetben rákattintva is felajánlódik az OurPlace (Google Maps, Waze, Apple, OSM, HERE, Bing, Mapy, Yandex, OsmAnd, Plus Codes linkek; google.navigation:, waze://, geo: sémák). Android 12+ alatt a webes linkekhez egyszer engedélyezni kell: Beállítások → „Térképlinkek megnyitása ezzel az appal” → Link hozzáadása. Ha a linkben nincs koordináta, a link vagy a megosztott szöveg helynevére keres; ha így sem, a linken kívüli szövegre – hibaüzenet nélkül.
+A keresőmezőbe (vagy megosztással) bármilyen térkép- / navigációs link vagy koordináta beilleszthető: Google Maps (rövid link is, EU-s hozzájárulási oldallal is), Waze, Apple Térképek, OpenStreetMap, HERE, Bing, Mapy.cz, Yandex, Sygic, OsmAnd, geo:, Plus Code (rövid kód településsel is), MGRS (34TBT 83622 31887), UTM (34T 283622 5231887), tizedes fok vagy fok-perc-másodperc, akár szöveg közepén. Weboldalon vagy üzenetben rákattintva is felajánlódik az OurPlace (Google Maps, Waze, Apple, OSM, HERE, Bing, Mapy, Yandex, OsmAnd, Plus Codes linkek; google.navigation:, waze://, geo: sémák). Android 12+ alatt a webes linkekhez egyszer engedélyezni kell: Beállítások → „Térképlinkek megnyitása ezzel az appal” → Link hozzáadása. A településeket és irányítószámokat („8100” → Várpalota) az app a beépített táblából ismeri fel, internet nélkül: a build a GeoNames irányítószám-listájából (CC BY 4.0) készíti (`scripts/fetch-assets.py` → `assets/hu_places.tsv`). Ha a linkben nincs koordináta, a link vagy a megosztott szöveg helynevére keres; ha így sem, a linken kívüli szövegre – hibaüzenet nélkül.
 
 ### Energia: pontos és takarékos mód
 
@@ -95,10 +95,10 @@ Az új engedélyek az Engedélyek panelen külön sorként jelennek meg („Mozg
 
 Indítás: minden `main`-re érkező commit után magától (vagy Actions → „OurPlace build” → Run workflow):
 
-- **verzió**: `APP_VERSION` (most 3.2.8) + build-szám (versionCode); **egyetlen APK** a verzióval és a dátumjelzővel (budapesti idő) a nevében: `ourplace-3.2.8-2026-12-09_1530.apk`;
+- **verzió**: `APP_VERSION` (most 3.3.0) + build-szám (versionCode); **egyetlen APK** a verzióval és a dátumjelzővel (budapesti idő) a nevében: `ourplace-3.3.0-2026-12-09_1530.apk`;
 - **Android**: saját OurPlace-aláírókulcs a `signing` ágon, mint a RepoPush-ban (alias `ourplace`). Az első futás egyszer legenerálja, AES-256-tal titkosítva a `signing` ágra teszi, a jelszót pedig az `ANDROID_KEYSTORE_PASSWORD` secretből veszi, vagy ha az nincs, mellé teszi (`keystore.pass`). Minden további futás ugyanezt tölti vissza. Utána `apksigner verify` + a tanúsítvány összevetése a kulccsal. **A `signing` ágat ne töröld**: új kulccsal aláírt APK nem települ a meglévő fölé;
 - **iOS**: a workflow nem épít IPA-t (az `ios/` kód a repóban marad, kézzel Xcode-ban építhető). Build-csomag (artifact) sincs, mert a fiók közös tárhelykvótáját fogyasztaná;
-- **kiadás** (Releases): cím `OurPlace 3.2.8 (#versionCode)`, címke `v3.2.8-<dátum>-<versionCode>`, benne csak az APK; csak sikeres build után készül.
+- **kiadás** (Releases): cím `OurPlace 3.3.0 (#versionCode)`, címke `v3.3.0-<dátum>-<versionCode>`, benne csak az APK; csak sikeres build után készül.
 - Opcionális titkok: `TURN_URLS`, `TURN_USERNAME`, `TURN_CREDENTIAL`.
 
 **versionCode**: = futás sorszáma (+ `VERSION_CODE_OFFSET`, Settings → Variables, ha valaha kell). Az OTA csak nagyobb versionCode-ra frissít.

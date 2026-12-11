@@ -10,6 +10,7 @@
 //   • ABBREVIATIONS / queryVariants – rövidítések oda-vissza
 //   • townCandidates – lehetséges településnév az elején / végén
 //   • expandAbbrev / AddressQuery / parseAddress – magyar cím felismerése („Várpalota, Árpád u. 1, 8100”)
+//   • houseNo / estimateHouse – hiányzó házszám becslése az utca ismert házszámaiból
 //   • nameCandidates – hosszú név rövidítése, ha arra nincs találat („… Parancsnokság” → „… Csapatgyakorlótér”)
 //   • matchScore / rankHits – sorrend (szavanként, ékezet nélkül, 1 elírást tűrve)
 // ══════════════════════════════════════════════════════════════════════════════
@@ -111,6 +112,45 @@ fun parseAddress(q: String): AddressQuery? {
     town = rest.firstOrNull { it.split(" ").size <= 2 && it.none(Char::isDigit) } ?: tail
     val extra = rest.filter { it != town }.joinToString(", ").ifEmpty { null }
     return AddressQuery(street!!, house, postcode, town, extra)
+}
+
+// ───────── Hiányzó házszám becslése ─────────
+/** „3/A” → 3; null, ha nem számmal kezdődik. */
+fun houseNo(h: String?): Int? = h?.trim()?.takeWhile(Char::isDigit)?.toIntOrNull()
+
+/**
+ * A keresett házszám becsült helye az utca ismert házaiból (az OSM-ben sok magyar házszám hiányzik): ugyanazon az
+ * oldalon (páros / páratlan) a két szomszéd közé arányosan; ha csak az egyik irányban van ház, a legközelebbi kettőből
+ * továbbvezetve (legfeljebb egy házköznyit), egyetlen háznál annak helyére. Null, ha nincs ismert ház.
+ * @return becsült pont és a viszonyítási házszám(ok) szövege („3–7 között”, „a 3-as mellett”)
+ */
+fun estimateHouse(target: Int, known: List<Pair<Int, LatLng>>): Pair<LatLng, String>? {
+    if (known.isEmpty()) return null
+    known.firstOrNull { it.first == target }?.let { return it.second to "" }
+    val side = known.filter { it.first % 2 == target % 2 }.ifEmpty { known }.sortedBy { it.first }
+    val lo = side.lastOrNull { it.first < target }; val hi = side.firstOrNull { it.first > target }
+    fun lerp(a: LatLng, b: LatLng, t: Double) = LatLng(a.lat + (b.lat - a.lat) * t, a.lng + (b.lng - a.lng) * t)
+    if (lo != null && hi != null) {
+        val t = (target - lo.first).toDouble() / (hi.first - lo.first)
+        return lerp(lo.second, hi.second, t) to "${lo.first}–${hi.first} között"
+    }
+    val near = lo ?: hi!!
+    val sameDir = if (lo != null) side.filter { it.first < near.first }.lastOrNull() else side.firstOrNull { it.first > near.first }
+    if (sameDir == null) return near.second to "a ${near.first}${numberSuffix(near.first)} mellett"
+    // két ismert házból továbbvezetve: near + (near − másik) · (lépések), legfeljebb 1 házköznyi
+    val t = (Math.abs(target - near.first).toDouble() / Math.abs(near.first - sameDir.first)).coerceAtMost(1.0)
+    return lerp(near.second, LatLng(2 * near.second.lat - sameDir.second.lat, 2 * near.second.lng - sameDir.second.lng), t) to
+        "a ${near.first}${numberSuffix(near.first)} mellett"
+}
+
+/** „3” → „-as”, „5” → „-ös”, „1” → „-es” (házszám-melléknév). */
+private fun numberSuffix(n: Int): String {
+    val d = n % 10; val tens = (n / 10) % 10
+    return "-" + when {
+        d == 0 && tens == 0 -> if (n % 1000 == 0) "es" else "as"
+        d == 0 -> when (tens) { 1, 4, 5, 7, 9 -> "es"; 2, 3, 8 -> "as"; else -> "as" }
+        d == 3 || d == 8 -> "as"; d == 5 -> "ös"; d == 6 -> "os"; else -> "es"
+    }
 }
 
 // ───────── Hosszú nevek rövidítése ─────────

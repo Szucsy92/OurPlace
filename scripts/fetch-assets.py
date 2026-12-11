@@ -2,7 +2,10 @@
 """
 Letölti és előkészíti az eredeti webes felület vizuális elemeit (a repó nem tartalmazza őket):
   • betűtípusok: DM Sans (törzsszöveg), Space Grotesk (címek) – mint a webes verzióban;
-  • Lucide ikonok (ugyanaz a készlet és verzió, mint a lucide-react-ben): Android VectorDrawable + iOS SVG-képkészlet.
+  • Lucide ikonok (ugyanaz a készlet és verzió, mint a lucide-react-ben): Android VectorDrawable + iOS SVG-képkészlet;
+  • magyar települések és irányítószámok középponttal (GeoNames postal codes, CC BY 4.0) a helykereséshez:
+    android/app/src/main/assets/hu_places.tsv (irányítószám, település, szélesség, hosszúság) – ha nem tölthető le,
+    a build megy tovább, az app ilyenkor hálózaton ismeri fel a településeket.
 A CI minden build előtt lefuttatja. Helyi fejlesztéskor: `python3 scripts/fetch-assets.py`.
 """
 import json, os, re, sys, urllib.request, xml.etree.ElementTree as ET
@@ -96,7 +99,38 @@ def write(path, data, mode="w"):
     with open(path, mode + ("b" if isinstance(data, bytes) else "")) as f:
         f.write(data)
 
+GEONAMES_HU = ["https://download.geonames.org/export/zip/HU.zip"]
+
+def fetch_places():
+    """GeoNames HU irányítószámok → tömör TSV (kb. 100 kB). Hiba esetén csak figyelmeztet."""
+    import io, zipfile
+    try:
+        data = get(GEONAMES_HU)
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            text = z.read("HU.txt").decode("utf-8")
+        rows, seen = [], set()
+        for line in text.splitlines():
+            f = line.split("\t")
+            if len(f) < 11 or not f[1].strip() or not f[2].strip():
+                continue
+            key = (f[1].strip(), f[2].strip())
+            if key in seen:
+                continue
+            seen.add(key)
+            rows.append(f"{f[1].strip()}\t{f[2].strip()}\t{float(f[9]):.5f}\t{float(f[10]):.5f}")
+        if len(rows) < 1000:
+            raise RuntimeError(f"túl kevés sor: {len(rows)}")
+        out = os.path.join(ROOT, "android/app/src/main/assets/hu_places.tsv")
+        os.makedirs(os.path.dirname(out), exist_ok=True)
+        with open(out, "w", encoding="utf-8") as fh:
+            fh.write("# GeoNames (geonames.org), CC BY 4.0 – irányítószám, település, szélesség, hosszúság\n")
+            fh.write("\n".join(rows) + "\n")
+        print("települések:", len(rows))
+    except Exception as e:  # noqa
+        print(f"::warning::Települési adatok nem tölthetők le ({e}); az app hálózaton ismeri fel a településeket")
+
 def main():
+    fetch_places()
     for name, urls in FONTS.items():
         data = get(urls)
         write(os.path.join(ROOT, "ios/OurPlace/Fonts", name), data)   # csak iOS: az Android a rendszer betűit használja (AudioPull-stílus)

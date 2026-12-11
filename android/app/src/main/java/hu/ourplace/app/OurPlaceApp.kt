@@ -49,6 +49,8 @@ class OurPlaceApp : Application() {
 class AppGraph(val app: Application) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val store = Store(app)
+    // Települések és irányítószámok (assets/hu_places.tsv) háttérszálon: a helykereséshez, hálózat nélkül
+    init { scope.launch(Dispatchers.IO) { runCatching { hu.ourplace.app.domain.GazetteerHolder.data = hu.ourplace.app.domain.Gazetteer.parse(app.assets.open("hu_places.tsv").bufferedReader().use { it.readText() }) } } }
     /** Offline térkép: a körzet előre letöltve, elavulás/költözés esetén háttérfrissítés (csak Wi-Fin). */
     val offlineMap = hu.ourplace.app.data.OfflineMap(app)
     val deviceId: String = store.deviceId()
