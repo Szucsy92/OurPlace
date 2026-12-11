@@ -525,22 +525,40 @@ fun TransportControl(mode: TransportMode?, own: Boolean, manual: Boolean, demo: 
     val current = mode ?: TransportMode.WALK
     val expanded = (open && own) || demo
     fun icon(m: TransportMode) = when (m) { TransportMode.WALK -> "footprints"; TransportMode.BIKE -> "bike"; TransportMode.CAR -> "car" }
+    // Nyitottság 0..1: a kinyitás és a becsukás ugyanaz az animáció, csak visszafelé
+    val progress = remember { androidx.compose.animation.core.Animatable(if (expanded) 1f else 0f) }
+    LaunchedEffect(expanded) { progress.animateTo(if (expanded) 1f else 0f, tween(240, easing = androidx.compose.animation.core.FastOutSlowInEasing)) }
+    val p = progress.value
+    val layered = expanded || p > 0f                         // a felugró réteg a becsukás végéig látszik
+    val modes = TransportMode.values()
+    fun slotX(i: Int) = 3.dp + (36.dp + 2.dp) * i
+    // A kijelölő karika a választott ikonra csúszik
+    val ringX by animateDpAsState(slotX(modes.indexOf(current)), tween(220, easing = androidx.compose.animation.core.FastOutSlowInEasing), label = "ring")
     Box(modifier) {
-        Row(Modifier.width(48.dp).height(48.dp).glass(shape = CircleShape).padding(3.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(36.dp).clip(CircleShape).clickable { if (own) open = true }, contentAlignment = Alignment.Center) { LIcon(icon(current), size = 16.dp) }
-        }
-        // Kinyitva külön rétegben (felugró): bárhova koppintva a képernyőn visszacsukódik
-        if (expanded) androidx.compose.ui.window.Popup(alignment = Alignment.TopStart, onDismissRequest = { open = false },
-            properties = androidx.compose.ui.window.PopupProperties(focusable = !demo, dismissOnClickOutside = !demo)) {
-            var shown by remember { mutableStateOf(false) }
-            LaunchedEffect(Unit) { shown = true }
+        // Alap (csukott) gomb; amíg a felugró réteg látszik, el van rejtve, így nincs két egymásra rajzolt ikon
+        Box(Modifier.size(48.dp).alpha(if (layered) 0f else 1f).glass(shape = CircleShape).padding(6.dp).clip(CircleShape)
+            .clickable(enabled = own && !layered) { open = true }, contentAlignment = Alignment.Center) { LIcon(icon(current), size = 16.dp) }
+        if (layered) androidx.compose.ui.window.Popup(alignment = Alignment.TopStart, onDismissRequest = { open = false },
+            properties = androidx.compose.ui.window.PopupProperties(focusable = !demo && expanded, dismissOnClickOutside = !demo)) {
             // Választás nélkül 2 mp után magától visszacsukódik (a súgó bemutatója kivétel)
-            if (!demo) LaunchedEffect(Unit) { kotlinx.coroutines.delay(2000); open = false }
-            val w by animateDpAsState(if (shown) 128.dp else 48.dp, tween(220), label = "tc")
-            Row(Modifier.width(w).height(48.dp).glass(shape = CircleShape).padding(3.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                TransportMode.values().forEach { m ->
-                    Box(Modifier.size(36.dp).clip(CircleShape).clickable { onSelect(if (manual && current == m) null else m); open = false }, contentAlignment = Alignment.Center) {
-                        LIcon(icon(m), size = 16.dp, tint = if (current == m) pal.primary else pal.foreground) }
+            if (!demo && expanded) LaunchedEffect(Unit) { kotlinx.coroutines.delay(2000); open = false }
+            val scope = rememberCoroutineScope()
+            Box(Modifier.width(48.dp + 80.dp * p).height(48.dp).glass(shape = CircleShape).clip(CircleShape)) {
+                // Csukott állásban a karika és a választott ikon az első helyen ül; nyitáskor a helyükre csúsznak
+                val x = 3.dp + (ringX - 3.dp) * p
+                Box(Modifier.offset(x = x, y = 6.dp).size(36.dp).background(pal.primary.copy(alpha = .14f * p), CircleShape)
+                    .border(1.dp, pal.primary.copy(alpha = .55f * p), CircleShape))
+                modes.forEachIndexed { i, m ->
+                    val sel = m == current
+                    val ix = if (sel) x else 3.dp + (slotX(i) - 3.dp) * p
+                    Box(Modifier.offset(x = ix, y = 6.dp).size(36.dp).alpha(if (sel) 1f else p).clip(CircleShape)
+                        .clickable(enabled = expanded) {
+                            onSelect(if (manual && current == m) null else m)
+                            // Előbb a karika átcsúszik az új ikonra, utána csukódik vissza
+                            scope.launch { kotlinx.coroutines.delay(260); open = false }
+                        }, contentAlignment = Alignment.Center) {
+                        LIcon(icon(m), size = 16.dp, tint = if (sel) pal.primary else pal.foreground)
+                    }
                 }
             }
         }
