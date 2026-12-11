@@ -94,6 +94,34 @@ class SharingService : Service() {
 
         /** Az állandó értesítés: navigáció közben a következő manőver (távolság + utasítás), különben a megosztás ténye. */
         const val CHANNEL_TURN = "nav_turn"
+        const val TURN_ID = 8
+        private const val GROUP = "ourplace_nav"
+
+        /**
+         * Manőver-jelzés zárt képernyőnél: egy rövid életű, hangtalan, de „új” értesítés a piktogrammal (ugyanazon az
+         * azonosítón cserélődik, és a fő értesítéssel egy csoportban van – a panelen egy bejegyzés). Az Always On Display
+         * és a zárképernyő az új értesítésre reagál (a folyamatos előtér-értesítésre sok telefon nem). Közben a képernyőt
+         * néhány másodpercre felkapcsolja: ha az app előtérben volt lezáráskor, a navigáció látszik a zár felett.
+         */
+        fun turnAlert(ctx: Context, nn: hu.ourplace.app.location.NavNotif, wakeScreen: Boolean) {
+            val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            notification(ctx, null, false, nn, false)   // a csatornák létrehozása
+            val iconId = ctx.resources.getIdentifier("ic_" + nn.icon.replace('-', '_'), "drawable", ctx.packageName).takeIf { it != 0 } ?: R.drawable.ic_stat
+            val open = PendingIntent.getActivity(ctx, 0, Intent(ctx, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+            val n = NotificationCompat.Builder(ctx, CHANNEL_TURN).setSmallIcon(iconId).setLargeIcon(pictogram(ctx, iconId, nn.exit))
+                .setContentTitle(nn.title).setContentText(nn.text).setCategory(NotificationCompat.CATEGORY_NAVIGATION)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC).setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setOnlyAlertOnce(false).setSilent(false).setAutoCancel(true).setTimeoutAfter(25_000).setShowWhen(false)
+                .setGroup(GROUP).setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN).setContentIntent(open).build()
+            runCatching { nm.notify(TURN_ID, n) }
+            if (wakeScreen) runCatching {
+                @Suppress("DEPRECATION")
+                val wl = (ctx.getSystemService(Context.POWER_SERVICE) as PowerManager).newWakeLock(
+                    PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP or PowerManager.ON_AFTER_RELEASE, "OurPlace:turn")
+                wl.acquire(8_000)
+            }
+        }
+        fun clearTurnAlert(ctx: Context) { runCatching { (ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(TURN_ID) } }
 
         /**
          * Az egyetlen, folyamatosan frissülő értesítés. Navigáció közben: a manőver piktogramja (nagy ikon: irány, körforgalomnál
@@ -120,6 +148,7 @@ class SharingService : Service() {
                 .setCategory(if (nav != null || nn != null) NotificationCompat.CATEGORY_NAVIGATION else NotificationCompat.CATEGORY_SERVICE).setContentIntent(open)
                 .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
                 .addAction(action("Leállítás", false)).addAction(action("Kilépés", true))
+                .setGroup(GROUP).setGroupSummary(true).setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
             if (nn != null) {
                 b.setLargeIcon(pictogram(ctx, iconId, nn.exit)).setPriority(if (alert) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_LOW)
                 // Android 16+ „élő értesítés” (állapotsor-chip, zárképernyő teteje); régebbi rendszeren hatástalan

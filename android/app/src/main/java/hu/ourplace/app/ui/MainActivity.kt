@@ -93,8 +93,11 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
         )
         if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
-        // Amíg az app előtérben van, a képernyő nem alszik el magától (a bekapcsoló gombbal lehet lezárni)
-        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // Amíg az app előtérben van (feloldott telefonon), a képernyő nem alszik el magától – a bekapcsoló gombbal lehet lezárni.
+        // Zárképernyő felett (pl. manővernél felkapcsolt képernyő) nem tartjuk ébren: a szokásos idő után kikapcsol.
+        updateKeepOn()
+        androidx.core.content.ContextCompat.registerReceiver(this, screenRx, android.content.IntentFilter().apply { addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_USER_PRESENT) },
+            androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
         // Zárképernyő felett: navigáció közben mindig, egyébként a beállítás szerint. Csak akkor látszik a zár felett, ha
         // lezáráskor az app volt előtérben; ha közben elhagytad (kezdőképernyő), a szokásos zárképernyő jön.
         lifecycleScope.launch {
@@ -110,8 +113,20 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); handleIntent(intent) }
-    override fun onResume() { super.onResume(); refreshPerms(); graph.peers.wake(); checkLocationSettings() }
-    override fun onDestroy() { ProcessLifecycleOwner.get().lifecycle.removeObserver(appVisible); super.onDestroy() }
+    override fun onResume() { super.onResume(); updateKeepOn(); refreshPerms(); graph.peers.wake(); checkLocationSettings() }
+    override fun onDestroy() { runCatching { unregisterReceiver(screenRx) }; ProcessLifecycleOwner.get().lifecycle.removeObserver(appVisible); super.onDestroy() }
+
+    // ───────── Képernyő ébren tartása (csak feloldott telefonon) ─────────
+    private val screenRx = object : android.content.BroadcastReceiver() {
+        override fun onReceive(c: android.content.Context, i: Intent) {
+            if (i.action == Intent.ACTION_SCREEN_OFF) window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else updateKeepOn()
+        }
+    }
+    private fun updateKeepOn() {
+        val locked = (getSystemService(KEYGUARD_SERVICE) as android.app.KeyguardManager).isKeyguardLocked
+        val f = android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        if (locked) window.clearFlags(f) else window.addFlags(f)
+    }
     override fun onStop() { super.onStop(); syncLauncherIcon() }
 
     /**

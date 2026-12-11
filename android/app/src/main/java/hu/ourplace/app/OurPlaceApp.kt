@@ -154,7 +154,9 @@ class AppGraph(val app: Application) {
                 val alert = n != null && n.alert != lastAlert && lastAlert != -1 && !engine.isVisible
                 lastAlert = n?.alert ?: lastAlert
                 val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                runCatching { nm.notify(SharingService.NOTIF_ID, SharingService.notification(app, t, s, n, alert)) }
+                runCatching { nm.notify(SharingService.NOTIF_ID, SharingService.notification(app, t, s, n, false)) }
+                if (alert && n != null) SharingService.turnAlert(app, n, wakeScreen = prefs.value.wakeOnTurn)
+                if (n == null) SharingService.clearTurnAlert(app)
             }
         }
         // Újraindított folyamat: ha a megosztás be volt kapcsolva és a helyengedély megvan, folytatjuk; különben kikapcsoljuk (ne maradjon „be” állapot működés nélkül)

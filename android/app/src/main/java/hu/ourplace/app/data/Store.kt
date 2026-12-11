@@ -40,6 +40,8 @@ data class Prefs(
     val resumeNav: Boolean = true,
     /** Az app a zárképernyő felett is látszik, ha előtérben volt lezáráskor (navigáció közben mindig). */
     val overLock: Boolean = false,
+    /** Manőver-bemondásnál a képernyő néhány másodpercre felkapcsol (zárt képernyőnél; navigáció közben). */
+    val wakeOnTurn: Boolean = true,
     /** Mélyalvás álló helyzetben (takarékos módban a CPU is alhat; 30% alatt töltés nélkül magától is él). Alapból ki. */
     val deepSleep: Boolean = false,
     val truck: hu.ourplace.app.domain.TruckSpec = hu.ourplace.app.domain.TruckSpec(),
@@ -79,7 +81,7 @@ class Store(context: Context) {
         Prefs(o.optBoolean("sharing"), o.optBoolean("showTrails"),
             o.optJSONArray("trailIds")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList(),
             o.optString("orientation", "north"), o.optString("mapTheme", "dark"), o.optString("addressConsent", "ask"), o.optBoolean("debug"), o.optInt("hint", 0),
-            o.optString("colorTheme", "default"), o.optBoolean("navVoice", true), o.optString("vehicle", "car"), o.optBoolean("avoidTolls"), o.optString("voiceMode", "normal"), o.optBoolean("resumeNav", true), o.optBoolean("overLock", false), o.optBoolean("deepSleep", false),
+            o.optString("colorTheme", "default"), o.optBoolean("navVoice", true), o.optString("vehicle", "car"), o.optBoolean("avoidTolls"), o.optString("voiceMode", "normal"), o.optBoolean("resumeNav", true), o.optBoolean("overLock", false), o.optBoolean("wakeOnTurn", true), o.optBoolean("deepSleep", false),
             o.optJSONObject("truck")?.let { t -> val d = hu.ourplace.app.domain.TruckSpec()
                 hu.ourplace.app.domain.TruckSpec(t.optDouble("h", d.height), t.optDouble("w", d.width), t.optDouble("l", d.length), t.optDouble("t", d.weight), t.optDouble("a", d.axleLoad), t.optBoolean("hz")) }
                 ?: hu.ourplace.app.domain.TruckSpec())
@@ -87,7 +89,7 @@ class Store(context: Context) {
     fun savePrefs(p: Prefs) = put("prefs", JSONObject().put("sharing", p.sharing).put("showTrails", p.showTrails)
         .put("trailIds", JSONArray(p.trailIds)).put("orientation", p.orientation).put("mapTheme", p.mapTheme)
         .put("addressConsent", p.addressConsent).put("debug", p.debug).put("hint", p.hint).put("colorTheme", p.colorTheme)
-        .put("navVoice", p.navVoice).put("vehicle", p.vehicle).put("avoidTolls", p.avoidTolls).put("voiceMode", p.voiceMode).put("resumeNav", p.resumeNav).put("overLock", p.overLock).put("deepSleep", p.deepSleep)
+        .put("navVoice", p.navVoice).put("vehicle", p.vehicle).put("avoidTolls", p.avoidTolls).put("voiceMode", p.voiceMode).put("resumeNav", p.resumeNav).put("overLock", p.overLock).put("wakeOnTurn", p.wakeOnTurn).put("deepSleep", p.deepSleep)
         .put("truck", JSONObject().put("h", p.truck.height).put("w", p.truck.width).put("l", p.truck.length).put("t", p.truck.weight).put("a", p.truck.axleLoad).put("hz", p.truck.hazmat))
         .toString())
 

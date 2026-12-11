@@ -672,6 +672,14 @@ fun NavSettingsPanel(onBack: () -> Unit) {
                 }
                 PPSwitch(prefs.overLock, { on -> g.updatePrefs { it.copy(overLock = on) } })
             }
+            Row(Modifier.fillMaxWidth().glassInset(16.dp).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Txt("Képernyő felkapcsolása manővernél", size = 14f, weight = 600)
+                    Txt("Zárt képernyőnél kanyar, kijárat, körforgalom előtt pár másodpercre felkapcsol: a navigáció (vagy az értesítés a piktogrammal) látszik, utána magától kikapcsol.",
+                        size = 12f, color = pal.mutedForeground, lineHeight = 16f)
+                }
+                PPSwitch(prefs.wakeOnTurn, { on -> g.updatePrefs { it.copy(wakeOnTurn = on) } })
+            }
             Txt("Bemondási mód", size = 13f, weight = 600, modifier = Modifier.padding(start = 4.dp))
             VoiceModePicker(VoiceMode.of(prefs.voiceMode)) { m -> g.updatePrefs { it.copy(voiceMode = m.key) } }
             Txt("Alapértelmezett jármű", size = 13f, weight = 600, modifier = Modifier.padding(start = 4.dp))
