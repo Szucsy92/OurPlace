@@ -196,3 +196,19 @@ fun nextStage(dist: Double, speedMs: Double, fast: Boolean, slow: Boolean, done:
         else -> null
     }
 }
+
+// ───────── Navigációs tábla (rövid, lényegre törő) ─────────
+/**
+ * A tábla szövege: fő sor a teendő röviden („Hajtson ki a 2. kijáraton”, „Hajtson ki a jobb oldali kijáraton”,
+ * „Forduljon balra”), mellék sor a részletek (útszám, kijárat száma, irány, utca) – ez lehet levágva.
+ */
+fun bannerText(m: Maneuver, prev: Maneuver?): Pair<String, String?> {
+    val toward = m.toward?.let { "$it felé" }
+    return when {
+        m.type == 26 && m.exitCount > 0 -> "Hajtson ki a ${m.exitCount}. kijáraton" to listOfNotNull(target(m), toward).joinToString(" · ").ifEmpty { null }
+        m.type == 26 -> "Hajtson be a körforgalomba" to target(m)
+        exitSide(m, prev) != null -> cap(exitPhrase(m, exitSide(m, prev)!!, false)) to
+            listOfNotNull(m.exitNo?.substringBefore(',')?.trim()?.let { "$it. kijárat" }, toward ?: target(m)).joinToString(" · ").ifEmpty { null }
+        else -> cap(bareAction(m)) to listOfNotNull(target(m), toward).joinToString(" · ").ifEmpty { null }
+    }
+}

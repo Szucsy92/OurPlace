@@ -501,7 +501,9 @@ fun NavBanner(a: ActiveNav, modifier: Modifier = Modifier) {
             .topHighlight(.10f).border(1.dp, pal.glassEdge, shape).padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             val icon = when (k) { "arrived" -> "flag"; "reroute" -> "route"; "off" -> "route"; else -> m?.let { maneuverIcon(it.type) } ?: "arrow-up" }
             Box(Modifier.size(54.dp).clip(RoundedCornerShape(16.dp)).background(if (k == "off") pal.warn else pal.primary), contentAlignment = Alignment.Center) {
-                LIcon(icon, size = 30.dp, tint = pal.primaryForeground) }
+                // Körforgalom: a kijárat száma ránézésre, a jel közepén
+                if (k.startsWith("m") && m?.type == 26 && m.exitCount > 0) RoundaboutGlyph(m.exitCount, 40.dp, pal.primaryForeground)
+                else LIcon(icon, size = 30.dp, tint = pal.primaryForeground) }
             Column(Modifier.weight(1f)) {
                 when (k) {
                     "arrived" -> { Txt("Megérkeztél", size = 20f, weight = 700, display = true); a.legStops.lastOrNull()?.let { Txt(it.name, size = 13f, color = pal.mutedForeground, maxLines = 1) } }
@@ -509,13 +511,22 @@ fun NavBanner(a: ActiveNav, modifier: Modifier = Modifier) {
                     "off" -> { Txt("Letértél az útvonalról", size = 16f, weight = 700); Txt("Ha nem térsz vissza, újratervezem.", size = 12f, color = pal.mutedForeground) }
                     else -> {
                         Txt(if (pr != null) fmtDist(pr.distToNext) else "…", size = 24f, weight = 700, mono = true, lineHeight = 28f)
-                        Txt(m?.text ?: a.route.maneuvers.firstOrNull()?.text ?: "Kövesd az útvonalat", size = 14f, weight = 600, maxLines = 2, lineHeight = 18f)
+                        val (main, sub) = m?.let { bannerText(it, pr?.next?.let { i -> a.route.maneuvers.getOrNull(i - 1) }) } ?: ("Kövesd az útvonalat" to null)
+                        Txt(main, size = 16f, weight = 700, maxLines = 1, lineHeight = 20f)
+                        sub?.let { Txt(it, size = 12f, color = pal.mutedForeground, maxLines = 1, lineHeight = 16f) }
                     }
                 }
             }
         }
     }
 }
+
+/** Körforgalom-jel: gyűrű, benne a kijárat száma nagyban, jól olvashatóan. */
+@Composable
+fun RoundaboutGlyph(exit: Int, size: androidx.compose.ui.unit.Dp, color: androidx.compose.ui.graphics.Color) =
+    Box(Modifier.size(size).border(size * 0.09f, color, CircleShape), contentAlignment = Alignment.Center) {
+        Txt("$exit", size = size.value * 0.5f, weight = 800, color = color, mono = true, lineHeight = size.value * 0.56f)
+    }
 
 // ───────── Navigáció: érkezés és vezérlők (lent) ─────────
 @Composable
@@ -566,7 +577,7 @@ fun RouteStepsSheet(a: ActiveNav, onTouch: () -> Unit, onClose: () -> Unit, modi
                 val text = cap(actionPhrase(m, names = true, prev = r.maneuvers.getOrNull(i - 1)))
                 Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Box(Modifier.size(34.dp).clip(CircleShape).background(pal.primary.copy(alpha = .14f)), contentAlignment = Alignment.Center) {
-                        LIcon(maneuverIcon(m.type), size = 17.dp, tint = pal.primary) }
+                        if (m.type == 26 && m.exitCount > 0) RoundaboutGlyph(m.exitCount, 26.dp, pal.primary) else LIcon(maneuverIcon(m.type), size = 17.dp, tint = pal.primary) }
                     Column(Modifier.weight(1f)) {
                         Txt(text, size = 13f, weight = 600, lineHeight = 17f)
                         Txt("${fmtDist(dist)} múlva · ${clock(now + (tS * 1000).toLong())}", size = 11f, color = pal.mutedForeground)
