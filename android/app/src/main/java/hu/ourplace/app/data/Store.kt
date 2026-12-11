@@ -35,6 +35,8 @@ data class Prefs(
     val navVoice: Boolean = true, val vehicle: String = "car", val avoidTolls: Boolean = false,
     /** Bemondási mód: info / normal (alap) / nav – VoiceMode.key */
     val voiceMode: String = "normal",
+    /** Félbehagyott navigáció folytatása újraindításkor (frissítés, bezárás után), kérdés nélkül. */
+    val resumeNav: Boolean = true,
     val truck: hu.ourplace.app.domain.TruckSpec = hu.ourplace.app.domain.TruckSpec(),
 )
 
@@ -72,7 +74,7 @@ class Store(context: Context) {
         Prefs(o.optBoolean("sharing"), o.optBoolean("showTrails"),
             o.optJSONArray("trailIds")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList(),
             o.optString("orientation", "north"), o.optString("mapTheme", "dark"), o.optString("addressConsent", "ask"), o.optBoolean("debug"), o.optInt("hint", 0),
-            o.optString("colorTheme", "default"), o.optBoolean("navVoice", true), o.optString("vehicle", "car"), o.optBoolean("avoidTolls"), o.optString("voiceMode", "normal"),
+            o.optString("colorTheme", "default"), o.optBoolean("navVoice", true), o.optString("vehicle", "car"), o.optBoolean("avoidTolls"), o.optString("voiceMode", "normal"), o.optBoolean("resumeNav", true),
             o.optJSONObject("truck")?.let { t -> val d = hu.ourplace.app.domain.TruckSpec()
                 hu.ourplace.app.domain.TruckSpec(t.optDouble("h", d.height), t.optDouble("w", d.width), t.optDouble("l", d.length), t.optDouble("t", d.weight), t.optDouble("a", d.axleLoad), t.optBoolean("hz")) }
                 ?: hu.ourplace.app.domain.TruckSpec())
@@ -80,7 +82,7 @@ class Store(context: Context) {
     fun savePrefs(p: Prefs) = put("prefs", JSONObject().put("sharing", p.sharing).put("showTrails", p.showTrails)
         .put("trailIds", JSONArray(p.trailIds)).put("orientation", p.orientation).put("mapTheme", p.mapTheme)
         .put("addressConsent", p.addressConsent).put("debug", p.debug).put("hint", p.hint).put("colorTheme", p.colorTheme)
-        .put("navVoice", p.navVoice).put("vehicle", p.vehicle).put("avoidTolls", p.avoidTolls).put("voiceMode", p.voiceMode)
+        .put("navVoice", p.navVoice).put("vehicle", p.vehicle).put("avoidTolls", p.avoidTolls).put("voiceMode", p.voiceMode).put("resumeNav", p.resumeNav)
         .put("truck", JSONObject().put("h", p.truck.height).put("w", p.truck.width).put("l", p.truck.length).put("t", p.truck.weight).put("a", p.truck.axleLoad).put("hz", p.truck.hazmat))
         .toString())
 
@@ -158,6 +160,19 @@ class Store(context: Context) {
     }.getOrDefault(emptyList())
     fun saveVisits(l: List<hu.ourplace.app.domain.Visit>) = put("visits", JSONArray(l.map {
         JSONObject().put("name", it.name).put("lat", it.lat).put("lng", it.lng).put("n", it.count).put("t", it.lastAt).put("off", it.offered) }).toString())
+
+    // ───────── Félbehagyott navigáció (újraindításkor folytatható) ─────────
+    fun saveNavResume(stops: List<hu.ourplace.app.domain.Waypoint>, vehicle: String) = put("navResume", JSONObject().put("at", System.currentTimeMillis()).put("veh", vehicle)
+        .put("stops", JSONArray(stops.map { JSONObject().put("id", it.id).put("name", it.name).put("lat", it.lat).put("lng", it.lng) })).toString())
+    fun clearNavResume() = sp.edit().remove("navResume").apply()
+    /** A félbehagyott navigáció megállói és járműve; null, ha nincs, vagy 12 óránál régebbi. */
+    fun loadNavResume(): Pair<List<hu.ourplace.app.domain.Waypoint>, String>? = runCatching {
+        val o = JSONObject(get("navResume") ?: return null)
+        if (System.currentTimeMillis() - o.optLong("at") > 12 * 3_600_000L) return null
+        val a = o.getJSONArray("stops")
+        (0 until a.length()).map { i -> val w = a.getJSONObject(i); hu.ourplace.app.domain.Waypoint(w.getString("id"), w.optString("name", "Úticél"), w.getDouble("lat"), w.getDouble("lng")) }
+            .takeIf { it.isNotEmpty() }?.let { it to o.optString("veh", "car") }
+    }.getOrNull()
 
     fun loadPlaces(): List<Place> = runCatching {
         val a = JSONArray(get("places") ?: return emptyList())

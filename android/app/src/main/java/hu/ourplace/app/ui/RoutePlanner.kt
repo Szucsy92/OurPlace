@@ -550,6 +550,13 @@ fun NavSettingsPanel(onBack: () -> Unit) {
                 }
                 PPSwitch(prefs.navVoice, { on -> g.updatePrefs { it.copy(navVoice = on) } })
             }
+            Row(Modifier.fillMaxWidth().glassInset(16.dp).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Txt("Félbehagyott navigáció folytatása", size = 14f, weight = 600)
+                    Txt("Frissítés vagy bezárás után újraindításkor kérdés nélkül folytatja az utat.", size = 12f, color = pal.mutedForeground, lineHeight = 16f)
+                }
+                PPSwitch(prefs.resumeNav, { on -> g.updatePrefs { it.copy(resumeNav = on) } })
+            }
             Txt("Bemondási mód", size = 13f, weight = 600, modifier = Modifier.padding(start = 4.dp))
             VoiceModePicker(VoiceMode.of(prefs.voiceMode)) { m -> g.updatePrefs { it.copy(voiceMode = m.key) } }
             Txt("Alapértelmezett jármű", size = 13f, weight = 600, modifier = Modifier.padding(start = 4.dp))

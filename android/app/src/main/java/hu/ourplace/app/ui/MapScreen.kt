@@ -202,6 +202,8 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
         }
     }
     fun hasPosition(id: String) = mapPeople.any { it.id == id }
+    // Újraindítás után folytatott navigáció: a kamera a saját jelölőt követi
+    LaunchedEffect(navActive != null, hasPosition(SELF)) { if (navActive != null && follow == null && hasPosition(SELF)) follow = FollowReq(SELF, 1) }
     // Nyitási ugrás: előbb pontosít (acc ≤ 25 m, friss fix), csak utána ugrik rám, vagy a követett személyre. 8 mp után a hozzávetőleges
     // fixre is odaugrik, de a pontosabb fixet még 25 mp-ig megvárja, és arra finomít. Érintésre / kapszulaválasztásra azonnal leáll.
     val selfHas = hasPosition(SELF); val followHas = follow?.let { hasPosition(it.id) } == true

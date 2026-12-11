@@ -189,6 +189,7 @@ class Navigator(
 
     fun stop(silent: Boolean = false) {
         watch?.cancel(); watch = null
+        resumeJob?.cancel()
         if (_active.value == null) return
         _active.value = null; notifText.value = null
         engine.setNavigating(false)
@@ -341,6 +342,34 @@ class Navigator(
         val remS = a.progress?.remainingS ?: a.route.timeS
         val remM = a.progress?.remainingM ?: a.route.lengthM
         peers().sendNav(PeerNav(dest.name, dest.lat, dest.lng, System.currentTimeMillis() + (remS * 1000).toLong(), remM, simplifyLine(rest, 300), a.vehicle.key))
+    }
+
+    // ───────── Félbehagyott navigáció folytatása ─────────
+    private var resumeJob: Job? = null
+    init {
+        // Aktív navigáció közben a hátralévő megállók mentve vannak; befejezéskor / leállításkor törlődnek
+        scope.launch {
+            _active.map { a -> a?.let { it.legStops to it.vehicle.key } }.distinctUntilChanged().drop(1).collect { v ->
+                if (v == null) store.clearNavResume() else store.saveNavResume(v.first, v.second)
+            }
+        }
+        // Újraindulás (frissítés, bezárás, a rendszer leállította) után: kérdés nélkül folytatjuk a saját helyzetből
+        val saved = store.loadNavResume()
+        if (saved != null && prefs.value.resumeNav) resumeJob = scope.launch {
+            engine.setNavigating(true)                                   // a helymeghatározás induljon el
+            val me = withTimeoutOrNull(90_000) { engine.state.mapNotNull { it.point }.first() }
+            if (me == null) { if (_active.value == null) engine.setNavigating(false); return@launch }
+            val (stops, veh) = saved
+            val o = options().copy(vehicle = Vehicle.of(veh))
+            runCatching { fetchRoutes(listOf(me) + stops.map { it.at }, o, alternates = 0) }
+                .onSuccess { rs ->
+                    if (_active.value != null) return@onSuccess
+                    _plan.value = PlanState(stops = stops, routes = rs, selected = 0, from = me)
+                    start()
+                    cues.tryEmit(NavCue("navigation", "Navigáció folytatása: ${stops.last().name}"))
+                }
+                .onFailure { e -> if (e !is CancellationException) { engine.setNavigating(false); cues.tryEmit(NavCue("x", "A navigáció nem folytatható: ${e.message ?: "hiba"}")) } }
+        } else if (saved != null) store.clearNavResume()
     }
 
     fun shutdown() { stop(silent = true); voice.shutdown(); scope.cancel() }
