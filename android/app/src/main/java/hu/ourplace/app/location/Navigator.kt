@@ -303,14 +303,11 @@ class Navigator(
             Stage.SHORT -> say("${spokenDist(dist)} ${actionPhrase(tm, names, prevT)}.")
             Stage.NOW -> {
                 if (arrive) return                                           // a megérkezést a megérkezés-figyelő mondja
-                // ha a következő valódi manőver 150 m-en belül jön, egyben mondjuk: „…, majd utána balra.”
-                var nn = ti + 1
-                while (nn < r.maneuvers.size - 1 && silent(r.maneuvers[nn].type)) nn++
-                val after = r.maneuvers.getOrNull(nn)?.takeIf { r.mStart[nn] - r.mStart[ti] < 150 && it.type !in 4..6 }
-                // a ponton körforgalomnál már csak „Hajtson ki a második kijáraton.”
+                // A ponton csak az aktuális teendő; a következőt a saját bemondása hozza, távolsággal („400 méter múlva …”),
+                // így nincs elhamarkodott „majd …” (pl. körforgalom után a 1 km-rel későbbi lehajtó)
                 val here = if (tm.type == 26) roundaboutPhrase(tm, names, inRoundabout = false) else actionPhrase(tm, names, prevT)
-                say(cap(here) + (after?.let { ", majd utána ${actionPhrase(it, false, tm)}" } ?: "") + ".")
-                preset = if (after != null) nn else -1
+                say(cap(here) + ".")
+                preset = -1
             }
         }
     }

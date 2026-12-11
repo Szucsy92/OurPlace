@@ -161,14 +161,20 @@ fun continuePhrase(current: Maneuver?, distM: Double, next: Maneuver, sayRoad: B
         val street = if (sayRoad) current?.streetName?.let { onRoad(it) } else null
         // Körforgalomnál a távolság is elhangzik („…, majd 800 méter múlva a körforgalomban hajtson ki a harmadik kijáraton.”)
         val dist = if (next.type == 26 && distM >= 60) "${spokenDist(distM)} " else ""
+        // Messzi manővert (3 km fölött, pl. autópályán 47 km múlva) nem jelzünk előre: azt a 3 km / 1 km bemondás hozza
+        if (distM > FAR_NEXT_M) return listOfNotNull("Haladjon tovább egyenesen", street).joinToString(" ") + "."
         return listOfNotNull("Haladjon tovább egyenesen", street).joinToString(" ") + ", majd $dist${actionPhrase(next, false, prevOfNext)}."
     }
     val on = if (!sayRoad) (if (distM >= 950) "egyenesen" else null) else current?.let { c -> (c.streetName ?: c.ref)?.let { onRoad(it) } }
     val how = if (distM >= 950) "${kmWords(distM)}t" else null           // „2 kilométert”
     val head = listOfNotNull("Haladjon tovább", on, how).joinToString(" ")
+    if (distM > FAR_NEXT_M) return "$head."
     val then = if (distM < 950) "majd ${spokenDist(distM)} ${actionPhrase(next, names, prevOfNext)}" else "majd ${actionPhrase(next, names, prevOfNext)}"
     return "$head, $then."
 }
+
+/** Ennél messzebbi következő manővert a „haladjon tovább” mondat nem említ. */
+const val FAR_NEXT_M = 3000.0
 
 private fun kmWords(m: Double): String {
     val k = (m / 500).roundToInt() / 2.0
