@@ -10,6 +10,7 @@
 //   • fetchRoutes – útvonal(ak) lekérése
 //   • searchAddress – magyar cím (utca, házszám, irányítószám, település) strukturált kereséssel
 //   • PlaceHit / searchPlaces – helykeresés gépelés közben (rövidítés-változatok, településre szűkítés, sorrend: Search.kt)
+//   • overpassStreet – az utca vonala és házszámai (hiányzó házszám becsléséhez)
 //   • geocode / photon / nominatim / findTown – egy keresés (Photon, tartalék: Nominatim), település felismerése
 //   • resolveShortLink – rövid Google Maps-link kibontása (csak az átirányítást követi)
 // ══════════════════════════════════════════════════════════════════════════════
@@ -38,6 +39,9 @@ import hu.ourplace.app.domain.matchScore
 import hu.ourplace.app.domain.nameCandidates
 import hu.ourplace.app.domain.houseNo
 import hu.ourplace.app.domain.estimateHouse
+import hu.ourplace.app.domain.streetCase
+import hu.ourplace.app.domain.streetStart
+import hu.ourplace.app.domain.distanceMeters
 import hu.ourplace.app.domain.parseAddress
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.withLock
@@ -52,6 +56,7 @@ import java.util.Optional
 private const val VALHALLA = "https://valhalla1.openstreetmap.de/route"
 private const val PHOTON = "https://photon.komoot.io/api/"
 private const val NOMINATIM = "https://nominatim.openstreetmap.org/search"
+private const val OVERPASS = "https://overpass-api.de/api/interpreter"
 private const val OSRM = "https://routing.openstreetmap.de"
 
 /**
@@ -209,6 +214,8 @@ private suspend fun searchAddress(a0: AddressQuery, near: LatLng?, onPartial: (L
     }
     // Irányítószám → település a beépített táblából („Árpád u. 1, 8100” → Várpalota)
     if (a.town == null && a.postcode != null) gz?.townFor(a.postcode!!)?.let { a = a.copy(town = it.name) }
+    // Település nélkül („Árpád utca 1”): a saját helyzethez legközelebbi település a becsléshez, és a közeli találatok előre
+    val localTown = if (a.town == null && near != null) gz?.nearest(near) else null
     fun fits(h: PlaceHit) = (a.postcode == null || h.postcode == null || h.postcode == a.postcode) &&
         (a.town == null || h.town == null || norm(h.town) == norm(a.town) || a.postcode != null && h.postcode == a.postcode)
     val streetKey = norm(a.street).substringBeforeLast(' ')                    // „arpad”
@@ -217,7 +224,9 @@ private suspend fun searchAddress(a0: AddressQuery, near: LatLng?, onPartial: (L
     fun score(h: PlaceHit) = (if (a.house != null && h.house == a.house) 4 else 0) +
         (if (poiWords.isNotEmpty() && matchScore(poiWords, h.title, null) >= .5) 3 else 0) +
         (if (norm("${h.title} ${h.subtitle}").contains(streetKey)) 1 else 0)
-    val col = Collector(onPartial) { l -> l.filter(::fits).sortedByDescending(::score) }
+    val col = Collector(onPartial) { l ->
+        l.filter(::fits).sortedWith(compareByDescending<PlaceHit>(::score).thenBy { h -> near?.let { distanceMeters(it, LatLng(h.lat, h.lng)) } ?: 0.0 })
+    }
     val jobs = mutableListOf(
         async { col.add(runCatching { nominatim(null, near, 6, false, listOfNotNull("street" to listOfNotNull(a.house, a.street).joinToString(" "),
             a.town?.let { "city" to it }, a.postcode?.let { "postalcode" to it })) }) },
@@ -235,18 +244,20 @@ private suspend fun searchAddress(a0: AddressQuery, near: LatLng?, onPartial: (L
         }
     }
     jobs.awaitAll()
-    // A házszám nincs a térképen (sok magyar címnél hiányzik az OSM-ből): az utca ismert házaiból becsüljük
+    // A házszám nincs a térképen (sok magyar címnél hiányzik az OSM-ből): az Overpass-ból az utca házai és vonala alapján becsüljük.
+    // Ismert szomszéd házszámoknál közéjük / mellé; ha az utcán egy házszám sincs, az utca elejére (a település közepéhez közelebbi vég).
     houseNo(a.house)?.let { n ->
-        if (col.result().none { houseNo(it.house) == n && fits(it) }) {
-            val at = a.town?.let { runCatching { findTown(it) }.getOrNull() } ?: near
-            val houses = runCatching { geoSlots.withPermit { photon(listOfNotNull(a.street, a.town).joinToString(" "), at, 50, local = at != null, layer = "house") } }
-                .getOrDefault(emptyList()).filter { fits(it) && norm(it.title).startsWith(norm(a.street)) }
-            val known = houses.mapNotNull { h -> houseNo(h.house)?.let { it to LatLng(h.lat, h.lng) } }
-            estimateHouse(n, known)?.let { (p, note) ->
-                val street = houses.firstOrNull()?.title?.substringBeforeLast(' ') ?: a.street.replaceFirstChar { it.uppercase() }
-                val town = a.town?.replaceFirstChar { it.uppercase() } ?: houses.firstOrNull()?.town
-                col.add(Result.success(listOf(PlaceHit("$street ${a.house}", listOfNotNull(if (note.isEmpty()) null else "Becsült hely ($note)", town).joinToString(" · "),
-                    p.lat, p.lng, a.postcode, town, a.house))))
+        val townName = a.town ?: localTown?.name
+        val center = townName?.let { gz?.town(it)?.at ?: runCatching { findTown(it) }.getOrNull() } ?: near
+        if (center != null && col.result().none { houseNo(it.house) == n && distanceMeters(center, LatLng(it.lat, it.lng)) < 8000 }) {
+            val name = streetCase(a.street)
+            runCatching { overpassStreet(name, center, if (a.town != null) 6000 else 4000) }.getOrNull()?.let { (houses, ways) ->
+                val est = estimateHouse(n, houses) ?: streetStart(ways, center)?.let { it to "az utca eleje" }
+                est?.let { (p, note) ->
+                    val town = townName?.replaceFirstChar { it.uppercase() }
+                    col.add(Result.success(listOf(PlaceHit("$name ${a.house}", listOfNotNull(if (note.isEmpty()) null else "Becsült hely ($note)", town).joinToString(" · "),
+                        p.lat, p.lng, a.postcode, town, a.house))))
+                }
             }
         }
     }
@@ -256,6 +267,35 @@ private suspend fun searchAddress(a0: AddressQuery, near: LatLng?, onPartial: (L
     ensureActive()
     if (col.answers == 0) error(SEARCH_DOWN)
     col.result()
+}
+
+/**
+ * Overpass (OSM, nyilvános, kulcs nélkül): a megnevezett utca szakaszai és az utcához rögzített házszámok egy pont körül.
+ * Csak akkor hívjuk, ha a keresett házszám nincs meg – a becsléshez.
+ */
+private suspend fun overpassStreet(name: String, at: LatLng, radiusM: Int): Pair<List<Pair<Int, LatLng>>, List<List<LatLng>>> = geoSlots.withPermit {
+    val n = name.replace("\\", "").replace("\"", "")
+    val around = String.format(Locale.US, "around:%d,%.5f,%.5f", radiusM, at.lat, at.lng)
+    val ql = "[out:json][timeout:10];(way[highway][\"name\"=\"$n\"]($around);nwr[\"addr:street\"=\"$n\"][\"addr:housenumber\"]($around););out geom;"
+    val c = URL(OVERPASS).openConnection() as HttpURLConnection
+    c.requestMethod = "POST"; c.doOutput = true; c.setRequestProperty("User-Agent", USER_AGENT); c.connectTimeout = 5000; c.readTimeout = 12_000
+    c.outputStream.use { it.write(("data=" + URLEncoder.encode(ql, "UTF-8")).toByteArray()) }
+    try {
+        if (c.responseCode != 200) error("Overpass HTTP ${c.responseCode}")
+        val els = JSONObject(c.inputStream.bufferedReader().use { it.readText() }).optJSONArray("elements") ?: org.json.JSONArray()
+        val houses = ArrayList<Pair<Int, LatLng>>(); val ways = ArrayList<List<LatLng>>()
+        for (i in 0 until els.length()) {
+            val e = els.optJSONObject(i) ?: continue
+            val tags = e.optJSONObject("tags") ?: JSONObject()
+            val geom = e.optJSONArray("geometry")?.let { g -> (0 until g.length()).mapNotNull { k -> g.optJSONObject(k)?.let { LatLng(it.optDouble("lat"), it.optDouble("lon")) } } }
+            val point = if (e.has("lat")) LatLng(e.optDouble("lat"), e.optDouble("lon"))
+                else geom?.takeIf { it.isNotEmpty() }?.let { g -> LatLng(g.sumOf { it.lat } / g.size, g.sumOf { it.lng } / g.size) }
+            val hn = houseNo(tags.optString("addr:housenumber").ifEmpty { null })
+            if (hn != null && point != null) houses += hn to point
+            else if (tags.has("highway") && geom != null && geom.size >= 2) ways += geom
+        }
+        houses to ways
+    } finally { c.disconnect() }
 }
 
 /**

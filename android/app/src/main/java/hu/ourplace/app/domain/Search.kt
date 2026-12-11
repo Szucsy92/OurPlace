@@ -11,6 +11,7 @@
 //   • townCandidates – lehetséges településnév az elején / végén
 //   • expandAbbrev / AddressQuery / parseAddress – magyar cím felismerése („Várpalota, Árpád u. 1, 8100”)
 //   • houseNo / estimateHouse – hiányzó házszám becslése az utca ismert házszámaiból
+//   • streetCase / streetStart – utcanév nagybetűsítése, az utca eleje (1-es házszám) a település közepéhez közelebbi végén
 //   • nameCandidates – hosszú név rövidítése, ha arra nincs találat („… Parancsnokság” → „… Csapatgyakorlótér”)
 //   • matchScore / rankHits – sorrend (szavanként, ékezet nélkül, 1 elírást tűrve)
 // ══════════════════════════════════════════════════════════════════════════════
@@ -142,6 +143,19 @@ fun estimateHouse(target: Int, known: List<Pair<Int, LatLng>>): Pair<LatLng, Str
     return lerp(near.second, LatLng(2 * near.second.lat - sameDir.second.lat, 2 * near.second.lng - sameDir.second.lng), t) to
         "a ${near.first}${numberSuffix(near.first)} mellett"
 }
+
+/** „árpád utca” → „Árpád utca”, „kossuth lajos utca” → „Kossuth Lajos utca” (a közterület-típus kisbetűs marad). */
+fun streetCase(s: String): String {
+    val w = s.trim().split(Regex("\\s+"))
+    return w.mapIndexed { i, x -> if (i == w.lastIndex && w.size > 1) x.lowercase() else x.replaceFirstChar { it.uppercase() } }.joinToString(" ")
+}
+
+/**
+ * Az utca eleje: a magyar házszámozás a település központjához közelebbi végén kezdődik. Az utca szakaszainak
+ * végpontjai közül a központhoz legközelebbi.
+ */
+fun streetStart(ways: List<List<LatLng>>, center: LatLng): LatLng? =
+    ways.flatMap { w -> listOfNotNull(w.firstOrNull(), w.lastOrNull()) }.minByOrNull { distanceMeters(it, center) }
 
 /** „3” → „-as”, „5” → „-ös”, „1” → „-es” (házszám-melléknév). */
 private fun numberSuffix(n: Int): String {

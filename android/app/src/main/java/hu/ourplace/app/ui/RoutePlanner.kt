@@ -585,7 +585,7 @@ fun NavSettingsPanel(onBack: () -> Unit) {
                 Txt("Ezekkel kerüli a tervező a magassági, szélességi, tömeg- és behajtási korlátozásokat (az OSM-ben jelölt táblák alapján).", size = 12f, color = pal.mutedForeground, lineHeight = 16f)
                 TruckEditor(prefs.truck) { t -> g.updatePrefs { it.copy(truck = t) } }
             }
-            Txt("Útvonal: Valhalla (FOSSGIS), keresés: Photon (komoot), tartalék: Nominatim – mind OpenStreetMap-adatokkal. Települések és irányítószámok: GeoNames (CC BY 4.0), a telefonon. A tervezéskor a megállók és a helyzeted ezekhez a szolgáltatókhoz kerül.",
+            Txt("Útvonal: Valhalla (FOSSGIS), keresés: Photon (komoot), tartalék: Nominatim, hiányzó házszám: Overpass – mind OpenStreetMap-adatokkal. Települések és irányítószámok: GeoNames (CC BY 4.0), a telefonon. A tervezéskor a megállók és a helyzeted ezekhez a szolgáltatókhoz kerül.",
                 size = 11f, color = pal.mutedForeground, lineHeight = 15f)
         }
     }

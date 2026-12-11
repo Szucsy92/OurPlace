@@ -6,7 +6,7 @@
 // település-e és hol a közepe. A helykeresés így csak a tényleges kereséshez fordul a szolgáltatóhoz.
 //
 // Részei:
-//   • Gazetteer – betöltés szövegből, keresés irányítószámra / névre
+//   • Gazetteer – betöltés szövegből, keresés irányítószámra / névre, legközelebbi település
 //   • GazetteerHolder – az app egészében elérhető példány (háttérszálon töltődik)
 // ══════════════════════════════════════════════════════════════════════════════
 
@@ -26,6 +26,9 @@ class Gazetteer private constructor(
 
     /** Az irányítószámhoz tartozó összes település. */
     fun townsFor(postcode: String): List<Settlement> = byPostcode[postcode].orEmpty()
+
+    /** A ponthoz legközelebbi település (középpontja szerint). */
+    fun nearest(p: LatLng): Settlement? = byName.values.minByOrNull { distanceMeters(it.at, p) }
 
     /** Település-e a szó (ékezet- és kisbetű-függetlenül); ha igen, a középpontja. */
     fun town(name: String): Settlement? = byName[norm(name)]
