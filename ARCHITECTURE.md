@@ -1,4 +1,4 @@
-# Architektúra (OurPlace 3.4.0)
+# Architektúra (OurPlace 3.4.1)
 
 ```
 UI (Compose / SwiftUI)
