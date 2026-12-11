@@ -303,7 +303,8 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
                     focus = focusReq, onUserTouch = { openJump = 0 },
                     nav = NavMap(plan.routes.takeIf { navActive == null && (plannerOpen || pickNav) } ?: emptyList(), plan.selected, navActive?.route,
                         navActive?.progress?.snap?.seg?.let { it / 5 * 5 } ?: 0, navActive?.legStops ?: if (plannerOpen || pickNav) plan.stops else emptyList(),
-                        remote.mapNotNull { p -> p.nav?.takeIf { p.online && p.sharing }?.let { p.color to it } }, navFitN, if (!plannerOpen) 0f else if (plannerCompact) .18f else .5f),
+                        remote.mapNotNull { p -> p.nav?.takeIf { p.online && p.sharing }?.let { p.color to it } }, navFitN, if (!plannerOpen) 0f else if (plannerCompact) .18f else .5f,
+                        navActive?.let { a -> a.progress?.snap?.seg?.let { routeBearing(a.route, it) } }),
                     onPickRoute = { g.navigator.selectRoute(it) })
                 // belső árnyék-gyűrű
                 Box(Modifier.fillMaxSize().innerGlow(pal.shade.copy(alpha = .30f)).border(1.dp, pal.tint.copy(alpha = .06f), panelShape))

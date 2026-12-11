@@ -167,7 +167,8 @@ class Navigator(
     // ───────── Navigáció ─────────
     private var watch: Job? = null
     private var hint: Int? = null
-    private var spokenFar = -1; private var spokenNear = -1
+    /** A bemondás melyik manőverhez tart, és ott mely szakaszok hangzottak már el (Speech.kt: Stage). */
+    private var speechFor = -1; private val spoken = mutableSetOf<Stage>(); private var preset = -1
     private var offSince = 0L; private var lastReroute = 0L; private var lastPeerSend = 0L
     private var lastNotifKey = ""
 
@@ -176,10 +177,10 @@ class Navigator(
         val veh = options().vehicle
         _active.value = ActiveNav(r, p.stops, veh)
         recordStops(p.stops)
-        hint = null; spokenFar = -1; spokenNear = -1; offSince = 0; lastReroute = 0; lastPeerSend = 0; lastNotifKey = ""
+        hint = null; speechFor = -1; spoken.clear(); preset = -1; offSince = 0; lastReroute = 0; lastPeerSend = 0; lastNotifKey = ""
         engine.setNavigating(true)
         if (prefs.value.navVoice) voice.warm()
-        r.maneuvers.firstOrNull()?.let { m -> say(m.pre ?: m.text, flush = true) }
+        // az első bemondás („Haladjon tovább a … utcán, majd …”) az első helyzettel jön
         sendPeers(true)
         watch?.cancel()
         watch = scope.launch { engine.state.mapNotNull { s -> s.point?.let { Triple(it, s.acc, s.speed) } }.distinctUntilChanged().collect { (p, acc, sp) -> onPosition(p, acc, sp) } }
@@ -240,25 +241,65 @@ class Navigator(
             }
         }
         _active.value = a.copy(progress = pr, offRoute = false)
-        // ── Bemondások: előre jelzés és a manőver pontján ──
+        // ── Bemondások: „Haladjon tovább …, majd …”, előre jelzés (3 km / 1 km / pár száz méter), a manőver pontján rövid felszólítás ──
         val ni = pr.next
         if (ni != null) {
             val m = r.maneuvers[ni]
-            val v = speed ?: 0.0
-            val slow = a.vehicle == Vehicle.FOOT || a.vehicle == Vehicle.BIKE
-            val far = if (slow) 120.0 else if (v > 22) 900.0 else if (v > 14) 500.0 else 250.0
-            val near = if (slow) 20.0 else maxOf(35.0, v * 5)
-            if (spokenFar != ni && pr.distToNext <= far && pr.distToNext > near * 2) {
-                spokenFar = ni
-                say("${spokenDist(pr.distToNext)} ${(m.alert ?: m.text).replaceFirstChar { it.lowercase() }}")
-            }
-            if (spokenNear != ni && pr.distToNext <= near) { spokenNear = ni; spokenFar = ni; say(m.pre ?: m.text) }
+            speak(a, r, pr, ni, speed ?: 0.0)
             // Az értesítés szövege: manőverenként és nagyobb távolság-lépcsőnként frissül (nem méterenként)
             val bucket = when { pr.distToNext > 2000 -> (pr.distToNext / 1000).toInt() * 1000; pr.distToNext > 500 -> (pr.distToNext / 250).toInt() * 250; else -> (pr.distToNext / 50).toInt() * 50 }
             val key = "$ni/$bucket"
             if (key != lastNotifKey) { lastNotifKey = key; notifText.value = "${fmtDist(pr.distToNext)} · ${m.text}" }
         }
         if (now - lastPeerSend > 60_000) sendPeers(false)
+    }
+
+    /** Csak névváltás / egyenes továbbhaladás / körforgalom-elhagyás: külön nem mondjuk be (ettől lenne ismétlődő). */
+    private fun silent(t: Int) = t in setOf(1, 2, 3, 7, 8, 22, 27)
+
+    /**
+     * Egy manőverhez legfeljebb egyszer minden szakasz: továbbhaladás (a manőver után), 3 km és 1 km (gyors úton),
+     * pár száz méter, és a manőver pontján. A „néma” manővereket (névváltás, egyenesen tovább) átugorjuk: a távolság
+     * a következő valódi manőverig számít.
+     */
+    private fun speak(a: ActiveNav, r: NavRoute, pr: NavProgress, ni: Int, v: Double) {
+        var ti = ni
+        while (ti < r.maneuvers.size - 1 && silent(r.maneuvers[ti].type)) ti++
+        val tm = r.maneuvers[ti]
+        val dist = (r.mStart[ti] - pr.snap.along).coerceAtLeast(0.0)
+        if (ti != speechFor) {
+            speechFor = ti; spoken.clear()
+            // az előző „…, majd utána …” mondat már bejelentette: csak a „most” marad
+            if (ti == preset) spoken.addAll(listOf(Stage.CONTINUE, Stage.KM3, Stage.KM1, Stage.SHORT))
+        }
+        val slow = a.vehicle == Vehicle.FOOT || a.vehicle == Vehicle.BIKE
+        val cur = r.maneuvers.getOrNull(ni - 1)
+        val fast = v > 19 || (cur?.ref?.startsWith("M") == true)
+        val arrive = tm.type in 4..6
+        val st = nextStage(dist, v, fast, slow, spoken) ?: return
+        spoken.add(st)
+        when (st) {
+            Stage.CONTINUE -> {
+                val nowM = if (slow) 18.0 else maxOf(30.0, v * 4)
+                if (dist < nowM * 2.2) return                                // rögtön jön a manőver: a „most” bemondás elég
+                say(continuePhrase(cur, dist, tm))
+                // a mondat már tartalmazta a távot: a közeli előre jelzéseket nem ismételjük
+                if (dist < 950) { spoken.add(Stage.SHORT); spoken.add(Stage.KM1); spoken.add(Stage.KM3) }
+                else if (dist < 3200) { spoken.add(Stage.KM3); if (dist < 1150) spoken.add(Stage.KM1) }
+            }
+            Stage.KM3 -> say("3 kilométer múlva ${actionPhrase(tm)}.")
+            Stage.KM1 -> say("1 kilométer múlva ${actionPhrase(tm)}.")
+            Stage.SHORT -> say("${spokenDist(dist)} ${actionPhrase(tm)}.")
+            Stage.NOW -> {
+                if (arrive) return                                           // a megérkezést a megérkezés-figyelő mondja
+                // ha a következő valódi manőver 150 m-en belül jön, egyben mondjuk: „…, majd utána balra.”
+                var nn = ti + 1
+                while (nn < r.maneuvers.size - 1 && silent(r.maneuvers[nn].type)) nn++
+                val after = r.maneuvers.getOrNull(nn)?.takeIf { r.mStart[nn] - r.mStart[ti] < 150 && it.type !in 4..6 }
+                say(cap(actionPhrase(tm)) + (after?.let { ", majd utána ${actionPhrase(it)}" } ?: "") + ".")
+                preset = if (after != null) nn else -1
+            }
+        }
     }
 
     /** Újratervezés a pillanatnyi helyzetből a még hátralévő megállókon át, a menetiránnyal. */
@@ -273,7 +314,7 @@ class Navigator(
                 .onSuccess { rs ->
                     val cur = _active.value ?: return@onSuccess
                     _active.value = cur.copy(route = rs.first(), rerouting = false, offRoute = false, progress = null)
-                    hint = null; spokenFar = -1; spokenNear = -1; offSince = 0
+                    hint = null; speechFor = -1; spoken.clear(); preset = -1; offSince = 0
                     sendPeers(true)
                 }
                 .onFailure { e ->

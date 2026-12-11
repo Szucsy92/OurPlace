@@ -72,7 +72,9 @@ private class RoadRoute(val forId: String, val from: LatLng, val to: LatLng, val
  * illesztése (`fitN` változásakor; `bottomFrac`: a térkép alsó része, amit a tervező lap takar).
  */
 class NavMap(val routes: List<NavRoute> = emptyList(), val selected: Int = 0, val active: NavRoute? = null, val activeFrom: Int = 0,
-             val stops: List<Waypoint> = emptyList(), val peers: List<Pair<String, PeerNav>> = emptyList(), val fitN: Int = 0, val bottomFrac: Float = 0f)
+             val stops: List<Waypoint> = emptyList(), val peers: List<Pair<String, PeerNav>> = emptyList(), val fitN: Int = 0, val bottomFrac: Float = 0f,
+             /** Navigáció közben az útvonal iránya a pozíciónál (fok): menetirányos térképnél ez forgatja a kamerát (stabilabb, mint az iránytű). */
+             val bearing: Double? = null)
 
 private fun hex(c: androidx.compose.ui.graphics.Color) = String.format("#%06X", 0xFFFFFF and c.toArgb())
 private fun line(pts: List<LatLng>) = JSONObject().put("type", "LineString").put("coordinates", JSONArray(pts.map { JSONArray(listOf(it.lng, it.lat)) }))
@@ -331,6 +333,7 @@ fun LiveMap(
     val zoomKmh = remember { doubleArrayOf(0.0) }   // a követett személy simított sebessége (km/h) a dinamikus követési zoomhoz
     val onUserTouchNow by rememberUpdatedState(onUserTouch)
     val onPickRouteNow by rememberUpdatedState(onPickRoute)
+    val navNow by rememberUpdatedState(nav)
     val peopleNow by rememberUpdatedState(people); val followNow by rememberUpdatedState(follow); val orientNow by rememberUpdatedState(orientation)
     val selectedNow by rememberUpdatedState(selected)
     // Rögzített útvonalak: kijelölt útvonal (id + a koppintás helye), annak adatlapja és a két végpont-buborék helye
@@ -650,21 +653,31 @@ fun LiveMap(
                 val ps = peopleNow.firstOrNull { it.id == f.id }
                 val kmhNow = if (ps?.stoppedSince != null) 0.0 else ((ps?.speed ?: 0.0) * 3.6).coerceAtLeast(0.0)
                 zoomKmh[0] += (kmhNow - zoomKmh[0]) * (1 - Math.exp(-dt / (if (kmhNow > zoomKmh[0]) ZOOM_SPEED_UP_MS else ZOOM_SPEED_DOWN_MS)))
-                val target = if (o == "heading") (headingOf(f.id, peopleNow.any { it.id == f.id && it.isSelf }) ?: bearing) else 0.0
+                val selfF = peopleNow.any { it.id == f.id && it.isSelf }
+                // Navigáció (saját jelölő követése): az irány az útvonalé, a jelölő a térképablak közepe alatt (előre több látszik), és kicsit távolabbi zoom
+                val navCam = selfF && navNow.active != null
+                val target = if (o == "heading") ((if (navCam) navNow.bearing else null) ?: headingOf(f.id, selfF) ?: bearing) else 0.0
+                val padTop = if (navCam) view.height * (if (o == "heading") 0.34 else 0.14) else 0.0
+                val zoomFor = { k: Double -> followZoomForKmh(k) - if (navCam && k > 20) 0.7 else 0.0 }
                 if (holdUntil != 0L) {
                     if (System.currentTimeMillis() < holdUntil) return@withFrameMillis
                     holdUntil = 0; flying = true
-                    m.animateCamera(CameraUpdateFactory.newCameraPosition(CameraPosition.Builder(m.cameraPosition).target(MLatLng(s.lat, s.lng)).bearing(target).zoom(followZoomForKmh(zoomKmh[0])).build()), 1000)
+                    m.animateCamera(CameraUpdateFactory.newCameraPosition(CameraPosition.Builder(m.cameraPosition).target(MLatLng(s.lat, s.lng)).bearing(target).zoom(zoomFor(zoomKmh[0]))
+                        .padding(0.0, padTop, 0.0, 0.0).build()), 1000)
                     return@withFrameMillis
                 }
                 // Időalapú (képkocka-függetlenül egyenletes) simítás + 0,4°-os holttartomány: nincs lépcsőzés és remegés
                 val nb = if (abs(angleDelta(bearing, target)) < 0.4) bearing else smoothAngle(bearing, target, 1 - Math.exp(-dt / 220.0))
                 val c = m.cameraPosition.target!!
                 // Dinamikus zoom: álló helyzetben és gyalog közel, autóval távolabb; a kézi nagyítás / kicsinyítés után a hold lejártával ide tér vissza
-                val z = m.cameraPosition.zoom; val tz = followZoomForKmh(zoomKmh[0])
+                val z = m.cameraPosition.zoom; val tz = zoomFor(zoomKmh[0])
+                // A kamera belső margója: navigációnál fent (a jelölő lejjebb kerül), egyébként nulla – a tervező „mutasd az útvonalat” illesztése se maradjon benne
+                val pad = m.cameraPosition.padding; val curTop = pad?.getOrNull(1) ?: 0.0
+                val padNow = if (abs(curTop - padTop) < 1.0 && (pad?.let { it[0] == 0.0 && it[2] == 0.0 && it[3] == 0.0 } != false)) curTop else curTop + (padTop - curTop) * (1 - Math.exp(-dt / 300.0))
                 val nz = if (abs(tz - z) < 0.005) z else z + (tz - z) * (1 - Math.exp(-dt / ZOOM_EASE_MS))
-                if (abs(c.latitude - s.lat) > 1e-8 || abs(c.longitude - s.lng) > 1e-8 || nb != bearing || nz != z)
-                    m.moveCamera(CameraUpdateFactory.newCameraPosition(CameraPosition.Builder(m.cameraPosition).target(MLatLng(s.lat, s.lng)).bearing(nb).zoom(nz).build()))
+                if (abs(c.latitude - s.lat) > 1e-8 || abs(c.longitude - s.lng) > 1e-8 || nb != bearing || nz != z || padNow != curTop || (pad != null && (pad[0] != 0.0 || pad[2] != 0.0 || pad[3] != 0.0)))
+                    m.moveCamera(CameraUpdateFactory.newCameraPosition(CameraPosition.Builder(m.cameraPosition).target(MLatLng(s.lat, s.lng)).bearing(nb).zoom(nz)
+                        .padding(0.0, padNow, 0.0, 0.0).build()))
             } else if (o == "north" && abs(bearing) > 0.05)
                 m.moveCamera(CameraUpdateFactory.newCameraPosition(CameraPosition.Builder(m.cameraPosition).bearing(smoothAngle(bearing, 0.0, 1 - Math.exp(-dt / 150.0))).build()))
         }
@@ -687,8 +700,11 @@ fun LiveMap(
         peopleNow.firstOrNull { it.id == f.id }?.let { p -> zoomKmh[0] = if (p.stoppedSince != null) 0.0 else ((p.speed ?: 0.0) * 3.6).coerceAtLeast(0.0) }
         val target = if (orientNow == "heading") (headings[f.id] ?: m.cameraPosition.bearing) else 0.0
         flying = true
+        val navCam = navNow.active != null && peopleNow.any { it.id == f.id && it.isSelf }
+        val padTop = if (navCam) view.height * (if (orientNow == "heading") 0.34 else 0.14) else 0.0
         m.animateCamera(CameraUpdateFactory.newCameraPosition(CameraPosition.Builder().target(MLatLng(s.lat, s.lng))
-            .zoom(followZoomForKmh(zoomKmh[0])).bearing(target).build()), 1400)
+            .zoom(followZoomForKmh(zoomKmh[0]) - if (navCam && zoomKmh[0] > 20) 0.7 else 0.0).bearing(if (navCam && orientNow == "heading") (navNow.bearing ?: target) else target)
+            .padding(0.0, padTop, 0.0, 0.0).build()), 1400)
     }
 
     Box(modifier) {

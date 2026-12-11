@@ -1,0 +1,128 @@
+// ══════════════════════════════════════════════════════════════════════════════
+// Speech.kt — A navigáció magyar bemondásai
+//
+// Saját, rövid és nem ismétlődő mondatok a manőverekből: „Haladjon tovább a Csillagfény utcán 2 kilométert, majd
+// forduljon jobbra a Fő utca felé.” – előre jelzés 3 és 1 kilométerrel (gyors úton), városban pár száz méterrel, a
+// manőver pontján egy rövid felszólítás. Autópályán felhajtó / lehajtó (kijárat száma, irány), körforgalomnál a
+// kijárat sorszáma. A névelő (a / az) és a ragok (utcán, úton, az M7-es autópályán) a név alapján.
+//
+// Részei:
+//   • névelő, rag: article / onRoad / toward
+//   • actionPhrase – mit kell tenni (táv nélkül)
+//   • continuePhrase – „Haladjon tovább …, majd …”
+//   • Stage / nextStage – mikor mit mondjunk (egy manőverhez minden szakasz egyszer)
+// ══════════════════════════════════════════════════════════════════════════════
+
+package hu.ourplace.app.domain
+
+import kotlin.math.roundToInt
+
+private const val VOWELS = "aáeéiíoóöőuúüű"
+private val REF = Regex("^([MmEe])\\s?(\\d{1,3})$")
+private val NUM = Regex("^\\d{1,5}$")
+
+/** „a” vagy „az” a szó kiejtése szerint (az M7 = „em-hét”, az 5-ös = „ötös”, az 1-es = „egyes”). */
+fun article(word: String): String {
+    val w = word.trim(); if (w.isEmpty()) return "a"
+    if (REF.matches(w)) return "az"                                // M → „em”, E → „e”
+    // számok: 1 (egy), 1000–1999 (ezer…), 5… (öt…) magánhangzóval kezdődik; 10–19 (tíz…), 100–199 (száz…) nem
+    if (NUM.matches(w)) return when { w[0] == '5' -> "az"; w[0] == '1' && (w.length == 1 || w.length == 4) -> "az"; else -> "a" }
+    return if (w[0].lowercaseChar() in VOWELS) "az" else "a"
+}
+
+/** Számnév-képző: 7 → „es” (hetes), 8 → „as” (nyolcas), 10 → „es” (tízes)… */
+private fun numSuffix(n: String): String {
+    val d = n.trimStart('0').ifEmpty { "0" }
+    val last = d.last()
+    if (last != '0') return when (last) { '3', '8' -> "as"; '5' -> "ös"; '6' -> "os"; else -> "es" }
+    val tens = d.dropLast(1).lastOrNull() ?: return "es"
+    if (d.endsWith("00")) return if (d.endsWith("000")) "es" else "as"
+    return when (tens) { '2', '3', '6', '8' -> "as"; else -> "es" }
+}
+
+/** Útszám melléknévként: „M7” → „M7-es”, „8” → „8-as”. */
+private fun refAdj(ref: String): String? {
+    REF.find(ref.trim())?.let { m -> return "${m.groupValues[1].uppercase()}${m.groupValues[2]}-${numSuffix(m.groupValues[2])}" }
+    if (NUM.matches(ref.trim())) return "${ref.trim()}-${numSuffix(ref.trim())}"
+    return null
+}
+
+/** „a Csillagfény utcán”, „az M7-es autópályán”, „a 8-as úton”; null, ha a ragot nem tudjuk biztosan. */
+fun onRoad(name: String): String? {
+    val n = name.trim(); if (n.isEmpty()) return null
+    refAdj(n)?.let { adj -> return "${article(n)} $adj ${if (n.uppercase().startsWith("M")) "autópályán" else "úton"}" }
+    val low = n.lowercase()
+    val sfx = listOf("utca" to "utcán", "körút" to "körúton", "út" to "úton", "útja" to "útján", "tér" to "téren", "tere" to "terén",
+        "sor" to "soron", "sétány" to "sétányon", "köz" to "közön", "rakpart" to "rakparton", "híd" to "hídon", "fasor" to "fasoron",
+        "dűlő" to "dűlőn", "lejtő" to "lejtőn", "park" to "parkon", "körönd" to "köröndön", "árok" to "árkon", "liget" to "ligeten")
+    for ((end, on) in sfx) if (low.endsWith(" $end") || low == end) return "${article(n)} ${n.dropLast(end.length)}$on"
+    return null
+}
+
+/** „a Fő utca felé”, „az M0 felé” – rag nélkül, minden névvel helyes. */
+fun toward(name: String): String = "${article(name)} ${name.trim()} felé"
+
+private fun target(m: Maneuver): String? = m.streetName ?: m.ref
+
+/** Mit kell tenni ennél a manővernél (táv nélkül, kisbetűvel kezdve). */
+fun actionPhrase(m: Maneuver): String {
+    val t = target(m)
+    val to = t?.let { " ${toward(it)}" } ?: ""
+    return when (m.type) {
+        4, 5, 6 -> when (m.type) { 5 -> "megérkezik, az úti cél jobb oldalon lesz"; 6 -> "megérkezik, az úti cél bal oldalon lesz"; else -> "megérkezik az úti célhoz" }
+        9 -> "tartson jobbra$to"; 10 -> "forduljon jobbra$to"; 11 -> "forduljon élesen jobbra$to"
+        16 -> "tartson balra$to"; 15 -> "forduljon balra$to"; 14 -> "forduljon élesen balra$to"
+        12, 13 -> "forduljon vissza"
+        17, 18, 19 -> {
+            val side = when (m.type) { 18 -> " jobbra"; 19 -> " balra"; else -> "" }
+            "hajtson fel$side a felhajtóra" + (m.ref?.let { " ${toward(it)}" } ?: m.toward?.let { " $it felé" } ?: to)
+        }
+        20, 21 -> {
+            val n = m.exitNo?.substringBefore(',')?.trim()?.takeWhile { it.isDigit() }.orEmpty()
+            (if (n.isNotEmpty()) "hajtson le ${article(n)} $n-${numSuffix(n)} kijáraton" else "hajtson le a kijáraton") + (m.toward?.let { " $it felé" } ?: to)
+        }
+        22 -> "haladjon egyenesen$to"; 23 -> "tartson jobbra$to"; 24 -> "tartson balra$to"
+        25, 37, 38 -> "csatlakozzon a forgalomhoz" + (m.ref?.let { " ${onRoad(it) ?: toward(it)}" } ?: "")
+        26 -> if (m.exitCount > 0) "a körforgalomból a ${m.exitCount}. kijáraton hajtson ki$to" else "hajtson be a körforgalomba"
+        27 -> "hajtson ki a körforgalomból$to"
+        28 -> "hajtson fel a kompra"; 29 -> "hajtson le a kompról"
+        else -> "haladjon tovább$to"
+    }
+}
+
+fun cap(s: String) = s.replaceFirstChar { it.uppercase() }
+
+/** „Haladjon tovább a Csillagfény utcán 2 kilométert, majd forduljon jobbra a Fő utca felé.” */
+fun continuePhrase(current: Maneuver?, distM: Double, next: Maneuver): String {
+    val on = current?.let { c -> (c.streetName ?: c.ref)?.let { onRoad(it) } }
+    val how = if (distM >= 950) "${kmWords(distM)}t" else null           // „2 kilométert”
+    val head = listOfNotNull("Haladjon tovább", on, how).joinToString(" ")
+    val then = if (distM < 950) "majd ${spokenDist(distM)} ${actionPhrase(next)}" else "majd ${actionPhrase(next)}"
+    return "$head, $then."
+}
+
+private fun kmWords(m: Double): String {
+    val k = (m / 500).roundToInt() / 2.0
+    return if (m >= 10_000) "${(m / 1000).roundToInt()} kilométer" else (if (k % 1.0 == 0.0) "${k.toInt()}" else "${k.toInt()},5") + " kilométer"
+}
+
+// ───────── Mikor mit mondjunk ─────────
+/** Bemondási szakaszok egy manőverhez; mindegyik legfeljebb egyszer hangzik el. */
+enum class Stage { CONTINUE, KM3, KM1, SHORT, NOW }
+
+/**
+ * A következő bemondás (ha esedékes). `done`: a már elhangzott szakaszok ennél a manővernél. `fast`: gyors úton
+ * vagyunk (3 és 1 km-es előre jelzés), `slow`: gyalog / kerékpár.
+ */
+fun nextStage(dist: Double, speedMs: Double, fast: Boolean, slow: Boolean, done: Set<Stage>): Stage? {
+    val now = if (slow) 18.0 else maxOf(30.0, speedMs * 4)
+    val short = if (slow) 90.0 else maxOf(220.0, speedMs * 13)
+    return when {
+        dist <= now -> Stage.NOW.takeIf { it !in done }
+        Stage.CONTINUE !in done -> Stage.CONTINUE
+        !slow && fast && dist in 2000.0..3100.0 && Stage.KM3 !in done -> Stage.KM3
+        !slow && dist in 650.0..1100.0 && Stage.KM1 !in done && (fast || speedMs > 11) -> Stage.KM1
+        dist <= short && dist > now * 1.8 && Stage.SHORT !in done -> Stage.SHORT
+        else -> null
+    }
+}

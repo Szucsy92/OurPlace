@@ -43,7 +43,9 @@ data class Waypoint(val id: String, val name: String, val lat: Double, val lng: 
  * jelzés („Forduljon jobbra a Fő utcára”), `pre`: a manőver pontján mondandó szöveg.
  */
 data class Maneuver(val type: Int, val text: String, val alert: String?, val pre: String?, val street: String?,
-                    val begin: Int, val end: Int, val lengthM: Double, val timeS: Double, val leg: Int, val names: List<String> = emptyList()) {
+                    val begin: Int, val end: Int, val lengthM: Double, val timeS: Double, val leg: Int, val names: List<String> = emptyList(),
+                    /** Körforgalomban a kijárat sorszáma; autópálya-lehajtón a kijárat száma és iránya (táblákról). */
+                    val exitCount: Int = 0, val exitNo: String? = null, val toward: String? = null) {
     /** Útszám (M5, M0, 7, 4602…) a nevek közül – a térképen az útvonal mentén táblaként jelenik meg. */
     val ref: String? get() = names.filter { ROAD_REF.matches(it) }.map { it.uppercase().replace(" ", "") }
         .minByOrNull { when { it.startsWith("M") -> 0; it.startsWith("E") -> 2; else -> 1 } }
@@ -145,7 +147,8 @@ private fun parseTrip(trip: JSONObject): NavRoute {
             val names = m.optJSONArray("street_names")?.let { a -> (0 until a.length()).map { a.optString(it).trim() }.filter { it.isNotEmpty() } } ?: emptyList()
             val street = names.joinToString(", ").takeIf { it.isNotBlank() }
             mans.add(Maneuver(m.optInt("type"), s("instruction") ?: "", s("verbal_transition_alert_instruction"), s("verbal_pre_transition_instruction"), street,
-                off + m.optInt("begin_shape_index"), off + m.optInt("end_shape_index"), m.optDouble("length", 0.0) * 1000, m.optDouble("time", 0.0), li, names))
+                off + m.optInt("begin_shape_index"), off + m.optInt("end_shape_index"), m.optDouble("length", 0.0) * 1000, m.optDouble("time", 0.0), li, names,
+                m.optInt("roundabout_exit_count"), signText(m, "exit_number_elements"), signText(m, "exit_toward_elements") ?: signText(m, "exit_branch_elements")))
         }
         legEnds.add(pts.size - 1)
     }
@@ -153,6 +156,10 @@ private fun parseTrip(trip: JSONObject): NavRoute {
     if (pts.size < 2) error("üres útvonal")
     return NavRoute(pts, mans, legEnds, sum.optDouble("length", 0.0) * 1000, sum.optDouble("time", 0.0), sum.optBoolean("has_toll"), sum.optBoolean("has_highway"))
 }
+
+/** A Valhalla tábla-adatából (sign) az első elem szövege. */
+private fun signText(m: JSONObject, key: String): String? =
+    m.optJSONObject("sign")?.optJSONArray(key)?.let { a -> (0 until minOf(a.length(), 2)).mapNotNull { a.optJSONObject(it)?.optString("text")?.trim()?.takeIf { t -> t.isNotEmpty() } }.joinToString(", ") }?.ifEmpty { null }
 
 // ───────── Tartalék: OSRM válasz (ha a Valhalla nem érhető el) ─────────
 /**
@@ -184,7 +191,8 @@ private fun parseOsrmRoute(r: JSONObject): NavRoute {
             val name = st.optString("name").trim(); val ref = st.optString("ref").trim()
             val names = (ref.split(";").map { it.trim() } + name).filter { it.isNotEmpty() }
             val (type, text) = osrmText(m.optString("type"), m.optString("modifier"), m.optInt("exit", 0), names.firstOrNull { it == ref.split(";").first().trim() && ref.isNotEmpty() } ?: name.ifEmpty { ref })
-            mans.add(Maneuver(type, text, text, text, names.joinToString(", ").ifEmpty { null }, begin, end, st.optDouble("distance", 0.0), st.optDouble("duration", 0.0), li, names))
+            mans.add(Maneuver(type, text, text, text, names.joinToString(", ").ifEmpty { null }, begin, end, st.optDouble("distance", 0.0), st.optDouble("duration", 0.0), li, names,
+                m.optInt("exit", 0), null, st.optString("destinations").trim().ifEmpty { null }))
         }
         legEnds.add(pts.size - 1)
     }
@@ -263,6 +271,13 @@ fun progressOn(r: NavRoute, snap: Snap): NavProgress {
     }
     val leg = r.legEnds.indexOfFirst { r.cum[it] >= snap.along - 1 }.coerceAtLeast(0)
     return NavProgress(snap, next, dNext, (r.cum.last() - snap.along).coerceAtLeast(0.0), rem, leg, (r.cum[r.legEnds[leg]] - snap.along).coerceAtLeast(0.0))
+}
+
+/** Az útvonal iránya (fok) a `seg` szakasznál: az első, legalább 15 m-re lévő pont felé (rövid szakaszok remegése nélkül). */
+fun routeBearing(r: NavRoute, seg: Int): Double? {
+    val i = seg.coerceIn(0, r.points.size - 2); val from = r.points[i]
+    for (j in i + 1 until r.points.size) if (r.cum[j] - r.cum[i] >= 15.0) return bearingDegrees(from, r.points[j])
+    return if (r.points.size > i + 1) bearingDegrees(from, r.points.last()) else null
 }
 
 /** Letértünk-e: a megengedett eltérés a pontossághoz és a sebességhez igazodik. */

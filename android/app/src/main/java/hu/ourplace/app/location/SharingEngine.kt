@@ -185,10 +185,34 @@ class SharingEngine(
         sensors.start(stepsAllowed); env.start()
         _state.update { it.copy(tracking = true, error = null, hasStepSensor = sensors.hasStepDetector) }
         job = scope.launch {
-            location.fixes(interval) { visible }.catch { e -> _state.update { s -> s.copy(error = if (e is SecurityException) "denied" else "error") } }
+            // Az őrkutya (újrafeliratkozás, gyors fix) navigáció közben háttérben is fut
+            launch { holdWhileStill() }
+            location.fixes(interval) { visible || navigating }.catch { e -> _state.update { s -> s.copy(error = if (e is SecurityException) "denied" else "error") } }
                 .collect { onFix(it) }
         }
     }
+
+    /**
+     * Állva tartás: sok telefon álló helyzetben (a mozgásérzékelő szerint) leállítja a műholdas frissítést, ilyenkor
+     * nem jön új fix, és a helyzet „keresés…”-re, a társaknál elavultra váltana. Ha 8 mp óta nincs fix, de a telefon
+     * a gyorsulásmérő szerint is mozdulatlan (és lépés sem volt), a helyzet változatlan: frissnek tartjuk, és (megosztásnál)
+     * a társaknak is újraküldjük. Az első mozdulatra a valódi fixek veszik át.
+     */
+    private suspend fun holdWhileStill() {
+        while (true) {
+            kotlinx.coroutines.delay(3000)
+            val now = System.currentTimeMillis(); val s = _state.value
+            val p = s.point ?: continue
+            if (now - lastFixAt < 8000 || !physicallyStill || stepping || sensors.steps.active(now)) continue
+            if ((s.acc ?: 99.0) > 60.0) continue
+            _state.update { it.copy(at = now, still = true) }
+            if (s.sharing && now - lastSent >= publishIntervalMs(visible, true)) {
+                lastSent = now
+                peers().sendLocation(LocationMessage(p.lat, p.lng, now, s.acc, 0.0, s.heading, s.battery?.toDouble(), s.sharingSince, s.stoppedSince ?: now, transportState.mode))
+            }
+        }
+    }
+    private var lastFixAt = 0L
 
     private fun stopTracking() {
         measure.onStop(System.currentTimeMillis())
@@ -206,6 +230,7 @@ class SharingEngine(
 
     // ───────── Egy fix teljes feldolgozása ─────────
     private fun onFix(raw: RawFix) {
+        lastFixAt = System.currentTimeMillis()
         val now = System.currentTimeMillis()
         val at = raw.at ?: now
         if (now - at > 30_000 || at > now + 60_000 || !raw.lat.isFinite() || !raw.lng.isFinite()) return
