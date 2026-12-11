@@ -535,13 +535,20 @@ fun TransportControl(mode: TransportMode?, own: Boolean, manual: Boolean, demo: 
     val progress = remember { Animatable(if (expanded) 1f else 0f) }
     var settling by remember { mutableStateOf(false) }       // a becsukás végéig a felugró réteg látszik
     val lift = remember { Animatable(1f) }                    // becsukás után egy puha „kiemelkedés”
+    val glow = remember { Animatable(0f) }                    // csukás után a választott ikon még sárga, majd fehérré halványul
     LaunchedEffect(expanded) {
-        if (expanded) { settling = true; progress.animateTo(1f, TC_SPRING) }
+        if (expanded) { settling = true; glow.snapTo(0f); progress.animateTo(1f, TC_SPRING) }
         else if (progress.value > 0f) {
-            progress.animateTo(0f, TC_SPRING)
+            var lifted = false
+            progress.animateTo(0f, TC_SPRING) {
+                // A rugó lecsengését nem várjuk meg: amint a buborék gyakorlatilag összecsukódott, azonnal kiemelkedik
+                if (!lifted && value < .04f) {
+                    lifted = true; settling = false
+                    launch { glow.snapTo(1f); kotlinx.coroutines.delay(900); glow.animateTo(0f, tween(700, easing = LinearOutSlowInEasing)) }
+                    launch { lift.animateTo(1.09f, tween(140, easing = FastOutSlowInEasing)); lift.animateTo(1f, TC_LIFT) }
+                }
+            }
             settling = false
-            lift.animateTo(1.09f, tween(140, easing = FastOutSlowInEasing))
-            lift.animateTo(1f, TC_LIFT)
         } else settling = false
     }
     val p = progress.value
@@ -554,7 +561,8 @@ fun TransportControl(mode: TransportMode?, own: Boolean, manual: Boolean, demo: 
     Box(modifier) {
         // Alap (csukott) gomb; amíg a felugró réteg látszik, el van rejtve, így nincs két egymásra rajzolt ikon
         Box(Modifier.size(48.dp).scale(lift.value).alpha(if (layered) 0f else 1f).glass(shape = CircleShape).padding(6.dp).clip(CircleShape)
-            .clickable(enabled = own && !layered) { open = true }, contentAlignment = Alignment.Center) { LIcon(icon(current), size = 16.dp) }
+            .clickable(enabled = own && !layered) { open = true }, contentAlignment = Alignment.Center) {
+            LIcon(icon(current), size = 16.dp, tint = androidx.compose.ui.graphics.lerp(pal.foreground, pal.primary, glow.value)) }
         // A felugró ablak a buboréknál nagyobb (TC_PAD körben), így az árnyéka nincs levágva: nem „rezzen” a csukott gombra váltáskor
         val padPx = with(androidx.compose.ui.platform.LocalDensity.current) { TC_PAD.roundToPx() }
         if (layered) androidx.compose.ui.window.Popup(alignment = Alignment.TopStart, offset = androidx.compose.ui.unit.IntOffset(-padPx, -padPx), onDismissRequest = { open = false },
