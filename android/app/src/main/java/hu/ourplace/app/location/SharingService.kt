@@ -6,6 +6,7 @@
 //
 // Részei:
 //   • onStartCommand – értesítés, előtérbe lépés, wakelock
+//   • Mélyalvás – a wakelock elengedése álló, takarékos helyzetben, 5 percenkénti ébresztés (AlarmManager)
 //   • onDestroy
 // ══════════════════════════════════════════════════════════════════════════════
 
@@ -18,6 +19,10 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.SystemClock
+import hu.ourplace.app.domain.DEEP_SLEEP_PULSE_AWAKE_MS
+import hu.ourplace.app.domain.DEEP_SLEEP_PULSE_MS
+import kotlinx.coroutines.*
 import androidx.core.app.NotificationCompat
 import hu.ourplace.app.OurPlaceApp
 import hu.ourplace.app.R
@@ -29,7 +34,34 @@ import hu.ourplace.app.ui.MainActivity
  */
 class SharingService : Service() {
     private var wake: PowerManager.WakeLock? = null
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var sleepWatch: Job? = null
     override fun onBind(i: Intent?): IBinder? = null
+
+    // ───────── Wakelock és mélyalvás ─────────
+    private val pm get() = getSystemService(POWER_SERVICE) as PowerManager
+    private fun hold() { if (wake?.isHeld != true) wake = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "OurPlace:sharing").apply { setReferenceCounted(false); acquire() } }
+    private fun letGo() { wake?.takeIf { it.isHeld }?.release() }
+    private fun pulseIntent() = PendingIntent.getService(this, 3, Intent(this, SharingService::class.java).setAction(ACTION_PULSE),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    private fun schedulePulse() {
+        val am = getSystemService(ALARM_SERVICE) as AlarmManager
+        // Pontatlan, de mélyalvásban (Doze) is lefutó ébresztés; külön engedély nem kell
+        am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + DEEP_SLEEP_PULSE_MS, pulseIntent())
+    }
+    private fun cancelPulse() { (getSystemService(ALARM_SERVICE) as AlarmManager).cancel(pulseIntent()) }
+    /** A motor mélyalvás-jelzése: igaz → a CPU elengedhető (+ ébresztő); hamis → vissza a wakelock és újracsatlakozás. */
+    private fun watchSleep(graph: hu.ourplace.app.AppGraph) {
+        if (sleepWatch != null) return
+        sleepWatch = scope.launch {
+            var was = false
+            graph.engine.deepSleep.collect { sleep ->
+                if (sleep) { schedulePulse(); letGo() }
+                else { cancelPulse(); hold(); if (was) graph.peers.wake() }
+                was = sleep
+            }
+        }
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val graph = (application as OurPlaceApp).graph
@@ -41,15 +73,24 @@ class SharingService : Service() {
         }
         val n = notification(this, graph.navigator.notifText.value, graph.engine.state.value.sharing)
         if (Build.VERSION.SDK_INT >= 29) startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION) else startForeground(NOTIF_ID, n)
-        if (wake == null) wake = (getSystemService(POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "OurPlace:sharing").apply { acquire() }
+        if (intent?.action == ACTION_PULSE) {
+            // Ébresztés mélyalvásból: rövid ideig ébren (P2P újraépül, „itt vagyok” kimegy, néző esetén pontos módra vált)
+            if (graph.engine.deepSleep.value) {
+                pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "OurPlace:pulse").acquire(DEEP_SLEEP_PULSE_AWAKE_MS)
+                graph.engine.pulse(); schedulePulse()
+            }
+            return START_STICKY
+        }
+        if (!graph.engine.deepSleep.value) hold()
+        watchSleep(graph)
         graph.engine.setPermissionGranted(true)
         return START_STICKY
     }
 
-    override fun onDestroy() { wake?.takeIf { it.isHeld }?.release(); wake = null; super.onDestroy() }
+    override fun onDestroy() { cancelPulse(); scope.cancel(); letGo(); wake = null; super.onDestroy() }
 
     companion object {
-        const val CHANNEL = "sharing"; const val NOTIF_ID = 7; const val ACTION_STOP = "hu.ourplace.STOP"; const val EXTRA_EXIT = "exit"
+        const val CHANNEL = "sharing"; const val NOTIF_ID = 7; const val ACTION_STOP = "hu.ourplace.STOP"; const val EXTRA_EXIT = "exit"; const val ACTION_PULSE = "hu.ourplace.PULSE"
 
         /** Az állandó értesítés: navigáció közben a következő manőver (távolság + utasítás), különben a megosztás ténye. */
         fun notification(ctx: Context, nav: String?, sharing: Boolean): android.app.Notification {

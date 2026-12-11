@@ -103,6 +103,7 @@ class SharingEngine(
         override fun onPhysicallyStill(still: Boolean) { physicallyStill = still; _state.update { it.copy(physicallyStill = still) }; if (!still) wakeIfPaused() }
         override fun onSignificantMotion() { motionWake() }
         override fun onBattery(percent: Int?) { _state.update { it.copy(battery = percent) } }
+        override fun onCharging(on: Boolean) { charging = on }
     })
     private val env = EnvironmentSignals(ctx, { kind, metered, regained ->
         _state.update { it.copy(net = kind, metered = metered) }
@@ -133,6 +134,22 @@ class SharingEngine(
     }
     /** Lépés, járás vagy a mozdulatlanság vége: csak a szüneteltetett GPS-t ébreszti (máskor a fixek úgyis jönnek). */
     private fun wakeIfPaused() { if (curInterval == PAUSED_GPS_MS) motionWake() }
+
+    // ───────── Mélyalvás (a CPU is alhat; a SharingService engedi el / veszi vissza a wake lockot) ─────────
+    /** Beállítás: „Mélyalvás álló helyzetben” (alapból ki; 30% alatt töltés nélkül magától is él). */
+    @Volatile var deepSleepPref = store.loadPrefs().deepSleep
+    private var charging = false
+    private var pausedSince = 0L
+    private val _deepSleep = MutableStateFlow(false)
+    /** Igaz: a CPU elengedhető, a P2P-kapcsolat ilyenkor megszakadhat; mozgásra vagy 5 percenkénti ébresztéskor áll helyre. */
+    val deepSleep: StateFlow<Boolean> = _deepSleep.asStateFlow()
+    private fun updateDeepSleep(now: Long = System.currentTimeMillis()) {
+        val paused = curInterval == PAUSED_GPS_MS && pausedSince > 0 && job?.isActive == true
+        val ok = paused && deepSleepAllowed(now - pausedSince, precise(powerContext()), deepSleepPref, _state.value.battery, charging)
+        if (_deepSleep.value != ok) _deepSleep.value = ok
+    }
+    /** Ébresztés mélyalvásból (5 percenként): a következő „itt vagyok” azonnal menjen ki, a kapcsolatok épüljenek újra. */
+    fun pulse() { lastSent = 0; peers().wake() }
 
     // ───────── Energia-mód (pontos / takarékos) ─────────
     /** Az utolsó fix szerint tartósan áll-e (a GPS szüneteltetéséhez és a ritkításhoz). */
@@ -204,7 +221,8 @@ class SharingEngine(
         if (!shouldTrack()) { if (job != null || _state.value.tracking) stopTracking(); return }
         val want = desiredNow()
         if (job?.isActive == true) restartWithInterval(want)
-        else { curInterval = want; _state.update { it.copy(gpsIntervalMs = want) }; startTracking(want) }
+        else { curInterval = want; _state.update { it.copy(gpsIntervalMs = want) }; pausedSince = if (want == PAUSED_GPS_MS) System.currentTimeMillis() else 0L; startTracking(want) }
+        updateDeepSleep()
     }
     init {
         // A „nézem”-jelzés változása (valaki megnyitotta / bezárta az appot): pontos ↔ takarékos mód.
@@ -238,6 +256,7 @@ class SharingEngine(
         while (true) {
             kotlinx.coroutines.delay(3000)
             val now = System.currentTimeMillis(); val s = _state.value
+            updateDeepSleep(now)
             val p = s.point ?: continue
             val paused = curInterval == PAUSED_GPS_MS
             if ((!paused && now - lastFixAt < 8000) || !physicallyStill || stepping || sensors.steps.active(now)) continue
@@ -255,12 +274,15 @@ class SharingEngine(
         measure.onStop(System.currentTimeMillis())
         job?.cancel(); job = null; sensors.stop(); env.stop(); physicallyStill = false
         stoppedAt = System.currentTimeMillis(); anchorForWake = null; recentFixes.clear(); lastCalm = false
+        pausedSince = 0L; _deepSleep.value = false
         _state.update { it.copy(tracking = false) }
     }
 
     private fun restartWithInterval(ms: Long) {
         if (ms == curInterval) return
         curInterval = ms; _state.update { it.copy(gpsIntervalMs = ms) }
+        pausedSince = if (ms == PAUSED_GPS_MS) System.currentTimeMillis() else 0L
+        updateDeepSleep()
         job?.cancel(); job = null
         if (shouldTrack()) startTracking(ms)
     }

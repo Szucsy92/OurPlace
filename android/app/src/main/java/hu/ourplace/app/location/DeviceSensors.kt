@@ -31,6 +31,7 @@ interface SensorListenerOut {
     fun onPhysicallyStill(still: Boolean) {}
     fun onSignificantMotion() {}
     fun onBattery(percent: Int?) {}
+    fun onCharging(charging: Boolean) {}
 }
 
 /**
@@ -104,6 +105,7 @@ class DeviceSensors(private val ctx: Context, private val out: SensorListenerOut
     private fun readBattery(i: Intent?) {
         val lvl = i?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1; val scale = i?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
         out.onBattery(if (lvl >= 0 && scale > 0) Math.round(lvl * 100f / scale) else null)
+        out.onCharging((i?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0)
     }
 
     /** @param stepsAllowed az ACTIVITY_RECOGNITION engedély megvan-e (lépésérzékelőhöz Android 10+-on kell). */

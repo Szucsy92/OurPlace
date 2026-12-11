@@ -511,6 +511,16 @@ private fun SettingsMain(selfColor: String, onRooms: () -> Unit, onNav: () -> Un
             else PPButton({ g.checkForUpdate(true) }, variant = Variant.Outline, small = true, enabled = check != "checking") { BtnText("Keresés", it, true) }
         }
         nav("Térkép forrás", "info", onSource)
+        // Mélyalvás álló helyzetben: alapból ki; 30% alatt (töltés nélkül) magától is él
+        val prefs by g.prefs.collectAsState()
+        Row(Modifier.fillMaxWidth().glassInset().padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.weight(1f)) {
+                Txt("Mélyalvás álló helyzetben", size = 14f, weight = 600)
+                Txt("Ha 10 perce állsz és senki sem néz, a telefon teljesen elalszik; 5 percenként (mélyalvásban ritkábban) jelez, mozdulatra azonnal ébred. " +
+                    "A társak addig a legutóbbi helyedet látják. 30% alatt töltés nélkül kikapcsolt állásban is működik.", size = 12f, color = pal.mutedForeground, lineHeight = 16f)
+            }
+            PPSwitch(prefs.deepSleep, { on -> g.updatePrefs { it.copy(deepSleep = on) } })
+        }
         MeasureSettings()
         PPButton({ (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("napló", g.engine.filterLog.joinToString("\n").ifEmpty { "(üres)" })); g.toast("success", "Napló másolva") },
             Modifier.fillMaxWidth(), variant = Variant.Outline, small = true) { BtnText("Szűrő napló másolása", it, true) }

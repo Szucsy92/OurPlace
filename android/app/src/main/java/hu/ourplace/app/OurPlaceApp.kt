@@ -181,7 +181,7 @@ class AppGraph(val app: Application) {
     private fun setRooms(r: List<SavedRoom>) { rooms.value = r; store.saveRooms(r); resync() }
 
     fun saveProfile(p: LocalProfile) { profile.value = p; store.saveProfile(p); resync() }
-    fun updatePrefs(f: (hu.ourplace.app.data.Prefs) -> hu.ourplace.app.data.Prefs) { prefs.value = f(prefs.value); store.savePrefs(prefs.value) }
+    fun updatePrefs(f: (hu.ourplace.app.data.Prefs) -> hu.ourplace.app.data.Prefs) { prefs.value = f(prefs.value); store.savePrefs(prefs.value); engine.deepSleepPref = prefs.value.deepSleep }
     /** Színtéma (rejtett: dupla koppintás a fejlécben lévő márkanévre). Az indítóikon a MainActivity.onStop-ban követi. */
     fun cycleTheme() = updatePrefs { it.copy(colorTheme = hu.ourplace.app.ui.ThemeId.of(it.colorTheme).next().key) }
     fun setPersonColor(id: String, color: String?) { personColors.value = setPersonColor(personColors.value, id, color); store.savePersonColors(personColors.value) }

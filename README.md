@@ -66,6 +66,8 @@ A szobakódok/QR-formátum (`TOKEN` vagy `TOKEN.gazdaKulcs`) és a `#szoba=…&n
 | Nincs megosztás, nincs navigáció, háttér | nincs helymeghatározás | – | – |
 
 A „nézem” jelzés (`watch`) P2P-üzenet: az előtérben lévő app 5 mp-enként küldi a szobáiba, háttérbe lépéskor `false`-t; a megosztó 20 mp-ig tekinti nézőnek a társat. Így ha valaki megnyitja az appot, nálad azonnal valós idejű lesz a helyzet és a navigáció; ha bezárja, visszaáll a takarékos mód. Navigáció és zsebmód mindig pontos.
+
+**Mélyalvás álló helyzetben** (Beállítások, alapból ki): ha 10 perce szünetel a GPS (állsz, senki sem néz, nincs navigáció), a szolgáltatás elengedi a wakelockot, és a telefon teljesen elalszik; a P2P-kapcsolat ilyenkor megszakadhat. 5 percenként `AlarmManager`-ébresztés (Doze alatt az Android 9–15 percre is széthúzhatja): kb. 25 mp ébrenlét, újracsatlakozás, „itt vagyok”, és ha valaki néz, vissza pontos módba. Mozdulatra, lépésre, cellaváltásra azonnal ébred. **30% alatt, töltés nélkül** kikapcsolt kapcsolóval is működik.
 | **Helyszolgáltató** | Fused (GPS + Wi-Fi + cella); **Google Play szolgáltatások nélkül** a platform GPS/hálózati szolgáltatójára vált; szimulált fixek eldobása; Doppler nélküli 0 sebesség = ismeretlen; forrásonkénti időbélyeg; 10 mp-es fix-hiánynál újrapróbálkozás | helyengedély |
 
 A drift-szűrő (`DriftFilter.kt` / `DriftFilter.swift`) a két platformon szinkronban van (haladó járás-ablak, Doppler nélküli távoli klaszter, 1,4 m/s hamis Doppler elleni védelem).

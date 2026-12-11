@@ -10,6 +10,7 @@
 // Részei:
 //   • Állandók
 //   • PowerContext / precise / desiredGpsIntervalMs / publishEveryMs
+//   • Mélyalvás (deepSleepAllowed)
 //   • movementWake
 // ══════════════════════════════════════════════════════════════════════════════
 
@@ -42,6 +43,23 @@ fun desiredGpsIntervalMs(ctx: PowerContext): Long = when {
     ctx.sharing -> if (ctx.calm) PAUSED_GPS_MS else ECO_GPS_MS
     else -> IDLE_GPS_MS
 }
+
+// ───────── Mélyalvás ─────────
+/** Ennyi szüneteltetett (álló) idő után engedjük el a CPU-t. */
+const val DEEP_SLEEP_AFTER_MS = 10 * 60_000L
+/** Mélyalvásban ilyen időközönként ébred (újracsatlakozás, „itt vagyok”, néző keresése). Az Android mélyalvásban széthúzhatja. */
+const val DEEP_SLEEP_PULSE_MS = 5 * 60_000L
+/** Ennyi ideig marad ébren egy ébresztéskor (a P2P-kapcsolat felépül, a helyzet kimegy). */
+const val DEEP_SLEEP_PULSE_AWAKE_MS = 25_000L
+const val LOW_BATTERY_PERCENT = 30
+
+/**
+ * Elengedhető-e a CPU (mélyalvás): csak takarékos, szüneteltetett GPS mellett, 10 perc állás után, és ha a kapcsoló be van
+ * kapcsolva, vagy az akku legfeljebb 30% és nem töltődik.
+ */
+fun deepSleepAllowed(pausedForMs: Long, precise: Boolean, pref: Boolean, battery: Int?, charging: Boolean): Boolean =
+    !precise && pausedForMs >= DEEP_SLEEP_AFTER_MS &&
+        (pref || (battery != null && battery <= LOW_BATTERY_PERCENT && !charging))
 
 /** Helyzetküldés gyakorisága: pontos módban 1–2 mp (állva 4), takarékosban 10 mp, állva percenként. */
 fun publishEveryMs(precise: Boolean, visible: Boolean, still: Boolean): Long = when {
