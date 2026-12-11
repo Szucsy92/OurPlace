@@ -33,6 +33,9 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import hu.ourplace.app.domain.AddressQuery
+import hu.ourplace.app.domain.TownSplit
+import hu.ourplace.app.domain.matchScore
+import hu.ourplace.app.domain.nameCandidates
 import hu.ourplace.app.domain.parseAddress
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.withLock
@@ -125,62 +128,100 @@ data class PlaceHit(val title: String, val subtitle: String?, val lat: Double, v
                     /** Szűréshez (címkeresésnél): irányítószám, település, házszám – ha a szolgáltató megadta. */
                     val postcode: String? = null, val town: String? = null, val house: String? = null)
 
-/** Helykeresés (Photon) a megadott pont közelébe súlyozva. */
 /** Rövid életű találat-gyorsítótár (gépelés / törlés közben ugyanarra a szövegre ne kérdezzünk újra). */
 private val searchCache = object : LinkedHashMap<String, List<PlaceHit>>(32, .75f, true) {
     override fun removeEldestEntry(e: MutableMap.MutableEntry<String, List<PlaceHit>>?) = size > 40
 }
 /** Egyszerre legfeljebb 2 kérés a keresőszolgáltatóhoz (a sok párhuzamos kérést a Photon elutasíthatja). */
 private val geoSlots = kotlinx.coroutines.sync.Semaphore(2)
+private const val SEARCH_DOWN = "A helykereső most nem érhető el. Próbáld újra pár másodperc múlva."
+private fun hitKey(h: PlaceHit) = "${norm(h.title)}|${norm(h.subtitle ?: "")}"
 
-suspend fun searchPlaces(q: String, near: LatLng?): List<PlaceHit> = withContext(Dispatchers.IO) {
+/**
+ * Részeredmények gyűjtése: minden beérkező válasz után újrarendez és azonnal kiküldi ([onPartial], főszálon),
+ * így a leggyorsabb szolgáltató találatai rögtön látszanak, a lassabbaké utána rendeződnek be.
+ */
+private class Collector(private val onPartial: (List<PlaceHit>) -> Unit, var rank: (List<PlaceHit>) -> List<PlaceHit>) {
+    private val all = ArrayList<PlaceHit>(); private val lock = kotlinx.coroutines.sync.Mutex()
+    var failures = 0; var answers = 0
+    suspend fun add(r: Result<List<PlaceHit>>) {
+        val out = lock.withLock {
+            if (r.isFailure) { failures++; return }
+            answers++; all += r.getOrThrow(); rank(all.distinctBy(::hitKey)).take(10)
+        }
+        if (out.isNotEmpty()) withContext(Dispatchers.Main) { onPartial(out) }
+    }
+    suspend fun result() = lock.withLock { rank(all.distinctBy(::hitKey)).take(10) }
+    suspend fun isEmpty() = lock.withLock { all.isEmpty() }
+}
+
+/**
+ * Helykeresés. [onPartial]: a részeredmények azonnal (a leggyorsabb válasz után már látszik valami).
+ * Cím → [searchAddress]; egyébként település-felismerés, rövidítés-változatok, és ha semmi: a keresés rövidítése.
+ */
+suspend fun searchPlaces(q: String, near: LatLng?, onPartial: (List<PlaceHit>) -> Unit = {}): List<PlaceHit> = withContext(Dispatchers.IO) {
     val key = norm(q) + (near?.let { String.format(Locale.US, "@%.2f,%.2f", it.lat, it.lng) } ?: "")
     synchronized(searchCache) { searchCache[key] }?.let { return@withContext it }
     // Cím („Várpalota, Árpád u. 1, 8100”): külön, címre szabott keresés
-    parseAddress(q)?.let { a -> return@withContext searchAddress(a, near).also { r -> if (r.isNotEmpty()) synchronized(searchCache) { searchCache[key] = r } } }
+    parseAddress(q)?.let { a -> return@withContext searchAddress(a, near, onPartial).also { r -> if (r.isNotEmpty()) synchronized(searchCache) { searchCache[key] = r } } }
     val variants = queryVariants(q).take(2)
-    // 1) Település a keresés elején / végén (pl. „várpalota magyar honvédség”): ha valódi település, a maradékot ott keressük
-    val town = async {
-        townCandidates(q).filter { ' ' !in it.town }.map { c -> async { runCatching { findTown(c.town) }.getOrNull()?.let { c to it } } }
+    var town: Pair<TownSplit, LatLng>? = null
+    val col = Collector(onPartial) { l -> rankHits(l, variants + (town?.first?.rest?.let { queryVariants(it) } ?: emptyList()), town?.second, { it.title }, { it.subtitle }, { LatLng(it.lat, it.lng) }) }
+    // 1) Település a keresés elején / végén (pl. „várpalota magyar honvédség”): ha valódi település, a maradékot ott is keressük
+    val townJob = async {
+        town = townCandidates(q).filter { ' ' !in it.town }.map { c -> async { runCatching { findTown(c.town) }.getOrNull()?.let { c to it } } }
             .awaitAll().firstOrNull { it != null }
+        town?.let { (split, at) -> queryVariants(split.rest).take(2).map { v -> async { col.add(runCatching { geocode(v, at, 8, local = true) }) } }.awaitAll() }
     }
     // 2) Az eredeti és a rövidítéses változat, a saját helyzet közelében előnyben
-    val general = variants.map { v -> async { runCatching { geocode(v, near, 8) } } }
-    val t = town.await()
-    val local = t?.let { (split, at) -> queryVariants(split.rest).take(2).map { v -> async { runCatching { geocode(v, at, 8, local = true) } } } }.orEmpty()
-    val results = (local + general).awaitAll()
-    // Ha minden kérés elbukott: barátságos hibaüzenet (a nyers hálózati hiba nem jut a felületre)
+    variants.map { v -> async { col.add(runCatching { geocode(v, near, 8) }) } }.awaitAll()
+    townJob.await()
+    // 3) Semmi: a keresés végéről szavanként rövidítünk (legfeljebb 2 próba) – „…Csapatgyakorlótér Parancsnokság” → „…Csapatgyakorlótér”
+    if (col.isEmpty() && col.answers > 0) for (c in nameCandidates(q).drop(1).take(2)) {
+        col.add(runCatching { geocode(c, town?.second ?: near, 8, local = town != null) })
+        if (!col.isEmpty()) break
+    }
     ensureActive()   // megszakított keresés (új gépelés): ne „hibaként” jelenjen meg
-    if (results.all { it.isFailure }) error("A helykereső most nem érhető el. Próbáld újra pár másodperc múlva.")
-    val hits = results.flatMap { it.getOrDefault(emptyList()) }.distinctBy { "${norm(it.title)}|${norm(it.subtitle ?: "")}" }
-    val allVariants = (variants + (t?.first?.rest?.let { queryVariants(it) } ?: emptyList())).distinct()
-    val ranked = rankHits(hits, allVariants, t?.second, { it.title }, { it.subtitle }, { LatLng(it.lat, it.lng) }).take(10)
-    if (results.none { it.isFailure }) synchronized(searchCache) { searchCache[key] = ranked }
-    ranked
+    if (col.answers == 0) error(SEARCH_DOWN)
+    col.result().also { r -> if (col.failures == 0) synchronized(searchCache) { searchCache[key] = r } }
 }
 
 /**
  * Címkeresés: a Nominatim strukturált keresése (utca + házszám, település, irányítószám) és a Photon szabad szöveges
  * keresése („Árpád utca 1, Várpalota”) együtt; az irányítószámnak / településnek ellentmondó találatok kiesnek, a
- * házszámra pontos találatok előre. Ha a címben intézménynév is volt, arra is keresünk (a település körül).
+ * házszámra pontos találatok előre. Ha a címben intézménynév is volt, arra is keresünk a település körül – ha a teljes
+ * névre nincs találat, egyre rövidebb változatával (nameCandidates).
  */
-private suspend fun searchAddress(a: AddressQuery, near: LatLng?): List<PlaceHit> = coroutineScope {
-    val structured = async {
-        runCatching { nominatim(null, near, 6, false, listOfNotNull("street" to listOfNotNull(a.house, a.street).joinToString(" "),
-            a.town?.let { "city" to it }, a.postcode?.let { "postalcode" to it })) }
-    }
-    val free = async { runCatching { geocode(a.text, near, 8) } }
-    val poi = a.extra?.let { e -> async { runCatching { geocode(listOfNotNull(e, a.town).joinToString(" "), near, 6) } } }
-    val res = listOfNotNull(structured, free, poi).awaitAll()
-    ensureActive()
-    if (res.all { it.isFailure }) error("A helykereső most nem érhető el. Próbáld újra pár másodperc múlva.")
+private suspend fun searchAddress(a: AddressQuery, near: LatLng?, onPartial: (List<PlaceHit>) -> Unit): List<PlaceHit> = coroutineScope {
     fun fits(h: PlaceHit) = (a.postcode == null || h.postcode == null || h.postcode == a.postcode) &&
         (a.town == null || h.town == null || norm(h.town) == norm(a.town) || a.postcode != null && h.postcode == a.postcode)
     val streetKey = norm(a.street).substringBeforeLast(' ')                    // „arpad”
-    val addr = (structured.await().getOrDefault(emptyList()) + free.await().getOrDefault(emptyList())).filter(::fits)
-        .sortedByDescending { h -> (if (a.house != null && h.house == a.house) 2 else 0) + (if (norm("${h.title} ${h.subtitle}").contains(streetKey)) 1 else 0) }
-    val pois = poi?.await()?.getOrDefault(emptyList())?.filter(::fits).orEmpty()
-    (addr + pois).distinctBy { "${norm(it.title)}|${norm(it.subtitle ?: "")}" }.take(10)
+    val poiWords = a.extra?.let { listOf(it) } ?: emptyList()
+    // Sorrend: a pontos házszámú cím, utána az intézmény (ha a nevére illik), utána az utca
+    fun score(h: PlaceHit) = (if (a.house != null && h.house == a.house) 4 else 0) +
+        (if (poiWords.isNotEmpty() && matchScore(poiWords, h.title, null) >= .5) 3 else 0) +
+        (if (norm("${h.title} ${h.subtitle}").contains(streetKey)) 1 else 0)
+    val col = Collector(onPartial) { l -> l.filter(::fits).sortedByDescending(::score) }
+    val jobs = mutableListOf(
+        async { col.add(runCatching { nominatim(null, near, 6, false, listOfNotNull("street" to listOfNotNull(a.house, a.street).joinToString(" "),
+            a.town?.let { "city" to it }, a.postcode?.let { "postalcode" to it })) }) },
+        async { col.add(runCatching { geocode(a.text, near, 8) }) },
+    )
+    // Intézménynév a település körül: teljes név, ha nincs rá találat, egyre rövidebben
+    a.extra?.let { e ->
+        jobs += async {
+            val at = a.town?.let { runCatching { findTown(it) }.getOrNull() } ?: near
+            for (c in nameCandidates(e)) {
+                val r = runCatching { geocode(listOfNotNull(c, a.town).joinToString(" "), at, 6, local = at != null) }
+                col.add(r)
+                if (r.getOrNull()?.any(::fits) == true) break
+            }
+        }
+    }
+    jobs.awaitAll()
+    ensureActive()
+    if (col.answers == 0) error(SEARCH_DOWN)
+    col.result()
 }
 
 /**
@@ -207,10 +248,10 @@ private suspend fun nominatim(q: String?, near: LatLng?, limit: Int, local: Bool
         }
     }.joinToString("&") { "${it.first}=${URLEncoder.encode(it.second, "UTF-8")}" }
     val c = URL("$NOMINATIM?$params").openConnection() as HttpURLConnection
-    c.setRequestProperty("User-Agent", USER_AGENT); c.connectTimeout = 8000; c.readTimeout = 8000
+    c.setRequestProperty("User-Agent", USER_AGENT); c.connectTimeout = 5000; c.readTimeout = 8000
     try {
-        if (c.responseCode != 200) error("A helykereső most nem érhető el.")
-        val arr = org.json.JSONArray(c.inputStream.bufferedReader().readText())
+        if (c.responseCode != 200) { c.disconnect(); error("A helykereső most nem érhető el.") }
+        val arr = org.json.JSONArray(c.inputStream.bufferedReader().use { it.readText() })
         (0 until arr.length()).mapNotNull { i ->
             val o = arr.optJSONObject(i) ?: return@mapNotNull null
             val a = o.optJSONObject("address") ?: JSONObject()
@@ -222,7 +263,7 @@ private suspend fun nominatim(q: String?, near: LatLng?, limit: Int, local: Bool
             PlaceHit(title, sub, o.optString("lat").toDoubleOrNull() ?: return@mapNotNull null, o.optString("lon").toDoubleOrNull() ?: return@mapNotNull null,
                 s("postcode"), place, s("house_number"))
         }
-    } finally { c.disconnect() }
+    } catch (e: Exception) { c.disconnect(); throw e }   // hibánál bontunk; sikernél a kapcsolat újrahasznosul
 }
 
 /** Egy Photon-lekérdezés. [local]: erős helyhez kötés (a megnevezett település körül), a fontosság kevésbé számít. */
@@ -234,10 +275,11 @@ private fun photon(q: String, near: LatLng?, limit: Int, local: Boolean = false,
         if (placeOnly) { add("osm_tag" to "place:city"); add("osm_tag" to "place:town"); add("osm_tag" to "place:village") }
     }.joinToString("&") { "${it.first}=${URLEncoder.encode(it.second, "UTF-8")}" }
     val c = URL("$PHOTON?$params").openConnection() as HttpURLConnection
-    c.setRequestProperty("User-Agent", USER_AGENT); c.connectTimeout = 8000; c.readTimeout = 8000
+    c.setRequestProperty("User-Agent", USER_AGENT); c.connectTimeout = 5000; c.readTimeout = 8000
     try {
-        if (c.responseCode != 200) error("A helykereső most nem érhető el.")
-        val feats = JSONObject(c.inputStream.bufferedReader().readText()).optJSONArray("features") ?: return emptyList()
+        if (c.responseCode != 200) { c.disconnect(); error("A helykereső most nem érhető el.") }
+        // A választ végigolvassuk és lezárjuk, de a kapcsolatot nem bontjuk: a következő kérés ugyanazt a (TLS) kapcsolatot használja – gyorsabb
+        val feats = JSONObject(c.inputStream.bufferedReader().use { it.readText() }).optJSONArray("features") ?: return emptyList()
         return (0 until feats.length()).mapNotNull { i ->
             val f = feats.optJSONObject(i) ?: return@mapNotNull null
             val co = f.optJSONObject("geometry")?.optJSONArray("coordinates") ?: return@mapNotNull null
@@ -250,7 +292,7 @@ private fun photon(q: String, near: LatLng?, limit: Int, local: Boolean = false,
             val sub = listOfNotNull(street.takeIf { name != null }, place.takeIf { it != title }, s("country").takeIf { it != "Magyarország" }).joinToString(", ").ifEmpty { null }
             PlaceHit(title, sub, co.getDouble(1), co.getDouble(0), s("postcode"), place, s("housenumber"))
         }
-    } finally { c.disconnect() }
+    } catch (e: Exception) { c.disconnect(); throw e }
 }
 
 /** A szó valódi település-e (pontos névegyezés, ékezet-függetlenül); ha igen, a középpontja. Gyorsítótárazva: gépelés közben ne kérdezzük újra. */

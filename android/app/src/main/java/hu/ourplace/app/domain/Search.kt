@@ -10,7 +10,8 @@
 //   • ABBREVIATIONS / queryVariants – rövidítések oda-vissza
 //   • townCandidates – lehetséges településnév az elején / végén
 //   • expandAbbrev / AddressQuery / parseAddress – magyar cím felismerése („Várpalota, Árpád u. 1, 8100”)
-//   • matchScore / rankHits – sorrend
+//   • nameCandidates – hosszú név rövidítése, ha arra nincs találat („… Parancsnokság” → „… Csapatgyakorlótér”)
+//   • matchScore / rankHits – sorrend (szavanként, ékezet nélkül, 1 elírást tűrve)
 // ══════════════════════════════════════════════════════════════════════════════
 
 package hu.ourplace.app.domain
@@ -112,14 +113,46 @@ fun parseAddress(q: String): AddressQuery? {
     return AddressQuery(street!!, house, postcode, town, extra)
 }
 
+// ───────── Hosszú nevek rövidítése ─────────
+/** Szavak, amelyek a térképen ritkán szerepelnek a hely nevében (iroda, cégforma, épületrész). */
+private val GENERIC_WORDS = setOf("parancsnoksag", "kft", "zrt", "bt", "nyrt", "kht", "telephely", "bejarat", "porta", "recepcio",
+    "iroda", "irodaja", "szekhely", "epulet", "foepulet", "kozpont", "reszleg", "osztaly")
+
+/**
+ * A név egyre rövidebb változatai: előbb az általános szavak (Parancsnokság, Kft…) nélkül, aztán a végéről szavanként,
+ * legalább 2 szóig. Az elsőt (a teljes nevet) is tartalmazza; legfeljebb 4.
+ */
+fun nameCandidates(name: String): List<String> {
+    val words = name.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+    val out = linkedSetOf(words.joinToString(" "))
+    val core = words.filter { norm(it) !in GENERIC_WORDS }
+    if (core.isNotEmpty()) out += core.joinToString(" ")
+    var w = core
+    while (w.size > 2 && out.size < 4) { w = w.dropLast(1); out += w.joinToString(" ") }
+    return out.filter { it.isNotBlank() }.take(4)
+}
+
 // ───────── Sorrend ─────────
 /** Mennyire illik a találat a kereséshez (0..1): a keresés szavainak (rövidítés-változatokkal) aránya a címben / alcímben. */
 fun matchScore(variants: List<String>, title: String, subtitle: String?): Double {
     val hay = " ${norm(title)} ${norm(subtitle ?: "")} "
+    val hayWords = hay.trim().split(" ")
+    // Egy szó egyezik, ha a cím egy szava így kezdődik, vagy (5+ betűnél) legfeljebb 1 elírással azonos
+    fun hit(w: String) = hay.contains(" $w") || (w.length >= 5 && hayWords.any { h -> Math.abs(h.length - w.length) <= 1 && editDistance(h, w) <= 1 })
     return variants.maxOf { v ->
         val words = norm(v).split(" ").filter { it.length > 1 }
-        if (words.isEmpty()) 0.0 else words.count { hay.contains(" $it") }.toDouble() / words.size
+        if (words.isEmpty()) 0.0 else words.count(::hit).toDouble() / words.size
     }
+}
+
+/** Levenshtein-távolság (rövid szavakra). */
+fun editDistance(a: String, b: String): Int {
+    val d = IntArray(b.length + 1) { it }
+    for (i in 1..a.length) {
+        var prev = d[0]; d[0] = i
+        for (j in 1..b.length) { val t = d[j]; d[j] = minOf(d[j] + 1, d[j - 1] + 1, prev + if (a[i - 1] == b[j - 1]) 0 else 1); prev = t }
+    }
+    return d[b.length]
 }
 
 /**

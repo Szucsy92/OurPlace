@@ -146,7 +146,7 @@ fun RoutePlannerSheet(people: List<PersonTarget>, compact: Boolean, onCompact: (
             scope.launch { offset.snapTo((offset.value + dy).coerceIn(0f, span() + with(dens) { 24.dp.toPx() })) }
         }
     }
-    // Keresés gépelés közben (350 ms szünet után; a szolgáltatót nem terheljük minden betűvel)
+    // Keresés gépelés közben (250 ms szünet után; a szolgáltatót nem terheljük minden betűvel)
     LaunchedEffect(query) {
         val q = query.trim(); searchErr = null; linkHit = null
         // Koordináta, Google Maps / Waze link: azonnal (rövid linknél kibontás után), névkeresés nélkül
@@ -162,9 +162,9 @@ fun RoutePlannerSheet(people: List<PersonTarget>, compact: Boolean, onCompact: (
             if (nameQuery.length < 3) { searching = false; return@LaunchedEffect }
         }
         if (nameQuery.length < 3) { hits = emptyList(); searching = false; return@LaunchedEffect }
-        delay(350); searching = true
-        // Új gépelés megszakítja az előző keresést: ez nem hiba, nem írjuk ki
-        runCatching { searchPlaces(nameQuery, me.point) }.onSuccess { hits = it }
+        delay(250); searching = true
+        // Új gépelés megszakítja az előző keresést: ez nem hiba, nem írjuk ki. A részeredmények azonnal megjelennek.
+        runCatching { searchPlaces(nameQuery, me.point) { partial -> hits = partial } }.onSuccess { hits = it }
             .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; searchErr = it.message?.takeIf { m -> m.any { c -> c in "áéíóöőúüű" } } ?: "A helykereső most nem érhető el. Próbáld újra pár másodperc múlva." }
         searching = false
     }
