@@ -70,12 +70,17 @@ fun HeaderButton(
 /** Fekvő módban függőleges személysáv, a szélein elhalványul. iOS: LandscapeRail. */
 @Composable
 fun LandscapeRail(content: LazyListScope.() -> Unit) {
-    val fade = Brush.verticalGradient(0f to Color.Transparent, 0.12f to Color.Black, 0.88f to Color.Black, 1f to Color.Transparent)
+    // Két kapszula (2 × 72 dp + köz) teljesen látszik: a halványítás fix 14 dp a két szélen, a belső margó ugyanennyi,
+    // így a kapszulák a halványítás alatt / fölött, teljes erővel jelennek meg; a további kapszulák felé görgetve kifutnak
     LazyColumn(
-        Modifier.fillMaxWidth().heightIn(max = 196.dp)
+        Modifier.fillMaxWidth().heightIn(max = 190.dp)
             .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-            .drawWithContent { drawContent(); drawRect(fade, blendMode = BlendMode.DstIn) },
-        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
+            .drawWithContent {
+                drawContent()
+                val f = (14.dp.toPx() / size.height).coerceIn(0f, 0.45f)
+                drawRect(Brush.verticalGradient(0f to Color.Transparent, f to Color.Black, 1f - f to Color.Black, 1f to Color.Transparent), blendMode = BlendMode.DstIn)
+            },
+        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
         content = content,
     )
