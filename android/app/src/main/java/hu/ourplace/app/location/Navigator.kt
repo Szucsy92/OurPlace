@@ -134,7 +134,19 @@ class Navigator(
         _visits.value = v; store.saveVisits(v)
     }
 
-    fun options() = prefs.value.let { RouteOptions(Vehicle.of(it.vehicle), it.avoidTolls, it.truck) }
+    // A tervezés járműve csak az adott tervezésre szól (nem kerül a tartós beállításba): a tervező megnyitásakor mindig az
+    // alapértelmezett (autó) áll vissza, így egy korábban gyalogosan felejtett választás nem viszi kisutakra az autópályán.
+    private val _vehicle = MutableStateFlow(Vehicle.of(prefs.value.vehicle))
+    val planVehicle: StateFlow<Vehicle> = _vehicle.asStateFlow()
+    fun options() = prefs.value.let { RouteOptions(_vehicle.value, it.avoidTolls, it.truck) }
+    /** A tervezőben választott jármű (csak erre a tervezésre); a kapott útvonalak újratervezése. */
+    fun setVehicle(v: Vehicle) { _vehicle.value = v; replan() }
+    /** A tervező megnyitása: üres tervezőnél (új tervezés) a jármű az alapértelmezettre (autó) áll vissza. Meglévő tervet nem bántunk:
+     *  a már megadott megállókkal készült terv (kerékpár, teherautó, gyalog) a járművével marad, nincs automatikus újraszámolás autóval. */
+    fun openPlanner() {
+        if (_plan.value.stops.isNotEmpty()) return
+        _vehicle.value = Vehicle.of(prefs.value.vehicle)
+    }
 
     // ───────── Tervező ─────────
     fun addStop(name: String, at: LatLng) {
@@ -408,7 +420,8 @@ class Navigator(
             val me = withTimeoutOrNull(90_000) { engine.state.mapNotNull { it.point }.first() }
             if (me == null) { if (_active.value == null) engine.setNavigating(false); return@launch }
             val (stops, veh) = saved
-            val o = options().copy(vehicle = Vehicle.of(veh))
+            _vehicle.value = Vehicle.of(veh)                             // a félbehagyott navigáció saját járművével folytatjuk
+            val o = options()
             runCatching { fetchRoutes(listOf(me) + stops.map { it.at }, o, alternates = 0) }
                 .onSuccess { rs ->
                     if (_active.value != null) return@onSuccess

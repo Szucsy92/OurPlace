@@ -105,7 +105,7 @@ fun RoutePlannerSheet(people: List<PersonTarget>, compact: Boolean, onCompact: (
     /** Hely mentése mód (Otthon / Munkahely / kedvenc): a következő választott találat mentődik, nem megálló lesz. */
     var assign by remember { mutableStateOf<FavKind?>(null) }
     var linkHit by remember { mutableStateOf<CoordHit?>(null) }
-    val vehicle = Vehicle.of(prefs.vehicle)
+    val vehicle by nav.planVehicle.collectAsState()
     val shape = RoundedCornerShape(Radius2xl)
     val maxH = (LocalConfiguration.current.screenHeightDp * 0.72f).dp
 
@@ -271,7 +271,7 @@ fun RoutePlannerSheet(people: List<PersonTarget>, compact: Boolean, onCompact: (
                 }
                 Spacer(Modifier.height(10.dp))
                 // ── Jármű és beállítások ──
-                Segmented(Vehicle.entries, vehicle, { it.label }, { v -> g.updatePrefs { it.copy(vehicle = v.key) }; nav.replan() })
+                Segmented(Vehicle.entries, vehicle, { it.label }, { v -> nav.setVehicle(v) })
                 Spacer(Modifier.height(8.dp))
                 Txt("Bemondás", size = 12f, weight = 600, color = pal.mutedForeground, modifier = Modifier.padding(start = 4.dp, bottom = 4.dp))
                 VoiceModePicker(VoiceMode.of(prefs.voiceMode)) { m -> g.updatePrefs { it.copy(voiceMode = m.key) } }

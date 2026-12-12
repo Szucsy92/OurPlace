@@ -179,6 +179,7 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
                 else g.toast("warning", "Ebből a linkből nem olvasható ki hely.")
                 return@collect
             }
+            if (g.navigator.active.value == null) g.navigator.openPlanner()      // előbb az alapértelmezett jármű, utána a megálló (különben a régi járművel tervezne)
             g.navigator.addStop(hit.name ?: String.format(Locale.US, "%.5f, %.5f", hit.lat, hit.lng), LatLng(hit.lat, hit.lng))
             if (g.navigator.active.value == null) { dialog = null; plannerOpen = true; plannerCompact = false }
         }
@@ -386,7 +387,7 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
                         Modifier.align(Alignment.BottomStart).padding(bottom = 16.dp + mapInBottom, start = 12.dp)) { mode -> g.engine.setManualTransport(mode) }
                 }
                 // Útvonaltervező buborék (jobbra lent) / navigáció közben az érkezés és a vezérlők
-                if (navActive == null && !pickNav) SearchBubble(plan.stops.isNotEmpty(), { plannerOpen = true; if (plan.stops.isNotEmpty() && plan.routes.isEmpty()) g.navigator.replan() },
+                if (navActive == null && !pickNav) SearchBubble(plan.stops.isNotEmpty(), { g.navigator.openPlanner(); plannerOpen = true; if (plan.stops.isNotEmpty() && plan.routes.isEmpty()) g.navigator.replan() },
                     Modifier.align(Alignment.BottomEnd).padding(bottom = 16.dp + mapInBottom, end = 12.dp))
                 // Kinyitott lépéslista: bárhova koppintva a térképen becsukódik
                 if (showSteps && navActive != null) Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { stepsTick = -Math.abs(stepsTick) - 1 } })
