@@ -120,9 +120,9 @@ internal fun MapMarker(p: MapPerson, s: MState, onLongPress: () -> Unit = {}, on
                 val w = 5.dp.toPx(); val h = 9.dp.toPx(); val cx = size.width / 2f
                 drawPath(Path().apply { moveTo(cx, 0f); lineTo(cx + w, h); lineTo(cx - w, h); close() }, color)
             })
-        // Saját jelölő: „folyékony” buborék a jelölő mögött a választott színnel – lassan hullámzik, néha cseppet enged,
-        // ami kiszakad és visszaolvad (a pulzáló gyűrű helyett)
-        if (p.isSelf) LiquidBlob(color, Modifier.align(Alignment.Center))
+        // Minden jelölő (a sajátunk és a társaké is): „folyékony” buborék a jelölő mögött a személy színével – lassan hullámzik,
+        // néha cseppet enged, ami kiszakad és visszaolvad (a pulzáló gyűrű helyett)
+        LiquidBlob(color, Modifier.align(Alignment.Center))
         // Maga a jelölő
         Box(Modifier.align(Alignment.Center).size(48.dp)
             .drawBehind { drawCircle(pl.tint.copy(alpha = .12f), radius = size.minDimension / 2f + 0.5.dp.toPx(), style = Stroke(1.dp.toPx())) }
