@@ -111,11 +111,14 @@ fun valhallaRequest(stops: List<LatLng>, o: RouteOptions, alternates: Int, headi
             if (o.vehicle == Vehicle.CAR || o.vehicle == Vehicle.TRUCK) put("search_filter", JSONObject().put("min_road_class", "residential"))
         })
     }
-    val tolls = if (o.avoidTolls) 0.0 else 0.5
+    // Fizetős utak: ha nem kerüljük, teljes értékű útnak számítanak (1.0) – magyar autópályák OSM-ben fizetősként (toll) jelöltek,
+    // a korábbi 0.5 büntetése lassabb, hosszabb mellékútra terelte a tervet. Így a leggyorsabb útvonal készül (mint a Google Mapsé).
+    val tolls = if (o.avoidTolls) 0.0 else 1.0
     val co = JSONObject()
-    // Idő- és kilométer-takarékos: autópálya / főút előnyben, földút (burkolatlan, „track”) kizárva, lakóövezeti utca kerülve
+    // Idő szerinti tervezés: autópálya / főút előnyben, földút (burkolatlan, „track”) kizárva, lakóövezeti utca kerülve.
+    // use_distance = 0 (csak az idő számít): a korábbi 0.15 a rövidebb, de lassabb utakat részesítette előnyben.
     fun motor(j: JSONObject) = j.put("use_tolls", tolls).put("use_highways", 1.0).put("use_tracks", 0.0).put("exclude_unpaved", true)
-        .put("use_living_streets", 0.1).put("use_distance", 0.15).apply { if (o.avoidTolls) put("exclude_tolls", true) }
+        .put("use_living_streets", 0.1).put("use_distance", 0.0).apply { if (o.avoidTolls) put("exclude_tolls", true) }
     when (o.vehicle) {
         Vehicle.CAR -> co.put("auto", motor(JSONObject()))
         Vehicle.TRUCK -> co.put("truck", motor(JSONObject())

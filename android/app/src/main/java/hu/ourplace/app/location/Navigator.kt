@@ -194,6 +194,7 @@ class Navigator(
         _active.value = ActiveNav(r, p.stops, veh)
         recordStops(p.stops)
         hint = null; speechFor = -1; spoken.clear(); preset = -1; lastRoadSaid = null; offSince = 0; lastReroute = 0; lastPeerSend = 0; lastNotifKey = ""
+        paceActual = 0.0; paceSim = 0.0; lastRaw = null; lastRawRoute = null
         engine.setNavigating(true)
         if (prefs.value.navVoice) voice.warm()
         // az első bemondás („Haladjon tovább a … utcán, majd …”) az első helyzettel jön
@@ -230,7 +231,7 @@ class Navigator(
             // Zsebben a pontatlanabb fix könnyen „letérésnek” látszik: közeli eltérésnél a bemondások nem maradnak ki
             if (snap.off > 150) return
         } else offSince = 0
-        val pr = progressOn(r, snap)
+        val pr = calibrate(r, progressOn(r, snap), now)
         // ── Megérkezés megállóhoz / úticélhoz ──
         // A még hátralévő megállók az útvonal utolsó szakaszai: az aktuális szakasz indexe ebből adódik
         val legNow = r.legEnds.size - a.legStops.size
@@ -276,6 +277,25 @@ class Navigator(
             }
         }
         if (now - lastPeerSend > 60_000) sendPeers(false)
+    }
+
+    // ───────── Érkezési idő: a tervező becslése a saját tempóhoz igazítva ─────────
+    // A tervező (Valhalla) élő forgalom nélkül, a megengedett sebességgel számol. Navigáció közben a ténylegesen megtett út
+    // idejét (valós idő) a tervezett idejéhez mérjük, és a hátralévő időt ezzel az aránnyal skálázzuk (0,6–1,5 közé szorítva).
+    // A mérés a navigáció elején a tervezett idő felé húz (PACE_PRIOR_S), hogy az első percek ne ugráltassák a becslést;
+    // újratervezésnél a mérés folytatódik.
+    private var paceActual = 0.0; private var paceSim = 0.0
+    private var lastRaw: Double? = null; private var lastRawAt = 0L; private var lastRawRoute: NavRoute? = null
+    private val PACE_PRIOR_S = 240.0
+    private fun pace() = ((paceActual + PACE_PRIOR_S) / (paceSim + PACE_PRIOR_S)).coerceIn(0.6, 1.5)
+    private fun calibrate(r: NavRoute, pr: NavProgress, now: Long): NavProgress {
+        val prev = lastRaw
+        if (prev != null && lastRawRoute === r) {
+            val dt = (now - lastRawAt) / 1000.0
+            if (dt in 0.5..30.0) { paceActual += dt; paceSim += prev - pr.remainingS }   // a ráfordított idő és az ugyanennyi út tervezett ideje
+        }
+        lastRaw = pr.remainingS; lastRawAt = now; lastRawRoute = r
+        return pr.copy(remainingS = pr.remainingS * pace())
     }
 
     /** Ennyi métert kell a manőver pontján túl megtenni, mielőtt a következő manőverről beszélni kezdünk. */
