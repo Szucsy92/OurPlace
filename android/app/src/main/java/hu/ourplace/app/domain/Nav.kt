@@ -32,7 +32,9 @@ enum class Vehicle(val key: String, val costing: String, val label: String, val 
 data class TruckSpec(val height: Double = 4.0, val width: Double = 2.55, val length: Double = 16.5, val weight: Double = 40.0,
                      val axleLoad: Double = 11.5, val hazmat: Boolean = false)
 
-data class RouteOptions(val vehicle: Vehicle = Vehicle.CAR, val avoidTolls: Boolean = false, val truck: TruckSpec = TruckSpec())
+data class RouteOptions(val vehicle: Vehicle = Vehicle.CAR, val avoidTolls: Boolean = false, val truck: TruckSpec = TruckSpec(),
+                        /** Autópálya nélkül (főutakon): letérés után az újratervezés ne vigyen vissza a pályára (forgalmi dugó, baleset, útlezárás miatti kerülő). */
+                        val avoidHighways: Boolean = false)
 
 /** Megálló / úticél. Az `id` csak a lista átrendezéséhez kell. */
 data class Waypoint(val id: String, val name: String, val lat: Double, val lng: Double) { val at get() = LatLng(lat, lng) }
@@ -119,11 +121,11 @@ fun valhallaRequest(stops: List<LatLng>, o: RouteOptions, alternates: Int, headi
             snapFilter(this)
         })
     }
-    val tolls = if (o.avoidTolls) 0.0 else 1.0
+    val tolls = if (o.avoidTolls || o.avoidHighways) 0.0 else 1.0     // a magyar autópályák fizetősek: autópálya nélkül a fizetős utat is kerüli
     val co = JSONObject()
     // Idő szerinti tervezés: autópálya / főút előnyben, földút (burkolatlan, „track”) kizárva, lakóövezeti utca kerülve.
     // use_distance = 0 (csak az idő számít): a korábbi 0.15 a rövidebb, de lassabb utakat részesítette előnyben.
-    fun motor(j: JSONObject) = j.put("use_tolls", tolls).put("use_highways", 1.0).put("use_tracks", 0.0).put("exclude_unpaved", true)
+    fun motor(j: JSONObject) = j.put("use_tolls", tolls).put("use_highways", if (o.avoidHighways) 0.0 else 1.0).put("use_tracks", 0.0).put("exclude_unpaved", true)
         .put("use_living_streets", 0.1).put("use_distance", 0.0).apply { if (o.avoidTolls) put("exclude_tolls", true) }
     when (o.vehicle) {
         Vehicle.CAR -> co.put("auto", motor(JSONObject()))

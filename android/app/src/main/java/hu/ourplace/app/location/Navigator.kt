@@ -53,6 +53,9 @@ data class ActiveNav(
 /** A betanítás állapota: a rögzített (megtett) pontok. */
 data class TrainState(val points: List<LatLng>, val startedAt: Long)
 
+/** Ajánlat: a főúton haladva újra felhajtható az autópályára, és az gyorsabb lenne (`gainS` másodperccel, `enterM` méterre innen). */
+data class ReturnOffer(val gainS: Double, val enterM: Double)
+
 /** Felugró üzenet a navigációból (megérkezés, újratervezés); a manőver-sáv állandó, ez külön jelenik meg. */
 data class NavCue(val icon: String, val text: String)
 
@@ -143,7 +146,7 @@ class Navigator(
     // alapértelmezett (autó) áll vissza, így egy korábban gyalogosan felejtett választás nem viszi kisutakra az autópályán.
     private val _vehicle = MutableStateFlow(Vehicle.of(prefs.value.vehicle))
     val planVehicle: StateFlow<Vehicle> = _vehicle.asStateFlow()
-    fun options() = prefs.value.let { RouteOptions(_vehicle.value, it.avoidTolls, it.truck) }
+    fun options() = prefs.value.let { RouteOptions(_vehicle.value, it.avoidTolls, it.truck, avoidHighways = avoidMotorway) }
     /** A tervezőben választott jármű (csak erre a tervezésre); a kapott útvonalak újratervezése. */
     fun setVehicle(v: Vehicle) { _vehicle.value = v; replan() }
     /** A tervező megnyitása: üres tervezőnél (új tervezés) a jármű az alapértelmezettre (autó) áll vissza. Meglévő tervet nem bántunk:
@@ -152,6 +155,58 @@ class Navigator(
         if (_plan.value.stops.isNotEmpty()) return
         _vehicle.value = Vehicle.of(prefs.value.vehicle)
     }
+
+    // ───────── Letérés az autópályáról: autópálya nélkül tovább, visszatérés csak ha megéri ─────────
+    // Ha az autópályáról lehajtunk (dugó, baleset, útlezárás), az újratervezés nem viszi vissza a pályára, hanem főutakon vezet tovább.
+    // Közben (legfeljebb kétszer, legalább 2 km-enként ellenőrizve) megnézzük, hogy az előttünk lévő útról felhajtva az autópálya
+    // jelentősen gyorsabb-e; csak ha igen, kérdezzük meg, hogy visszamegyünk-e. Ha nem gyorsabb, soha nem kérdezünk.
+    private var avoidMotorway = false
+    private var offerAsks = 0; private var offerNotBefore = 0L; private var offerCheckPos: LatLng? = null; private var offerJob: Job? = null
+    private val _offer = MutableStateFlow<ReturnOffer?>(null)
+    val returnOffer: StateFlow<ReturnOffer?> = _offer.asStateFlow()
+    private fun resetOffer() { avoidMotorway = false; offerAsks = 0; offerNotBefore = 0; offerCheckPos = null; offerJob?.cancel(); offerJob = null; _offer.value = null }
+    private fun isMotorwayRef(m: Maneuver) = m.ref?.startsWith("M") == true
+
+    /** Az utolsó illesztéskor autópályán voltunk-e (az aktuális manőver szakasza M-es útszámú). */
+    private fun wasOnMotorway(a: ActiveNav): Boolean {
+        val pr = a.progress ?: return false
+        val cur = ((pr.next ?: a.route.maneuvers.size) - 1).coerceAtLeast(0)
+        return a.route.maneuvers.getOrNull(cur)?.let { isMotorwayRef(it) } == true
+    }
+
+    private fun maybeOfferMotorway(a: ActiveNav, p: LatLng, now: Long) {
+        if (!avoidMotorway || a.training || _offer.value != null || offerJob?.isActive == true || offerAsks >= 2 || now < offerNotBefore) return
+        val last = offerCheckPos
+        if (last != null && distanceMeters(last, p) < 2000.0) return
+        val heading = engine.travelCourse() ?: return
+        offerCheckPos = p
+        val rawRem = lastRaw ?: return
+        val stops = listOf(p) + a.legStops.map { it.at }
+        offerJob = scope.launch {
+            // Normál (autópályás) terv az előttünk lévő útról: csak a haladási irányba, a mostani úttal összevetve
+            val rs = runCatching { fetchRoutes(stops, options().copy(avoidHighways = false), alternates = 0, heading = heading) }.getOrNull()?.firstOrNull() ?: return@launch
+            val cur = _active.value ?: return@launch
+            if (cur.route !== a.route || !avoidMotorway || cur.arrived || cur.rerouting) return@launch
+            val mi = rs.maneuvers.indexOfFirst { isMotorwayRef(it) && it.lengthM > 2000 }
+            if (mi < 0) return@launch
+            val enterM = rs.mStart[mi]; val gain = (lastRaw ?: rawRem) - rs.timeS
+            if (enterM > 15_000 || gain < 240 || rs.timeS > (lastRaw ?: rawRem) * 0.88) return@launch    // csak ha tényleg és jóval gyorsabb
+            offerAsks++
+            val offer = ReturnOffer(gain, enterM); _offer.value = offer
+            val min = Math.round(gain / 60).toInt()
+            cues.tryEmit(NavCue("route", "Vissza az autópályára? Kb. $min perccel gyorsabb.")); say("Visszamenjek az autópályára? Körülbelül $min perccel gyorsabb lenne.")
+            delay(45_000)
+            if (_offer.value === offer) { _offer.value = null; offerNotBefore = System.currentTimeMillis() + 180_000 }
+        }
+    }
+    /** „Igen”: újra a normál (autópályás) tervezés, az új útvonal a haladási irányba. */
+    fun acceptReturn() {
+        if (_offer.value == null) return
+        _offer.value = null; avoidMotorway = false
+        engine.state.value.point?.let { reroute(it) }
+    }
+    /** „Nem”: marad az autópálya nélküli út; legközelebb legkorábban 3 perc múlva (és legfeljebb még egyszer) kérdezünk. */
+    fun declineReturn() { _offer.value = null; offerNotBefore = System.currentTimeMillis() + 180_000 }
 
     // ───────── Útvonal betanítása ─────────
     private val _trained = MutableStateFlow(store.loadTrained())
@@ -268,6 +323,7 @@ class Navigator(
         recordStops(p.stops)
         hint = null; speechFor = -1; spoken.clear(); preset = -1; lastRoadSaid = null; offSince = 0; lastReroute = 0; lastPeerSend = 0; lastNotifKey = ""
         paceActual = 0.0; paceSim = 0.0; lastRaw = null; lastRawRoute = null
+        resetOffer()
         engine.setNavigating(true)
         if (prefs.value.navVoice) voice.warm()
         // az első bemondás („Haladjon tovább a … utcán, majd …”) az első helyzettel jön
@@ -279,7 +335,7 @@ class Navigator(
     fun stop(silent: Boolean = false) {
         watch?.cancel(); watch = null
         resumeJob?.cancel()
-        finishTraining()
+        finishTraining(); resetOffer()
         if (_active.value == null) return
         _active.value = null; notifText.value = null; navNotif.value = null
         engine.setNavigating(false)
@@ -303,11 +359,19 @@ class Navigator(
             if (offSince == 0L) offSince = now
             _active.value = a.copy(offRoute = true)
             if (a.training) return                       // betanítás: nem tervezünk újra, a saját utat rögzítjük
-            if (now - offSince > 6000 && now - lastReroute > 12_000) { reroute(p); return }
+            if (now - offSince > 6000 && now - lastReroute > 12_000) {
+                // Az autópályáról való lehajtás (nem gyors úton megyünk már): autópálya nélkül tervezünk tovább, és csak később, ha megéri, kérdezünk vissza
+                if (!avoidMotorway && wasOnMotorway(a) && (speed ?: 0.0) < 27.0 && a.route.hasHighway) {
+                    avoidMotorway = true; offerCheckPos = p; offerNotBefore = now + 90_000
+                    cues.tryEmit(NavCue("route", "Letértél az autópályáról: autópálya nélkül tervezek tovább."))
+                }
+                reroute(p); return
+            }
             // Zsebben a pontatlanabb fix könnyen „letérésnek” látszik: közeli eltérésnél a bemondások nem maradnak ki
             if (snap.off > 150) return
         } else offSince = 0
         val pr = calibrate(r, progressOn(r, snap), now)
+        if (snap.off <= limit) maybeOfferMotorway(a, p, now)
         // ── Megérkezés megállóhoz / úticélhoz ──
         // A még hátralévő megállók az útvonal utolsó szakaszai: az aktuális szakasz indexe ebből adódik
         val legNow = r.legEnds.size - a.legStops.size

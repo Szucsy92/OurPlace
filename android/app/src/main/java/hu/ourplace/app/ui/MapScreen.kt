@@ -161,7 +161,7 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
     val addressAllowed = prefs.addressConsent == "yes"
     // Útvonaltervező és navigáció
     val plan by g.navigator.plan.collectAsState(); val navActive by g.navigator.active.collectAsState()
-    val training by g.navigator.training.collectAsState()
+    val training by g.navigator.training.collectAsState(); val returnOffer by g.navigator.returnOffer.collectAsState()
     var plannerOpen by remember { mutableStateOf(false) }
     var plannerCompact by remember { mutableStateOf(false) }
     var pickNav by remember { mutableStateOf(false) }
@@ -395,6 +395,12 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
                 if (!plannerOpen && !pickNav) {
                     val barH = if (navActive != null) maxOf(56.dp, with(density) { navPanelRect.height.toDp() }) + 12.dp else 48.dp + 16.dp
                     TrainButton(training != null, { g.navigator.toggleTraining() }, Modifier.align(Alignment.BottomEnd).padding(bottom = barH + 8.dp + mapInBottom, end = 12.dp))
+                }
+                // Letérés után: „Vissza az autópályára?” – csak ha az gyorsabb (a betanítás gomb fölött)
+                if (navActive != null) returnOffer?.let { o ->
+                    val barH = maxOf(56.dp, with(density) { navPanelRect.height.toDp() }) + 12.dp
+                    ReturnOfferCard(o, { g.navigator.acceptReturn() }, { g.navigator.declineReturn() },
+                        Modifier.align(Alignment.BottomStart).padding(bottom = barH + 8.dp + 48.dp + 8.dp + mapInBottom, start = 12.dp, end = 12.dp).fillMaxWidth())
                 }
                 // Kinyitott lépéslista: bárhova koppintva a térképen becsukódik
                 if (showSteps && navActive != null) Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { stepsTick = -Math.abs(stepsTick) - 1 } })
