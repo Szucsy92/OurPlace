@@ -77,8 +77,8 @@ class NavMap(val routes: List<NavRoute> = emptyList(), val selected: Int = 0, va
              val bearing: Double? = null,
              /** A betanítás alatt megtett út (a tanítás színével rajzolva). */
              val train: List<LatLng> = emptyList(),
-             /** Manőver közeledik / épp most hajtottuk végre: a kamera közelre zoomol (domain/Nav.kt maneuverZoomActive). */
-             val maneuverZoom: Boolean = false)
+             /** Manőver-zoom 0…1 (domain/Nav.kt maneuverZoomWeight): lineárisan nő a manőver pontjáig, utána lineárisan csökken. */
+             val maneuverZoom: Double = 0.0)
 
 private fun hex(c: androidx.compose.ui.graphics.Color) = String.format("#%06X", 0xFFFFFF and c.toArgb())
 private fun line(pts: List<LatLng>) = JSONObject().put("type", "LineString").put("coordinates", JSONArray(pts.map { JSONArray(listOf(it.lng, it.lat)) }))
@@ -687,9 +687,10 @@ fun LiveMap(
                 val navCam = selfF && navNow.active != null
                 val target = if (o == "heading") ((if (navCam) navNow.bearing else null) ?: headingOf(f.id, selfF) ?: bearing) else 0.0
                 val padTop = if (navCam) view.height * (if (o == "heading") 0.34 else 0.14) else 0.0
-                // Manőver előtt és után (MANEUVER_HOLD_M-ig) közel: járműtől függetlenül legalább gyalogos-szintű nagyítás
-                val manZoom = navCam && navNow.maneuverZoom
-                val zoomFor = { k: Double -> (followZoomForKmh(k) - if (navCam && k > 20) 0.7 else 0.0).let { if (manZoom) maxOf(it, MANEUVER_ZOOM) else it } }
+                // Manőver körül a zoom lineárisan közeledik a csúcshoz (a manőver pontjánál MANEUVER_ZOOM), utána ugyanígy áll vissza:
+                // járműtől függetlenül legalább gyalogos-szintű nagyítás a csúcson
+                val manW = if (navCam) navNow.maneuverZoom else 0.0
+                val zoomFor = { k: Double -> (followZoomForKmh(k) - if (navCam && k > 20) 0.7 else 0.0).let { b -> if (manW > 0.0 && MANEUVER_ZOOM > b) b + (MANEUVER_ZOOM - b) * manW else b } }
                 if (holdUntil != 0L) {
                     if (System.currentTimeMillis() < holdUntil) return@withFrameMillis
                     holdUntil = 0; flying = true; flyAt = System.currentTimeMillis()
@@ -705,8 +706,8 @@ fun LiveMap(
                 // A kamera belső margója: navigációnál fent (a jelölő lejjebb kerül), egyébként nulla – a tervező „mutasd az útvonalat” illesztése se maradjon benne
                 val pad = m.cameraPosition.padding; val curTop = pad?.getOrNull(1) ?: 0.0
                 val padNow = if (abs(curTop - padTop) < 1.0 && (pad?.let { it[0] == 0.0 && it[2] == 0.0 && it[3] == 0.0 } != false)) curTop else curTop + (padTop - curTop) * (1 - Math.exp(-dt / 300.0))
-                // Navigációnál a rázoomolás kissé lágyabb (0,35 mp), a kizoomolás még lágyabb (0,9 mp), hogy ne ugráljon a kép
-                val zTau = if (manZoom) 350.0 else if (navCam && tz < z) 900.0 else ZOOM_EASE_MS
+                // Navigációnál kicsit lágyabb követés (a manőver-zoom maga is folyamatosan, lineárisan változik)
+                val zTau = if (navCam) 120.0 else ZOOM_EASE_MS
                 val nz = if (abs(tz - z) < 0.005) z else z + (tz - z) * (1 - Math.exp(-dt / zTau))
                 if (abs(c.latitude - s.lat) > 1e-8 || abs(c.longitude - s.lng) > 1e-8 || nb != bearing || nz != z || padNow != curTop || (pad != null && (pad[0] != 0.0 || pad[2] != 0.0 || pad[3] != 0.0)))
                     m.moveCamera(CameraUpdateFactory.newCameraPosition(CameraPosition.Builder(m.cameraPosition).target(MLatLng(s.lat, s.lng)).bearing(nb).zoom(nz)

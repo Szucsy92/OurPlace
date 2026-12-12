@@ -357,7 +357,7 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
                         navActive?.progress?.snap?.seg?.let { it / 5 * 5 } ?: 0, navActive?.legStops ?: if (plannerOpen || pickNav) plan.stops else emptyList(),
                         remote.mapNotNull { p -> p.nav?.takeIf { p.online && p.sharing }?.let { p.color to it } }, navFitN, if (!plannerOpen) 0f else if (plannerCompact) .18f else .5f,
                         navActive?.let { a -> a.progress?.snap?.seg?.let { routeBearing(a.route, it) } }, train = training?.points ?: emptyList(),
-                        maneuverZoom = navActive?.let { a -> !a.arrived && maneuverZoomActive(a.route, a.progress, self.speed ?: 0.0) } ?: false),
+                        maneuverZoom = navActive?.let { a -> if (a.arrived) 0.0 else maneuverZoomWeight(a.route, a.progress, self.speed ?: 0.0) } ?: 0.0),
                     onPickRoute = { g.navigator.selectRoute(it) })
                 // belső árnyék-gyűrű
                 Box(Modifier.fillMaxSize().innerGlow(pal.shade.copy(alpha = .30f)).border(1.dp, pal.tint.copy(alpha = .06f), panelShape))

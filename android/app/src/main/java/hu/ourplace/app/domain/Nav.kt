@@ -289,26 +289,30 @@ fun progressOn(r: NavRoute, snap: Snap): NavProgress {
 }
 
 /** Az útvonal iránya (fok) a `seg` szakasznál: az első, legalább 15 m-re lévő pont felé (rövid szakaszok remegése nélkül). */
-/** A manőver-zoom: ilyen nagyítás alá a kamera ne menjen, amíg egy fordulót / lehajtót végre kell hajtani (gyalogos-szintű, jól látszik, pontosan hol és merre). */
-const val MANEUVER_ZOOM = 17.6
-/** A manőver pontja után ennyi métert még közelről mutatunk, mielőtt kizoomol. */
-const val MANEUVER_HOLD_M = 12.0
+/** A manőver-zoom csúcsa: ekkora nagyításig közelít a kamera a manőver pontjánál (gyalogos-szintű, jól látszik, hol és merre kell menni). */
+const val MANEUVER_ZOOM = 17.3
 
 /** Érdemi manőver-e (a kezdés, a „folytasd”, az egyenesen maradás és a körforgalomból kijövetel nem az). */
 private fun zoomWorthy(type: Int) = type !in intArrayOf(0, 1, 2, 3, 7, 8, 22, 27)
 
 /**
- * Kell-e rázoomolni: a következő érdemi manőver előtt a sebességtől függő távolságon belül (10 mp + 60 m, 100–450 m között),
- * és a most végrehajtott manőver pontja után még MANEUVER_HOLD_M méterig.
+ * A manőver-zoom mértéke 0…1: lineárisan nő, ahogy a következő érdemi manőver (forduló, lehajtó, felhajtó…) pontjához közeledünk
+ * (a csúcs 1 a manőver pontjánál), és a pont után ugyanígy, lineárisan csökken vissza 0-ra. A közelítés hossza a sebességgel nő
+ * (6 mp + 40 m, 60–250 m között), a visszaengedés ennek 60 %-a. 0 = a normál (sebesség szerinti) zoom.
  */
-fun maneuverZoomActive(r: NavRoute, pr: NavProgress?, speedMps: Double): Boolean {
-    if (pr == null || r.maneuvers.isEmpty()) return false
-    val lead = (speedMps.coerceAtLeast(0.0) * 10.0 + 60.0).coerceIn(100.0, 450.0)
+fun maneuverZoomWeight(r: NavRoute, pr: NavProgress?, speedMps: Double): Double {
+    if (pr == null || r.maneuvers.isEmpty()) return 0.0
+    val lead = (speedMps.coerceAtLeast(0.0) * 6.0 + 40.0).coerceIn(60.0, 250.0)
+    val trail = lead * 0.6
+    var w = 0.0
     val next = pr.next
-    if (next != null && zoomWorthy(r.maneuvers[next].type) && pr.distToNext <= lead) return true
+    if (next != null && zoomWorthy(r.maneuvers[next].type) && pr.distToNext < lead) w = 1.0 - pr.distToNext.coerceAtLeast(0.0) / lead
     val prev = (next ?: r.maneuvers.size) - 1
-    if (prev >= 0 && zoomWorthy(r.maneuvers[prev].type)) { val behind = pr.snap.along - r.mStart[prev]; if (behind in -5.0..MANEUVER_HOLD_M) return true }
-    return false
+    if (prev >= 0 && zoomWorthy(r.maneuvers[prev].type)) {
+        val behind = (pr.snap.along - r.mStart[prev]).coerceAtLeast(0.0)
+        if (behind < trail) w = maxOf(w, 1.0 - behind / trail)
+    }
+    return w.coerceIn(0.0, 1.0)
 }
 
 fun routeBearing(r: NavRoute, seg: Int): Double? {
