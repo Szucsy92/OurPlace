@@ -17,6 +17,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.LocalOverscrollConfiguration
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -69,19 +73,28 @@ fun HeaderButton(
 
 /** Fekvő módban függőleges személysáv, a szélein elhalványul. iOS: LandscapeRail. */
 @Composable
+@OptIn(ExperimentalFoundationApi::class)
 fun LandscapeRail(content: LazyListScope.() -> Unit) {
-    // Két kapszula (2 × 72 dp + köz) teljesen látszik: a halványítás fix 14 dp a két szélen, a belső margó ugyanennyi,
-    // így a kapszulák a halványítás alatt / fölött, teljes erővel jelennek meg; a további kapszulák felé görgetve kifutnak
-    LazyColumn(
-        Modifier.fillMaxWidth().heightIn(max = 190.dp)
-            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-            .drawWithContent {
-                drawContent()
-                val f = (14.dp.toPx() / size.height).coerceIn(0f, 0.45f)
-                drawRect(Brush.verticalGradient(0f to Color.Transparent, f to Color.Black, 1f - f to Color.Black, 1f to Color.Transparent), blendMode = BlendMode.DstIn)
-            },
-        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-        content = content,
-    )
+    // Két kapszula (2 × 72 dp + köz) teljesen, halványítás nélkül látszik. Halványítás csak azon az oldalon van, amerre még görgethető
+    // a lista, és az alsó 14 dp-s belső margóba esik (nem lóg bele a kapszulába); a túlgörgetés-effekt ki van kapcsolva.
+    val state = rememberLazyListState()
+    CompositionLocalProvider(LocalOverscrollConfiguration provides null) {
+        LazyColumn(
+            Modifier.fillMaxWidth().heightIn(max = 190.dp)
+                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                .drawWithContent {
+                    drawContent()
+                    val back = state.canScrollBackward; val fwd = state.canScrollForward
+                    if (back || fwd) {
+                        val f = (14.dp.toPx() / size.height).coerceIn(0f, 0.45f)
+                        drawRect(Brush.verticalGradient(0f to (if (back) Color.Transparent else Color.Black), (if (back) f else 0f) to Color.Black,
+                            (if (fwd) 1f - f else 1f) to Color.Black, 1f to (if (fwd) Color.Transparent else Color.Black)), blendMode = BlendMode.DstIn)
+                    }
+                },
+            state = state,
+            contentPadding = PaddingValues(start = 6.dp, end = 6.dp, top = 4.dp, bottom = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            content = content,
+        )
+    }
 }

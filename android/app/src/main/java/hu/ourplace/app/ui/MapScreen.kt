@@ -488,9 +488,9 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
             // ── Fekvő mód: bal oldalt a térkép (felül-alul szinte a kijelző széléig, mint álló módban oldalt),
             //    jobb oldalt egy kapszula széles kezelősáv (az az állapotsor / navigációs sáv alatt marad) ──
             mapPanel(Modifier.weight(1f).fillMaxHeight())
-            // Alul csak a navigációs sáv magassága (mint a térképnél), nem a teljes kézmozdulat-sáv: így a kapszulák sávja lejjebb ér
+            // Alul csak a navigációs sáv magassága (mint a térképnél) mínusz a 14 dp-s halványítási sáv, nem a teljes kézmozdulat-sáv: így a kapszulák sávja lejjebb ér
             val railBottom = with(LocalDensity.current) { (WindowInsets.navigationBars.getBottom(this) - 8.dp.roundToPx()).coerceAtLeast(0).toDp() }
-            Column(Modifier.width(176.dp).fillMaxHeight().windowInsetsPadding(SafeInsets.only(WindowInsetsSides.Top)).padding(bottom = railBottom), verticalArrangement = Arrangement.SpaceBetween) {
+            Column(Modifier.width(176.dp).fillMaxHeight().windowInsetsPadding(SafeInsets.only(WindowInsetsSides.Top)).padding(bottom = (railBottom - 14.dp).coerceAtLeast(0.dp)), verticalArrangement = Arrangement.SpaceBetween) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Box(Modifier.fillMaxWidth().padding(start = 4.dp, bottom = 4.dp)) { Brand() }
                     SharingControl(sharingStatus, landscape = true) { setSharing(!self.sharing) }
