@@ -7,7 +7,8 @@
 // ehhez a két szolgáltatóhoz kerülnek. Nincs kulcs, nincs fiók.
 //
 // Részei:
-//   • fetchRoutes – útvonal(ak) lekérése
+//   • fetchRoutes – útvonal(ak) lekérése (autónál az OSRM második véleményével: gyorsabb útját felkínálja / javasolja)
+//   • primaryRoutes – Valhalla (kétszer próbálva), hiba esetén OSRM tartalék
 //   • searchAddress – magyar cím (utca, házszám, irányítószám, település) strukturált kereséssel
 //   • PlaceHit / searchPlaces – helykeresés gépelés közben (rövidítés-változatok, településre szűkítés, sorrend: Search.kt)
 //   • overpassStreet – az utca vonala és házszámai (hiányzó házszám becsléséhez)
@@ -66,9 +67,30 @@ private const val OSRM = "https://routing.openstreetmap.de"
  */
 suspend fun fetchRoutes(stops: List<LatLng>, o: RouteOptions, alternates: Int = 2, heading: Double? = null): List<NavRoute> = withContext(Dispatchers.IO) {
     require(stops.size >= 2)
+    // Második vélemény: autónál párhuzamosan az OSRM-et is megkérdezzük (más térképfrissesség, más útköltség). Ha ő jelentősen
+    // gyorsabb utat talál, azt is felkínáljuk (vagy javasoljuk). Újratervezésnél (heading) nem: menet közben ne ugráljon az út.
+    val sc = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
+    val second = if (o.vehicle == Vehicle.CAR && heading == null) sc.async { runCatching { osrm(stops, o, false, fast = true) }.getOrNull() } else null
+    try {
+        val main = primaryRoutes(stops, o, alternates, heading)
+        if (second == null || fallbackNote != null) return@withContext main     // a fő tervező már az OSRM volt
+        val other = kotlinx.coroutines.withTimeoutOrNull(4_000) { second.await() }?.firstOrNull() ?: return@withContext main
+        val best = main.first()
+        val gain = best.timeS - other.timeS
+        if (gain < 60 || other.timeS > best.timeS * 0.97) return@withContext main
+        // Nagy különbségnél (≥ 3 perc és ≥ 10 %) az OSRM útja a javasolt; kisebbnél csak alternatívaként jelenik meg
+        if (gain >= 180 && other.timeS <= best.timeS * 0.9) {
+            fallbackNote = "A javasolt útvonalat a második tervező (OSRM) találta gyorsabbnak, ${Math.round(gain / 60)} perccel; a fő tervező változatai alatta vannak."
+            listOf(other) + main
+        } else main + other
+    } finally { second?.cancel() }
+}
+
+/** A fő tervezés: Valhalla (kétszer próbálva), hálózati hibánál az OSRM tartalék. */
+private suspend fun primaryRoutes(stops: List<LatLng>, o: RouteOptions, alternates: Int, heading: Double?): List<NavRoute> {
     var netErr: Exception? = null
     for (attempt in 0 until 2) {
-        try { fallbackNote = null; return@withContext valhalla(stops, o, alternates, heading) }
+        try { fallbackNote = null; return valhalla(stops, o, alternates, heading) }
         catch (e: java.io.IOException) { netErr = e; if (attempt == 0) kotlinx.coroutines.delay(800) }
     }
     // A Valhalla nem érhető el (időtúllépés, hálózati hiba): tartalék
@@ -78,7 +100,7 @@ suspend fun fetchRoutes(stops: List<LatLng>, o: RouteOptions, alternates: Int = 
             o.vehicle == Vehicle.TRUCK -> "A fő tervező most nem érhető el: autós útvonal, a teherautó-korlátozások NINCSENEK figyelembe véve."
             else -> "A fő tervező most nem érhető el: tartalék útvonaltervezővel számolva."
         }
-        r
+        return r
     } catch (e: Exception) {
         if (e is kotlinx.coroutines.CancellationException) throw e
         error("Az útvonaltervező most nem érhető el. Ellenőrizd a netet, és próbáld újra." + if (netErr != null) "" else "")
@@ -113,14 +135,14 @@ private fun valhalla(stops: List<LatLng>, o: RouteOptions, alternates: Int, head
     } finally { c.disconnect() }
 }
 
-private fun osrm(stops: List<LatLng>, o: RouteOptions, alternatives: Boolean): List<NavRoute> {
+private fun osrm(stops: List<LatLng>, o: RouteOptions, alternatives: Boolean, fast: Boolean = false): List<NavRoute> {
     val prof = when (o.vehicle) { Vehicle.BIKE -> "routed-bike" to "bike"; Vehicle.FOOT -> "routed-foot" to "foot"; else -> "routed-car" to "driving" }
     val coords = stops.joinToString(";") { String.format(Locale.US, "%.6f,%.6f", it.lng, it.lat) }
     fun get(exclude: Boolean): Pair<Int, String> {
         val url = "$OSRM/${prof.first}/route/v1/${prof.second}/$coords?overview=false&steps=true&geometries=polyline6&alternatives=$alternatives" +
             if (exclude) "&exclude=toll" else ""
         val c = URL(url).openConnection() as HttpURLConnection
-        c.setRequestProperty("User-Agent", USER_AGENT); c.connectTimeout = 8000; c.readTimeout = 20_000
+        c.setRequestProperty("User-Agent", USER_AGENT); c.connectTimeout = if (fast) 4000 else 8000; c.readTimeout = if (fast) 8000 else 20_000
         try { val code = c.responseCode; return code to ((if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.readText() ?: "") } finally { c.disconnect() }
     }
     val wantExclude = o.avoidTolls && (o.vehicle == Vehicle.CAR || o.vehicle == Vehicle.TRUCK)

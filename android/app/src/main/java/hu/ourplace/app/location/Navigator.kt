@@ -386,16 +386,18 @@ class Navigator(
             runCatching {
                 if (heading == null) fetchRoutes(stops, options(), alternates = 0)
                 else coroutineScope {
-                    // Irányhoz kötött és kötetlen terv párhuzamosan: ha az irányhoz kötött sokkal lassabb (pl. kerülő a megforduláshoz),
-                    // a kötetlen nyer – egy biztonságos megfordulás olcsóbb, mint egy 20 km-es kitérő
-                    val withDir = async { runCatching { fetchRoutes(stops, options(), alternates = 0, heading = heading) } }
+                    // Alapból a haladási irányba tervezünk (a kiindulópont csak a menetiránnyal egyező úton lehet, nem fordít vissza).
+                    // Párhuzamosan irány nélküli tervet is kérünk: ha a visszafordulás SOKKAL rövidebb (pl. 6 km az előre vezető 11 helyett:
+                    // legalább 3 perccel és 30 %-kal gyorsabb), és nem gyors úton megyünk (ott nem lehet megfordulni), az nyer.
+                    val ahead = async { runCatching { fetchRoutes(stops, options(), alternates = 0, heading = heading) } }
                     val free = async { runCatching { fetchRoutes(stops, options(), alternates = 0) } }
-                    val d = withDir.await().getOrNull()?.firstOrNull(); val f = free.await().getOrNull()?.firstOrNull()
+                    val d = ahead.await().getOrNull()?.firstOrNull(); val f = free.await().getOrNull()?.firstOrNull()
+                    val canTurn = (engine.state.value.speed ?: 0.0) < 22.0       // ~80 km/h felett (autópálya, gyors főút) nincs hova megfordulni
                     when {
-                        d != null && f != null -> listOf(if (d.timeS <= f.timeS + 120) d else f)
+                        d != null && f != null -> listOf(if (canTurn && d.timeS - f.timeS >= 180 && d.timeS >= f.timeS * 1.3) f else d)
                         d != null -> listOf(d)
                         f != null -> listOf(f)
-                        else -> withDir.await().getOrThrow()
+                        else -> ahead.await().getOrThrow()
                     }
                 }
             }

@@ -56,7 +56,8 @@ private val ROAD_REF = Regex("^(?:[MmEe]\\s?\\d{1,3}|\\d{1,5})$")
 
 /** Egy teljes útvonal (minden szakasz összefűzve). `cum[i]` = távolság az első ponttól az i. pontig (m). `legEnds`: szakaszvégek pontindexei. */
 class NavRoute(val points: List<LatLng>, val maneuvers: List<Maneuver>, val legEnds: List<Int>, val lengthM: Double, val timeS: Double, val hasToll: Boolean,
-               val hasHighway: Boolean = false) {
+               val hasHighway: Boolean = false,
+               /** Melyik tervező számolta: "Valhalla" (fő) vagy "OSRM" (második vélemény / tartalék). */ val engine: String = "Valhalla") {
     val cum: DoubleArray = DoubleArray(points.size).also { c -> for (i in 1 until points.size) c[i] = c[i - 1] + distanceMeters(points[i - 1], points[i]) }
     /** Az időt a Valhalla adja manőverenként; a távolság-arányos becsléshez a manőverek kezdő távolsága. */
     val mStart: DoubleArray = DoubleArray(maneuvers.size) { cum[maneuvers[it].begin.coerceIn(0, points.size - 1)] }
@@ -206,7 +207,7 @@ private fun parseOsrmRoute(r: JSONObject): NavRoute {
         legEnds.add(pts.size - 1)
     }
     if (pts.size < 2) error("üres útvonal")
-    return NavRoute(pts, mans, legEnds, r.optDouble("distance", 0.0), r.optDouble("duration", 0.0), toll, highway)
+    return NavRoute(pts, mans, legEnds, r.optDouble("distance", 0.0), r.optDouble("duration", 0.0), toll, highway, engine = "OSRM")
 }
 
 /** OSRM manőver → (Valhalla-típuskód, magyar utasítás). */

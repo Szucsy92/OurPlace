@@ -451,6 +451,7 @@ private fun RouteCard(r: NavRoute, index: Int, selected: Boolean, bestS: Double,
             if (index == 0) Tag("Javasolt", pal.primary)
             if (r.hasToll) Tag("Fizetős", pal.warn)
             if (r.hasHighway) Tag("Autópálya", pal.mutedForeground)
+            if (r.engine != "Valhalla") Tag(r.engine, pal.mutedForeground)
         }
     }
 }
