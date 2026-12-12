@@ -40,6 +40,7 @@ domain/  tiszta, platformfüggetlen logika (nincs benne Android-/iOS-API)
 | `Coords.kt` | Koordináta, fok-perc-másodperc, geo:, Google Maps- és Waze-link felismerése (Waze geohash is) |
 | `Favorites.kt` | Kedvenc helyek (otthon, munkahely, parkoló, csillag), úticél-előzmények, gyakori hely ajánlása |
 | `Nav.kt` | Navigáció tiszta logikája: Valhalla kérés/válasz, polyline, illesztés az útvonalra, haladás, szövegek |
+| `Training.kt` (domain) | Betanított útvonalak tiszta logikája: bejegyzés (úticél + eredeti tervezett + betanított út), tárolás, átmenő pontok mintavétele, illesztés az új tervhez, másolható JSON |
 | `Rooms.kt` / `Moderation.kt` | Szobakód, meghívó; aláírt gazdai műveletek |
 | `Roster.kt` | Tagnévsor, profilképek |
 | `Freshness.kt` / `Tracking.kt` / `PowerMode.kt` | Frissesség, nyomvonal és küldési ütem, GPS-gyakoriság |
@@ -64,6 +65,7 @@ domain/  tiszta, platformfüggetlen logika (nincs benne Android-/iOS-API)
 | `Design.kt` / `Palette.kt` | Design-rendszer; színek és színtémák (ThemeId) |
 | `Brand.kt` | Márkanév és jel a fejlécben (dupla koppintás = színtéma) |
 | `RoutePlanner.kt` | Útvonaltervező lap (keresés, megállók húzással, jármű, fizetős utak, változatok), navigációs sávok, Navigáció / Térkép forrás beállítás |
+| `Training.kt` (ui) | „Útvonal betanítása” gomb a térkép jobb alsó sarkában és a Beállítások → Betanított útvonalak nézet (másolás: teljes / csak a szakasz) |
 | `RecUi.kt` / `Tracks.kt` / `MeasureUi.kt` | Útvonal-rögzítés, kapszulamenü, mérés |
 | `Qr.kt` / `RoundedQr.kt` / `Avatar.kt` / `Perms.kt` | QR-olvasó és -rajz, profilkép, engedélyállapot |
 

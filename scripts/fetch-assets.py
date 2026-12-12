@@ -17,7 +17,7 @@ ICONS = [
     "check", "log-out", "chevron-right", "chevron-left", "chevron-down", "chevron-up", "trash-2", "qr-code", "x", "door-open",
     "shield-check", "circle-help", "scan-line", "camera", "image-plus", "copy", "share-2", "lock-keyhole", "bell", "battery-charging",
     "radar", "crosshair", "bug", "palette", "image-plus", "log-out",
-    "route", "flag", "locate-fixed", "square", "save", "list", "eye",   # útvonal-rögzítés és „találjanak el hozzám”
+    "route", "graduation-cap", "flag", "locate-fixed", "square", "save", "list", "eye",   # útvonal-rögzítés és „találjanak el hozzám”
     # navigáció: kereső, megállók, manőverek, hang, jármű
     "search", "navigation", "info", "house", "briefcase", "star", "history", "grip-vertical", "minus", "user-round", "truck", "volume-2", "volume-x", "external-link",
     "arrow-up", "arrow-up-right", "arrow-up-left", "corner-up-right", "corner-up-left", "undo-2", "rotate-cw", "merge", "ship",

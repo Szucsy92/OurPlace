@@ -61,6 +61,8 @@ class NavRoute(val points: List<LatLng>, val maneuvers: List<Maneuver>, val legE
     val cum: DoubleArray = DoubleArray(points.size).also { c -> for (i in 1 until points.size) c[i] = c[i - 1] + distanceMeters(points[i - 1], points[i]) }
     /** Az időt a Valhalla adja manőverenként; a távolság-arányos becsléshez a manőverek kezdő távolsága. */
     val mStart: DoubleArray = DoubleArray(maneuvers.size) { cum[maneuvers[it].begin.coerceIn(0, points.size - 1)] }
+    /** Ugyanez az útvonal másik forrás-címkével (pl. „Betanított”). */
+    fun withEngine(e: String) = NavRoute(points, maneuvers, legEnds, lengthM, timeS, hasToll, hasHighway, e)
 }
 
 // ───────── Polyline ─────────
@@ -102,18 +104,21 @@ private fun dp(pts: List<LatLng>, tol: Double): List<LatLng> {
  * A Valhalla /route kérés törzse. Alternatívát a Valhalla csak két pont között ad. `heading`: a menetirány
  * (újratervezésnél), hogy ne a hátunk mögé küldjön.
  */
-fun valhallaRequest(stops: List<LatLng>, o: RouteOptions, alternates: Int, heading: Double? = null): JSONObject {
+fun valhallaRequest(stops: List<LatLng>, o: RouteOptions, alternates: Int, heading: Double? = null, vias: List<ViaGroup> = emptyList()): JSONObject {
     val locs = JSONArray()
+    // Autóval a pontot rendes útra illesztjük (lakóutca vagy fontosabb), nem földútra / szervizútra: így a célt
+    // a normál úthálózat felől közelíti meg, nem kerül egy mellékút miatt a túloldalra
+    fun snapFilter(j: JSONObject) { if (o.vehicle == Vehicle.CAR || o.vehicle == Vehicle.TRUCK) j.put("search_filter", JSONObject().put("min_road_class", "residential")) }
     stops.forEachIndexed { i, p ->
+        // Betanított szakaszok átmenő pontjai a megfelelő megálló elé (átmenő = nincs külön „megérkezés” és szakaszhatár)
+        if (i >= 1) vias.filter { it.before == i }.forEach { g -> g.pts.forEach { v ->
+            locs.put(JSONObject().put("lat", v.at.lat).put("lon", v.at.lng).put("type", "through").apply {
+                v.heading?.let { put("heading", it.roundToInt()); put("heading_tolerance", 60) }; snapFilter(this) }) } }
         locs.put(JSONObject().put("lat", p.lat).put("lon", p.lng).put("type", "break").apply {
             if (i == 0 && heading != null) { put("heading", heading.roundToInt()); put("heading_tolerance", 60) }
-            // Autóval a pontot rendes útra illesztjük (lakóutca vagy fontosabb), nem földútra / szervizútra: így a célt
-            // a normál úthálózat felől közelíti meg, nem kerül egy mellékút miatt a túloldalra
-            if (o.vehicle == Vehicle.CAR || o.vehicle == Vehicle.TRUCK) put("search_filter", JSONObject().put("min_road_class", "residential"))
+            snapFilter(this)
         })
     }
-    // Fizetős utak: ha nem kerüljük, teljes értékű útnak számítanak (1.0) – magyar autópályák OSM-ben fizetősként (toll) jelöltek,
-    // a korábbi 0.5 büntetése lassabb, hosszabb mellékútra terelte a tervet. Így a leggyorsabb útvonal készül (mint a Google Mapsé).
     val tolls = if (o.avoidTolls) 0.0 else 1.0
     val co = JSONObject()
     // Idő szerinti tervezés: autópálya / főút előnyben, földút (burkolatlan, „track”) kizárva, lakóövezeti utca kerülve.
@@ -130,7 +135,7 @@ fun valhallaRequest(stops: List<LatLng>, o: RouteOptions, alternates: Int, headi
     }
     return JSONObject().put("locations", locs).put("costing", o.vehicle.costing).put("costing_options", co)
         .put("directions_options", JSONObject().put("units", "kilometers").put("language", "hu-HU"))
-        .put("alternates", if (stops.size == 2) alternates else 0)
+        .put("alternates", if (stops.size == 2 && vias.isEmpty()) alternates else 0)
 }
 
 /** A válaszból a fő útvonal és az alternatívák (ebben a sorrendben). */
@@ -284,6 +289,28 @@ fun progressOn(r: NavRoute, snap: Snap): NavProgress {
 }
 
 /** Az útvonal iránya (fok) a `seg` szakasznál: az első, legalább 15 m-re lévő pont felé (rövid szakaszok remegése nélkül). */
+/** A manőver-zoom: ilyen nagyítás alá a kamera ne menjen, amíg egy fordulót / lehajtót végre kell hajtani (gyalogos-szintű, jól látszik, pontosan hol és merre). */
+const val MANEUVER_ZOOM = 17.6
+/** A manőver pontja után ennyi métert még közelről mutatunk, mielőtt kizoomol. */
+const val MANEUVER_HOLD_M = 12.0
+
+/** Érdemi manőver-e (a kezdés, a „folytasd”, az egyenesen maradás és a körforgalomból kijövetel nem az). */
+private fun zoomWorthy(type: Int) = type !in intArrayOf(0, 1, 2, 3, 7, 8, 22, 27)
+
+/**
+ * Kell-e rázoomolni: a következő érdemi manőver előtt a sebességtől függő távolságon belül (10 mp + 60 m, 100–450 m között),
+ * és a most végrehajtott manőver pontja után még MANEUVER_HOLD_M méterig.
+ */
+fun maneuverZoomActive(r: NavRoute, pr: NavProgress?, speedMps: Double): Boolean {
+    if (pr == null || r.maneuvers.isEmpty()) return false
+    val lead = (speedMps.coerceAtLeast(0.0) * 10.0 + 60.0).coerceIn(100.0, 450.0)
+    val next = pr.next
+    if (next != null && zoomWorthy(r.maneuvers[next].type) && pr.distToNext <= lead) return true
+    val prev = (next ?: r.maneuvers.size) - 1
+    if (prev >= 0 && zoomWorthy(r.maneuvers[prev].type)) { val behind = pr.snap.along - r.mStart[prev]; if (behind in -5.0..MANEUVER_HOLD_M) return true }
+    return false
+}
+
 fun routeBearing(r: NavRoute, seg: Int): Double? {
     val i = seg.coerceIn(0, r.points.size - 2); val from = r.points[i]
     for (j in i + 1 until r.points.size) if (r.cum[j] - r.cum[i] >= 15.0) return bearingDegrees(from, r.points[j])

@@ -74,7 +74,11 @@ private class RoadRoute(val forId: String, val from: LatLng, val to: LatLng, val
 class NavMap(val routes: List<NavRoute> = emptyList(), val selected: Int = 0, val active: NavRoute? = null, val activeFrom: Int = 0,
              val stops: List<Waypoint> = emptyList(), val peers: List<Pair<String, PeerNav>> = emptyList(), val fitN: Int = 0, val bottomFrac: Float = 0f,
              /** Navigáció közben az útvonal iránya a pozíciónál (fok): menetirányos térképnél ez forgatja a kamerát (stabilabb, mint az iránytű). */
-             val bearing: Double? = null)
+             val bearing: Double? = null,
+             /** A betanítás alatt megtett út (a tanítás színével rajzolva). */
+             val train: List<LatLng> = emptyList(),
+             /** Manőver közeledik / épp most hajtottuk végre: a kamera közelre zoomol (domain/Nav.kt maneuverZoomActive). */
+             val maneuverZoom: Boolean = false)
 
 private fun hex(c: androidx.compose.ui.graphics.Color) = String.format("#%06X", 0xFFFFFF and c.toArgb())
 private fun line(pts: List<LatLng>) = JSONObject().put("type", "LineString").put("coordinates", JSONArray(pts.map { JSONArray(listOf(it.lng, it.lat)) }))
@@ -441,6 +445,10 @@ fun LiveMap(
             // Az útvonal a téma kiegészítő színében (lilához zöld, kékhez sárga, sárgához kék, zöldhöz bíbor, korallhoz türkiz)
             style.addLayer(LineLayer("nav-glow", "nav").withProperties(lineColor(hex(palette.route)), lineWidth(16f), lineOpacity(0.28f), lineBlur(6f), lineCap("round"), lineJoin("round")))
             style.addLayer(LineLayer("nav", "nav").withProperties(lineColor(hex(palette.route)), lineWidth(8f), lineCap("round"), lineJoin("round")))
+            // Betanítás: a megtett út teljesen eltérő (sárga) színnel, az útvonal fölött
+            style.addSource(GeoJsonSource("nav-train"))
+            style.addLayer(LineLayer("nav-train-casing", "nav-train").withProperties(lineColor("#0B0F14"), lineWidth(12f), lineOpacity(0.6f), lineCap("round"), lineJoin("round")))
+            style.addLayer(LineLayer("nav-train", "nav-train").withProperties(lineColor(TRAIN_HEX), lineWidth(7f), lineCap("round"), lineJoin("round")))
             // Útszámok (M5, 7…) táblaszerűen a vonal mentén, közelítve az utcanevek is végig
             style.addSource(GeoJsonSource("nav-labels"))
             style.addLayer(SymbolLayer("nav-names", "nav-labels").withFilter(Expression.has("name")).withProperties(
@@ -574,6 +582,12 @@ fun LiveMap(
             JSONObject().put("type", "Feature").put("properties", JSONObject().put("color", c)).put("geometry", line(n.line)),
             JSONObject().put("type", "Feature").put("properties", JSONObject().put("color", c)).put("geometry", pointGeom(n.lat, n.lng))) }))
     }
+    LaunchedEffect(nav.train, ready) {
+        if (!ready) return@LaunchedEffect
+        val style = map?.style ?: return@LaunchedEffect
+        (style.getSource("nav-train") as? GeoJsonSource)?.setGeoJson(fc(if (nav.train.size < 2) emptyList()
+            else listOf(JSONObject().put("type", "Feature").put("properties", JSONObject()).put("geometry", line(nav.train)))))
+    }
     // A kamera a tervezett / aktív útvonalat mutatja (a tervező lap által takart alsó részt kihagyva)
     LaunchedEffect(nav.fitN) {
         if (nav.fitN == 0) return@LaunchedEffect
@@ -673,7 +687,9 @@ fun LiveMap(
                 val navCam = selfF && navNow.active != null
                 val target = if (o == "heading") ((if (navCam) navNow.bearing else null) ?: headingOf(f.id, selfF) ?: bearing) else 0.0
                 val padTop = if (navCam) view.height * (if (o == "heading") 0.34 else 0.14) else 0.0
-                val zoomFor = { k: Double -> followZoomForKmh(k) - if (navCam && k > 20) 0.7 else 0.0 }
+                // Manőver előtt és után (MANEUVER_HOLD_M-ig) közel: járműtől függetlenül legalább gyalogos-szintű nagyítás
+                val manZoom = navCam && navNow.maneuverZoom
+                val zoomFor = { k: Double -> (followZoomForKmh(k) - if (navCam && k > 20) 0.7 else 0.0).let { if (manZoom) maxOf(it, MANEUVER_ZOOM) else it } }
                 if (holdUntil != 0L) {
                     if (System.currentTimeMillis() < holdUntil) return@withFrameMillis
                     holdUntil = 0; flying = true; flyAt = System.currentTimeMillis()
@@ -689,7 +705,9 @@ fun LiveMap(
                 // A kamera belső margója: navigációnál fent (a jelölő lejjebb kerül), egyébként nulla – a tervező „mutasd az útvonalat” illesztése se maradjon benne
                 val pad = m.cameraPosition.padding; val curTop = pad?.getOrNull(1) ?: 0.0
                 val padNow = if (abs(curTop - padTop) < 1.0 && (pad?.let { it[0] == 0.0 && it[2] == 0.0 && it[3] == 0.0 } != false)) curTop else curTop + (padTop - curTop) * (1 - Math.exp(-dt / 300.0))
-                val nz = if (abs(tz - z) < 0.005) z else z + (tz - z) * (1 - Math.exp(-dt / ZOOM_EASE_MS))
+                // Navigációnál a rázoomolás kissé lágyabb (0,35 mp), a kizoomolás még lágyabb (0,9 mp), hogy ne ugráljon a kép
+                val zTau = if (manZoom) 350.0 else if (navCam && tz < z) 900.0 else ZOOM_EASE_MS
+                val nz = if (abs(tz - z) < 0.005) z else z + (tz - z) * (1 - Math.exp(-dt / zTau))
                 if (abs(c.latitude - s.lat) > 1e-8 || abs(c.longitude - s.lng) > 1e-8 || nb != bearing || nz != z || padNow != curTop || (pad != null && (pad[0] != 0.0 || pad[2] != 0.0 || pad[3] != 0.0)))
                     m.moveCamera(CameraUpdateFactory.newCameraPosition(CameraPosition.Builder(m.cameraPosition).target(MLatLng(s.lat, s.lng)).bearing(nb).zoom(nz)
                         .padding(0.0, padNow, 0.0, 0.0).build()))

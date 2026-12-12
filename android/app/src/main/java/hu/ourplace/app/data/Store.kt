@@ -93,6 +93,10 @@ class Store(context: Context) {
         .put("truck", JSONObject().put("h", p.truck.height).put("w", p.truck.width).put("l", p.truck.length).put("t", p.truck.weight).put("a", p.truck.axleLoad).put("hz", p.truck.hazmat))
         .toString())
 
+    // ───────── Betanított útvonalak (csak ezen a telefonon) ─────────
+    fun loadTrained(): List<hu.ourplace.app.domain.TrainedRoute> = runCatching { hu.ourplace.app.domain.trainedFromJson(get("trained") ?: return emptyList()) }.getOrDefault(emptyList())
+    fun saveTrained(list: List<hu.ourplace.app.domain.TrainedRoute>) = put("trained", hu.ourplace.app.domain.trainedToJson(list))
+
     /** Az utolsó pontos saját hely (csak ezen a telefonon): induláskor ide áll a kamera, amíg az első pontos fix meg nem jön. */
     fun loadLastPos(): LatLng? = runCatching {
         val o = JSONObject(get("lastPos") ?: return null)

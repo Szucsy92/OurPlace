@@ -295,7 +295,7 @@ fun RoutePlannerSheet(people: List<PersonTarget>, compact: Boolean, onCompact: (
                     plan.error != null -> Txt(plan.error!!, size = 13f, color = pal.destructive, modifier = Modifier.padding(8.dp))
                     else -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         val best = plan.routes.firstOrNull()?.timeS ?: 0.0
-                        plan.routes.forEachIndexed { i, r -> RouteCard(r, i, i == plan.selected, best) { nav.selectRoute(i) } }
+                        plan.routes.forEachIndexed { i, r -> RouteCard(r, i, i == plan.selected, best, plan.routes.any { it.engine == "Betanított" }) { nav.selectRoute(i) } }
                         plan.note?.let { Txt(it, size = 11.5f, color = pal.warn, modifier = Modifier.padding(start = 4.dp), lineHeight = 15f) }
                         if (plan.routes.size == 1 && plan.stops.size == 1) Txt("Nincs jelentősen eltérő másik útvonal.", size = 11f, color = pal.mutedForeground, modifier = Modifier.padding(start = 4.dp))
                         if (plan.stops.size > 1) Txt("Több megállónál a tervező egy útvonalat ad; a sorrendet húzással módosíthatod.", size = 11f, color = pal.mutedForeground, modifier = Modifier.padding(start = 4.dp), lineHeight = 15f)
@@ -435,7 +435,7 @@ private fun StopList(stops: List<Waypoint>, favs: List<Favorite>, onMove: (Int, 
 
 // ───────── Útvonal-változat ─────────
 @Composable
-private fun RouteCard(r: NavRoute, index: Int, selected: Boolean, bestS: Double, onClick: () -> Unit) {
+private fun RouteCard(r: NavRoute, index: Int, selected: Boolean, bestS: Double, hasTrained: Boolean, onClick: () -> Unit) {
     val shape = RoundedCornerShape(16.dp)
     Row(Modifier.fillMaxWidth().clip(shape).background(pal.tint.copy(alpha = .05f), shape).then(if (selected) Modifier.indicator(true, shape) else Modifier.border(1.dp, pal.glassEdge, shape))
         .press(onClick = onClick).padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -443,7 +443,7 @@ private fun RouteCard(r: NavRoute, index: Int, selected: Boolean, bestS: Double,
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Txt(fmtDuration(r.timeS), size = 17f, weight = 700, mono = true, color = if (selected) pal.primary else pal.foreground)
                 val diff = ((r.timeS - bestS) / 60).roundToInt()
-                if (index > 0 && diff > 0) Txt("+$diff perc", size = 12f, color = pal.mutedForeground, mono = true)
+                if (diff > 0) Txt("+$diff perc", size = 12f, color = pal.mutedForeground, mono = true)
             }
             Txt("${fmtDist(r.lengthM)} · érkezés ${clock(System.currentTimeMillis() + (r.timeS * 1000).toLong())}", size = 12f, color = pal.mutedForeground)
         }
@@ -451,7 +451,9 @@ private fun RouteCard(r: NavRoute, index: Int, selected: Boolean, bestS: Double,
             if (index == 0) Tag("Javasolt", pal.primary)
             if (r.hasToll) Tag("Fizetős", pal.warn)
             if (r.hasHighway) Tag("Autópálya", pal.mutedForeground)
-            if (r.engine != "Valhalla") Tag(r.engine, pal.mutedForeground)
+            if (r.engine == "Betanított") Tag("Betanított", TrainColor)
+            else if (r.engine != "Valhalla") Tag(r.engine, pal.mutedForeground)
+            else if (hasTrained) Tag("Tervező eredeti", pal.mutedForeground)
         }
     }
 }
@@ -503,7 +505,7 @@ fun NavBanner(a: ActiveNav, modifier: Modifier = Modifier) {
         Row(Modifier.fillMaxWidth().shadow(18.dp, shape, ambientColor = pal.shade.copy(.7f), spotColor = pal.shade.copy(.7f)).clip(shape).background(pal.glassStrong, shape)
             .topHighlight(.10f).border(1.dp, pal.glassEdge, shape).padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             val icon = when (k) { "arrived" -> "flag"; "reroute" -> "route"; "off" -> "route"; else -> m?.let { maneuverIcon(it.type) } ?: "arrow-up" }
-            Box(Modifier.size(54.dp).clip(RoundedCornerShape(16.dp)).background(if (k == "off") pal.warn else pal.primary), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(54.dp).clip(RoundedCornerShape(16.dp)).background(if (k == "off" && a.training) TrainColor else if (k == "off") pal.warn else pal.primary), contentAlignment = Alignment.Center) {
                 // Körforgalom: a kijárat száma ránézésre, a jel közepén
                 if (k.startsWith("m") && m?.type == 26 && m.exitCount > 0) RoundaboutGlyph(m.exitCount, 40.dp, pal.primaryForeground)
                 else LIcon(icon, size = 30.dp, tint = pal.primaryForeground) }
@@ -511,7 +513,8 @@ fun NavBanner(a: ActiveNav, modifier: Modifier = Modifier) {
                 when (k) {
                     "arrived" -> { Txt("Megérkeztél", size = 20f, weight = 700, display = true); a.legStops.lastOrNull()?.let { Txt(it.name, size = 13f, color = pal.mutedForeground, maxLines = 1) } }
                     "reroute" -> Txt("Újratervezés…", size = 18f, weight = 700, display = true)
-                    "off" -> { Txt("Letértél az útvonalról", size = 16f, weight = 700); Txt("Ha nem térsz vissza, újratervezem.", size = 12f, color = pal.mutedForeground) }
+                    "off" -> if (a.training) { Txt("Betanítás: saját úton haladsz", size = 16f, weight = 700); Txt("Nem tervezek újra, amíg a gombbal be nem fejezed.", size = 12f, color = pal.mutedForeground) }
+                        else { Txt("Letértél az útvonalról", size = 16f, weight = 700); Txt("Ha nem térsz vissza, újratervezem.", size = 12f, color = pal.mutedForeground) }
                     else -> {
                         Txt(if (pr != null) fmtDist(pr.distToNext) else "…", size = 24f, weight = 700, mono = true, lineHeight = 28f)
                         val (main, sub) = m?.let { bannerText(it, pr?.next?.let { i -> a.route.maneuvers.getOrNull(i - 1) }) } ?: ("Kövesd az útvonalat" to null)

@@ -161,6 +161,7 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
     val addressAllowed = prefs.addressConsent == "yes"
     // Útvonaltervező és navigáció
     val plan by g.navigator.plan.collectAsState(); val navActive by g.navigator.active.collectAsState()
+    val training by g.navigator.training.collectAsState()
     var plannerOpen by remember { mutableStateOf(false) }
     var plannerCompact by remember { mutableStateOf(false) }
     var pickNav by remember { mutableStateOf(false) }
@@ -355,7 +356,8 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
                     nav = NavMap(plan.routes.takeIf { navActive == null && (plannerOpen || pickNav) } ?: emptyList(), plan.selected, navActive?.route,
                         navActive?.progress?.snap?.seg?.let { it / 5 * 5 } ?: 0, navActive?.legStops ?: if (plannerOpen || pickNav) plan.stops else emptyList(),
                         remote.mapNotNull { p -> p.nav?.takeIf { p.online && p.sharing }?.let { p.color to it } }, navFitN, if (!plannerOpen) 0f else if (plannerCompact) .18f else .5f,
-                        navActive?.let { a -> a.progress?.snap?.seg?.let { routeBearing(a.route, it) } }),
+                        navActive?.let { a -> a.progress?.snap?.seg?.let { routeBearing(a.route, it) } }, train = training?.points ?: emptyList(),
+                        maneuverZoom = navActive?.let { a -> !a.arrived && maneuverZoomActive(a.route, a.progress, self.speed ?: 0.0) } ?: false),
                     onPickRoute = { g.navigator.selectRoute(it) })
                 // belső árnyék-gyűrű
                 Box(Modifier.fillMaxSize().innerGlow(pal.shade.copy(alpha = .30f)).border(1.dp, pal.tint.copy(alpha = .06f), panelShape))
@@ -389,6 +391,11 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
                 // Útvonaltervező buborék (jobbra lent) / navigáció közben az érkezés és a vezérlők
                 if (navActive == null && !pickNav) SearchBubble(plan.stops.isNotEmpty(), { g.navigator.openPlanner(); plannerOpen = true; if (plan.stops.isNotEmpty() && plan.routes.isEmpty()) g.navigator.replan() },
                     Modifier.align(Alignment.BottomEnd).padding(bottom = 16.dp + mapInBottom, end = 12.dp))
+                // Útvonal betanítása: jobbra lent, az útvonaltervező buborék / a navigációs sáv (érkezés, hátralévő km) fölött
+                if (!plannerOpen && !pickNav) {
+                    val barH = if (navActive != null) maxOf(56.dp, with(density) { navPanelRect.height.toDp() }) + 12.dp else 48.dp + 16.dp
+                    TrainButton(training != null, { g.navigator.toggleTraining() }, Modifier.align(Alignment.BottomEnd).padding(bottom = barH + 8.dp + mapInBottom, end = 12.dp))
+                }
                 // Kinyitott lépéslista: bárhova koppintva a térképen becsukódik
                 if (showSteps && navActive != null) Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { stepsTick = -Math.abs(stepsTick) - 1 } })
                 navActive?.let { a -> NavBar(a, prefs.navVoice, { g.updatePrefs { it.copy(navVoice = !it.navVoice) } },

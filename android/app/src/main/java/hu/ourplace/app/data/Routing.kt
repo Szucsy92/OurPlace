@@ -9,6 +9,7 @@
 // Részei:
 //   • fetchRoutes – útvonal(ak) lekérése (autónál az OSRM második véleményével: gyorsabb útját felkínálja / javasolja)
 //   • primaryRoutes – Valhalla (kétszer próbálva), hiba esetén OSRM tartalék
+//   • fetchTrainedRoute – útvonal a betanított szakaszokon át (átmenő pontokkal)
 //   • searchAddress – magyar cím (utca, házszám, irányítószám, település) strukturált kereséssel
 //   • PlaceHit / searchPlaces – helykeresés gépelés közben (rövidítés-változatok, településre szűkítés, sorrend: Search.kt)
 //   • overpassStreet – az utca vonala és házszámai (hiányzó házszám becsléséhez)
@@ -107,11 +108,20 @@ private suspend fun primaryRoutes(stops: List<LatLng>, o: RouteOptions, alternat
     }
 }
 
+/**
+ * Útvonal a betanított szakaszokon át (átmenő pontokkal, csak a Valhallával: az OSRM nem ismer irányhoz kötött átmenő pontot).
+ * A „Betanított” címkét kapja; null, ha nem sikerült (a hívó marad a saját tervénél).
+ */
+suspend fun fetchTrainedRoute(stops: List<LatLng>, o: RouteOptions, vias: List<hu.ourplace.app.domain.ViaGroup>): NavRoute? = withContext(Dispatchers.IO) {
+    try { valhalla(stops, o, 0, null, vias).firstOrNull()?.withEngine("Betanított") }
+    catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; null }
+}
+
 /** Utolsó tervezés megjegyzése (pl. tartalék szerverrel készült); null, ha a fő tervező válaszolt. */
 @Volatile var fallbackNote: String? = null
 
-private fun valhalla(stops: List<LatLng>, o: RouteOptions, alternates: Int, heading: Double?): List<NavRoute> {
-    val body = valhallaRequest(stops, o, alternates, heading).toString().toByteArray()
+private fun valhalla(stops: List<LatLng>, o: RouteOptions, alternates: Int, heading: Double?, vias: List<hu.ourplace.app.domain.ViaGroup> = emptyList()): List<NavRoute> {
+    val body = valhallaRequest(stops, o, alternates, heading, vias).toString().toByteArray()
     val c = URL(VALHALLA).openConnection() as HttpURLConnection
     c.requestMethod = "POST"; c.doOutput = true
     c.setRequestProperty("User-Agent", USER_AGENT); c.setRequestProperty("Content-Type", "application/json")

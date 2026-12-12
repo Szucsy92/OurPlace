@@ -46,7 +46,12 @@ data class PlanState(
 data class ActiveNav(
     val route: NavRoute, val legStops: List<Waypoint>, val vehicle: Vehicle, val progress: NavProgress? = null,
     val offRoute: Boolean = false, val rerouting: Boolean = false, val arrived: Boolean = false, val startedAt: Long = System.currentTimeMillis(),
+    /** Útvonal-betanítás folyik: a letérést nem tervezzük újra, a haladást rögzítjük. */
+    val training: Boolean = false,
 )
+
+/** A betanítás állapota: a rögzített (megtett) pontok. */
+data class TrainState(val points: List<LatLng>, val startedAt: Long)
 
 /** Felugró üzenet a navigációból (megérkezés, újratervezés); a manőver-sáv állandó, ez külön jelenik meg. */
 data class NavCue(val icon: String, val text: String)
@@ -148,6 +153,74 @@ class Navigator(
         _vehicle.value = Vehicle.of(prefs.value.vehicle)
     }
 
+    // ───────── Útvonal betanítása ─────────
+    private val _trained = MutableStateFlow(store.loadTrained())
+    /** A mentett betanított útvonalak (legfrissebb elöl). */
+    val trained: StateFlow<List<TrainedRoute>> = _trained.asStateFlow()
+    private val _train = MutableStateFlow<TrainState?>(null)
+    val training: StateFlow<TrainState?> = _train.asStateFlow()
+    private var trainPlanned: NavRoute? = null; private var trainDest: Waypoint? = null; private var trainVeh: Vehicle = Vehicle.CAR
+
+    /** A gomb: navigáció közben elindítja / befejezi a betanítást. */
+    fun toggleTraining() { if (_train.value != null) finishTraining() else startTraining() }
+
+    private fun startTraining() {
+        val a = _active.value
+        if (a == null || a.arrived) { toast("warning", "Az útvonal betanítása navigáció közben indítható: előbb indíts egy útvonalat."); return }
+        val dest = a.legStops.lastOrNull() ?: return
+        trainPlanned = a.route; trainDest = dest; trainVeh = a.vehicle
+        _train.value = TrainState(listOfNotNull(engine.state.value.point), System.currentTimeMillis())
+        _active.update { it?.copy(training = true) }
+        toast("info", "Betanítás elindult: haladj a saját utadon, a gombbal fejezheted be.")
+    }
+
+    /** A betanítás vége: a megtett út, az eredeti terv és az úticél mentése (a navigáció leállásakor / megérkezéskor is). */
+    fun finishTraining() {
+        val t = _train.value ?: return
+        _train.value = null; _active.update { it?.copy(training = false) }
+        val r = trainPlanned; val dest = trainDest; trainPlanned = null; trainDest = null
+        if (r == null || dest == null) return
+        val len = pathLengthM(t.points)
+        if (t.points.size < 3 || len < 150) { toast("warning", "A betanított szakasz túl rövid, nem mentettem el."); return }
+        val from = locateOnRoute(r, t.points.first(), null).seg; val to = locateOnRoute(r, t.points.last(), null).seg
+        val now = System.currentTimeMillis()
+        val tr = TrainedRoute(UUID.randomUUID().toString(), now, dest.name, dest.at, trainVeh.key, r.points, r.timeS, r.lengthM,
+            t.points, len, (now - t.startedAt) / 1000.0, from, to)
+        _trained.value = (listOf(tr) + _trained.value).take(MAX_TRAINED); store.saveTrained(_trained.value)
+        toast("success", "Útvonal betanítva: ${dest.name} (${fmtDist(len)}). A következő tervezésnél ezt ajánlom.")
+    }
+    fun removeTrained(id: String) { _trained.value = _trained.value.filterNot { it.id == id }; store.saveTrained(_trained.value) }
+    fun clearTrained() { _trained.value = emptyList(); store.saveTrained(emptyList()) }
+    private fun recordTraining(p: LatLng, acc: Double?) {
+        val t = _train.value ?: return
+        if (acc != null && acc > 60.0) return
+        val last = t.points.lastOrNull()
+        if (last == null || distanceMeters(last, p) >= 8.0) _train.value = t.copy(points = t.points + p)
+    }
+
+    /**
+     * A betanított szakaszok a tervben: ha a tervezett út áthalad egy betanított szakasz kezdetén (ugyanaz az úticél és jármű),
+     * a betanított úton át is számolunk; ez kerül előre („Betanított”), a tervező eredeti útja pedig alternatíva marad (visszaválthatsz).
+     */
+    private suspend fun applyTrained(routes: List<NavRoute>, me: LatLng, st: List<Waypoint>): List<NavRoute> {
+        if (_trained.value.isEmpty() || routes.isEmpty() || st.isEmpty()) return routes
+        val o = options(); val base = routes.first()
+        val ms = matchTrained(_trained.value, base, st.last().at, o.vehicle.key)
+        if (ms.isEmpty()) return routes
+        val cap = (19 - (1 + st.size)).coerceAtLeast(0)                       // a tervező legfeljebb 20 pontot fogad el
+        val use = ms.take((cap / 2).coerceAtLeast(0)); if (use.isEmpty()) return routes
+        val per = maxOf(2, cap / use.size)
+        val groups = use.map { m ->
+            val leg = base.legEnds.indexOfFirst { base.cum[it] >= m.along - 1 }.coerceAtLeast(0)
+            ViaGroup(leg + 1, sampleVia(m.t.driven, per))
+        }.filter { it.pts.size >= 2 }
+        if (groups.isEmpty()) return routes
+        val tr = hu.ourplace.app.data.fetchTrainedRoute(listOf(me) + st.map { it.at }, o, groups) ?: return routes
+        if (tr.timeS > base.timeS * 1.8 + 600) return routes                   // értelmetlenül hosszú kerülő: nem ajánljuk
+        if (kotlin.math.abs(tr.lengthM - base.lengthM) < 100 && kotlin.math.abs(tr.timeS - base.timeS) < 30) return routes   // ugyanaz az út
+        return listOf(tr) + routes
+    }
+
     // ───────── Tervező ─────────
     fun addStop(name: String, at: LatLng) {
         _plan.update { it.copy(stops = (it.stops + Waypoint(UUID.randomUUID().toString(), name, at.lat, at.lng)).take(10), routes = emptyList(), selected = 0, error = null) }
@@ -173,7 +246,7 @@ class Navigator(
         _plan.update { it.copy(busy = true, error = null) }
         planJob = scope.launch {
             delay(250)                                    // gyors egymás utáni változásoknál csak egyszer kérdezünk
-            runCatching { fetchRoutes(listOf(me) + st.map { it.at }, options(), alternates = 2) }
+            runCatching { applyTrained(fetchRoutes(listOf(me) + st.map { it.at }, options(), alternates = 2), me, st) }
                 .onSuccess { r -> _plan.update { it.copy(routes = r, selected = 0, busy = false, from = me, note = hu.ourplace.app.data.fallbackNote) } }
                 .onFailure { e -> if (e !is CancellationException) _plan.update { it.copy(routes = emptyList(), busy = false, error = e.message ?: "Hiba az útvonaltervezésnél.") } }
         }
@@ -206,6 +279,7 @@ class Navigator(
     fun stop(silent: Boolean = false) {
         watch?.cancel(); watch = null
         resumeJob?.cancel()
+        finishTraining()
         if (_active.value == null) return
         _active.value = null; notifText.value = null; navNotif.value = null
         engine.setNavigating(false)
@@ -218,6 +292,7 @@ class Navigator(
 
     private fun onPosition(p: LatLng, acc: Double?, speed: Double?) {
         val a = _active.value ?: return
+        recordTraining(p, acc)
         if (a.arrived || a.rerouting) return
         val r = a.route
         val snap = locateOnRoute(r, p, hint); hint = snap.seg
@@ -227,6 +302,7 @@ class Navigator(
         if (snap.off > limit) {
             if (offSince == 0L) offSince = now
             _active.value = a.copy(offRoute = true)
+            if (a.training) return                       // betanítás: nem tervezünk újra, a saját utat rögzítjük
             if (now - offSince > 6000 && now - lastReroute > 12_000) { reroute(p); return }
             // Zsebben a pontatlanabb fix könnyen „letérésnek” látszik: közeli eltérésnél a bemondások nem maradnak ki
             if (snap.off > 150) return
@@ -244,7 +320,8 @@ class Navigator(
         if (pr.leg == legNow && pr.legRemainingM < arriveM) {
             val leg = a.legStops.firstOrNull()
             if (a.legStops.size <= 1) {
-                _active.value = a.copy(progress = pr, arrived = true, offRoute = false)
+                finishTraining()
+                _active.value = a.copy(progress = pr, arrived = true, offRoute = false, training = false)
                 val msg = "Megérkeztél" + (leg?.let { ": ${it.name}" } ?: "")
                 say("Megérkezett az úti célhoz."); cues.tryEmit(NavCue("flag", msg)); notifText.value = msg
                 navNotif.value = NavNotif("Megérkeztél", leg?.name, "flag", 0, ++alertSeq)

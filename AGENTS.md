@@ -15,5 +15,6 @@
 - Kerüld az új Google-függőséget. Jelenleg csak a `play-services-location` (Fused helyzet + helybeállítás-párbeszéd) maradt, Play-szolgáltatások nélkül a platform szolgáltatójára vált.
 - A mérésnapló formátuma a `domain/MeasureLog.kt` fejlécében van.
 - A Wi-Fi-felismerés (`domain/WifiPlaces.kt`) csak a megjelenített pontot rögzíti, a drift-szűrő állapotát nem módosítja.
-- Verzió: a `.github/workflows/app-build.yml` `APP_VERSION` értéke (jelenleg 3.6.2). Új verzióhoz csak ezt írd át. Szabály: minden módosítás új verzió – a 3.5.0 után 3.5.1 … 3.6.2, majd 3.6.2 (az utolsó jegy 0–9, utána a középső ugrik). Verzióemeléskor a függőségek verziószámaihoz (pl. `com.google.zxing:core:3.5.3`) ne nyúlj – vakon cserélve nem létező könyvtárverzió lesz belőle.
+- Verzió: a `.github/workflows/app-build.yml` `APP_VERSION` értéke (jelenleg 3.6.4). Új verzióhoz csak ezt írd át. Szabály: minden módosítás új verzió – a 3.5.0 után 3.5.1 … 3.6.4, majd 3.6.4 (az utolsó jegy 0–9, utána a középső ugrik). Verzióemeléskor a függőségek verziószámaihoz (pl. `com.google.zxing:core:3.5.3`) ne nyúlj – vakon cserélve nem létező könyvtárverzió lesz belőle.
 - Minden forrásfájl elején fejléc áll (mire való, milyen részekből áll), a nagyobb fájlokban `// ───────── … ─────────` szakaszjelölők. Új fájlnál és új résznél ezt kövesd.
+- A betanított útvonalak (`Training.kt`) csak a telefonon tárolódnak (Store `trained`), a társaknak nem mennek ki; a tervezéshez a koordináták a szokásos tervezőnek (Valhalla) kerülnek, mint bármely útvonaltervezésnél.
