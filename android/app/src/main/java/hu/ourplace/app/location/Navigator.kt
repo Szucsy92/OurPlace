@@ -467,8 +467,10 @@ class Navigator(
             if (a.legStops.size <= 1) {
                 finishTraining()
                 _active.value = a.copy(progress = pr, arrived = true, offRoute = false, training = false)
-                val msg = "Megérkeztél" + (leg?.let { ": ${it.name}" } ?: "")
-                say("Megérkezett az úti célhoz."); cues.tryEmit(NavCue("flag", msg)); notifText.value = msg
+                val side = arrivalSide(r, leg?.at)
+                val sideText = when (side) { 1 -> "jobb oldalon", -1 -> "bal oldalon", else -> null }
+                val msg = "Megérkeztél" + (leg?.let { ": ${it.name}" } ?: "") + (sideText?.let { " ($it)" } ?: "")
+                say("Megérkezett az úti célhoz." + (sideText?.let { " ${leg?.name?.let { n -> "$n " } ?: "A cím "}$it található." } ?: "")); cues.tryEmit(NavCue("flag", msg)); notifText.value = msg
                 navNotif.value = NavNotif("Megérkeztél", leg?.name, "flag", 0, ++alertSeq)
                 peers().sendNav(null)
                 scope.launch { delay(8000); if (_active.value?.arrived == true) stop(silent = true) }

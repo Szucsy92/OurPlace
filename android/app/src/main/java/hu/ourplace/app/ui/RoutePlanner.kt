@@ -511,7 +511,9 @@ fun NavBanner(a: ActiveNav, modifier: Modifier = Modifier) {
                 else LIcon(icon, size = 30.dp, tint = pal.primaryForeground) }
             Column(Modifier.weight(1f)) {
                 when (k) {
-                    "arrived" -> { Txt("Megérkeztél", size = 20f, weight = 700, display = true); a.legStops.lastOrNull()?.let { Txt(it.name, size = 13f, color = pal.mutedForeground, maxLines = 1) } }
+                    "arrived" -> { Txt("Megérkeztél", size = 20f, weight = 700, display = true); a.legStops.lastOrNull()?.let { st ->
+                        val side = when (hu.ourplace.app.domain.arrivalSide(a.route, st.at)) { 1 -> " · jobb oldalon"; -1 -> " · bal oldalon"; else -> "" }
+                        Txt(st.name + side, size = 13f, color = pal.mutedForeground, maxLines = 1) } }
                     "reroute" -> Txt("Újratervezés…", size = 18f, weight = 700, display = true)
                     "off" -> if (a.training) { Txt("Betanítás: saját úton haladsz", size = 16f, weight = 700); Txt("Nem tervezek újra, amíg a gombbal be nem fejezed.", size = 12f, color = pal.mutedForeground) }
                         else { Txt("Letértél az útvonalról", size = 16f, weight = 700); Txt("Ha nem térsz vissza, újratervezem.", size = 12f, color = pal.mutedForeground) }

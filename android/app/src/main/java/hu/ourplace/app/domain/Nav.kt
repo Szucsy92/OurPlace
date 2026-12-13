@@ -238,7 +238,7 @@ internal fun osrmText(type: String, mod: String, exit: Int, road: String): Pair<
     }
     return when (type) {
         "depart" -> 1 to "Induljon el$on"
-        "arrive" -> 4 to "Megérkezett az úti célhoz"
+        "arrive" -> (if (mod.contains("right")) 5 else if (mod.contains("left")) 6 else 4) to "Megérkezett az úti célhoz"
         "roundabout", "rotary", "exit roundabout", "exit rotary" -> 26 to (if (exit > 0) "A körforgalomból a $exit. kijáraton hajtson ki$on" else "Hajtson be a körforgalomba$on")
         "on ramp" -> (if (mod.contains("left")) 19 else 18) to "Hajtson fel a felhajtón$on"
         "off ramp" -> (if (mod.contains("left")) 21 else 20) to "Hajtson le a lehajtón$on"
@@ -247,6 +247,28 @@ internal fun osrmText(type: String, mod: String, exit: Int, road: String): Pair<
         "new name", "continue" -> if (mod == "straight" || mod.isEmpty()) 8 to "Haladjon tovább$on" else turn()
         else -> turn()
     }
+}
+
+// ───────── Érkezési oldal ─────────
+/**
+ * Melyik oldalon van az úticél az érkezéskor: 1 = jobb, -1 = bal, 0 = nem megállapítható / középen.
+ * Elsőként az útvonal utolsó manőverének jelzése (Valhalla 5/6, OSRM „arrive” módosító), különben geometria:
+ * az utolsó útszakasz haladási irányához képest az úticél melyik oldalra esik (legalább 4 m eltéréssel).
+ */
+fun arrivalSide(r: NavRoute, dest: LatLng?): Int {
+    when (r.maneuvers.lastOrNull()?.type) { 5 -> return 1; 6 -> return -1 }
+    val pts = r.points; if (dest == null || pts.size < 2) return 0
+    val end = pts.last()
+    // haladási irány: a végponttól legalább ~8 m-re lévő előző pontból
+    var k = pts.size - 2
+    while (k > 0 && distanceMeters(pts[k], end) < 8.0) k--
+    val a = pts[k]
+    val kx = cos(Math.toRadians(end.lat)) * 111320.0; val ky = 110540.0
+    val dx = (end.lng - a.lng) * kx; val dy = (end.lat - a.lat) * ky
+    val len = sqrt(dx * dx + dy * dy); if (len < 1.0) return 0
+    val px = (dest.lng - end.lng) * kx; val py = (dest.lat - end.lat) * ky
+    val cross = (dx * py - dy * px) / len          // pozitív: bal, negatív: jobb (északra „felfelé” nézve)
+    return when { cross > 4.0 -> -1; cross < -4.0 -> 1; else -> 0 }
 }
 
 // ───────── Illesztés és haladás ─────────
