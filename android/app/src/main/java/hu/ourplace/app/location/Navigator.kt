@@ -468,9 +468,11 @@ class Navigator(
                 finishTraining()
                 _active.value = a.copy(progress = pr, arrived = true, offRoute = false, training = false)
                 val side = arrivalSide(r, leg?.at)
-                val sideText = when (side) { 1 -> "jobb oldalon", -1 -> "bal oldalon", else -> null }
+                val sideText: String? = when (side) { 1 -> "jobb oldalon"; -1 -> "bal oldalon"; else -> null }
                 val msg = "Megérkeztél" + (leg?.let { ": ${it.name}" } ?: "") + (sideText?.let { " ($it)" } ?: "")
-                say("Megérkezett az úti célhoz." + (sideText?.let { " ${leg?.name?.takeIf { n -> n.isNotBlank() }?.let { n -> "${cap(article(n))} $n" } ?: "Az úti cél"} $it található." } ?: "")); cues.tryEmit(NavCue("flag", msg)); notifText.value = msg
+                val who = leg?.name?.takeIf { n -> n.isNotBlank() }?.let { n -> cap(article(n)) + " " + n } ?: "Az úti cél"
+                val sideSpeech = if (sideText != null) " $who $sideText található." else ""
+                say("Megérkezett az úti célhoz.$sideSpeech"); cues.tryEmit(NavCue("flag", msg)); notifText.value = msg
                 navNotif.value = NavNotif("Megérkeztél", leg?.name, "flag", 0, ++alertSeq)
                 peers().sendNav(null)
                 scope.launch { delay(8000); if (_active.value?.arrived == true) stop(silent = true) }
