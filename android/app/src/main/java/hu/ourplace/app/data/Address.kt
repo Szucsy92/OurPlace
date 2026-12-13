@@ -6,7 +6,7 @@
 //
 // Részei:
 //   • AddressInfo, NoAddress – eredmény és „nincs adat” jelzés
-//   • Gyorsítótár (25 m, 10 perc)
+//   • Gyorsítótár (6 m, 10 perc – szomszéd házszámot ne adjon vissza)
 //   • lookupAddress() – sorba állított, újrapróbáló lekérés
 //   • fetchAddress() – a válasz cím-szöveggé alakítása (főutak, autópályák külön)
 // ══════════════════════════════════════════════════════════════════════════════
@@ -32,13 +32,14 @@ class NoAddress(msg: String) : Exception(msg)
 
 private class CachedAddress(val at: LatLng, val time: Long, val info: AddressInfo)
 private val addrCache = ArrayList<CachedAddress>()
+private const val CACHE_RADIUS_M = 6.0
 private val addrMutex = Mutex()          // egyszerre egy kérés, és legalább 1,1 mp köz köztük (a Nominatim 1 kérés/mp-et enged)
 private var addrLastCall = 0L
 
-/** Gyorsítótárból (25 m-en belül, 10 percig) azonnal; nem hív hálózatot. */
+/** Gyorsítótárból (6 m-en belül, 10 percig) azonnal; nem hív hálózatot. A szomszéd telek ~15–25 m, ezért a régi 25 m-es sugár másik házszámot is visszaadott. */
 fun cachedAddress(lat: Double, lng: Double): AddressInfo? = synchronized(addrCache) {
     val now = System.currentTimeMillis(); val p = LatLng(lat, lng)
-    addrCache.lastOrNull { now - it.time < 10 * 60_000L && distanceMeters(it.at, p) < 25 }?.info
+    addrCache.lastOrNull { now - it.time < 10 * 60_000L && distanceMeters(it.at, p) < CACHE_RADIUS_M }?.info
 }
 
 /** Csak a felhasználó beleegyezése után hívjuk: a koordináta harmadik félnek (OSM Nominatim) kerül átadásra. Átmeneti hibánál háromszor próbálkozik. */

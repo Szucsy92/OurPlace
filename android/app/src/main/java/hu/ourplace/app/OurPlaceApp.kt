@@ -260,7 +260,7 @@ class AppGraph(val app: Application) {
                     val last = person.points.lastOrNull() ?: continue
                     val at = person.at ?: continue
                     if (seen.put(person.deviceId, at) == at) continue          // nincs új mérés
-                    val (next, departed) = departureStep(stays[person.deviceId], LatLng(last.lat, last.lng), at, person.acc)
+                    val (next, departed) = departureStep(stays[person.deviceId], LatLng(last.lat, last.lng), at, person.acc, person.stoppedSince, person.speed)
                     stays[person.deviceId] = next
                     if (departed) notifyDeparture(person.deviceId, person.name)
                 }

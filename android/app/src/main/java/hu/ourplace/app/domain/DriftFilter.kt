@@ -28,6 +28,8 @@ data class RawFix(
     val speedAcc: Double? = null, val bearing: Double? = null, val at: Long? = null,
     val src: String? = null,            // "gps" | "network"
     val stepping: Boolean? = null,
+    /** Lépések száma az utóbbi [STEP_BUDGET_MS]-ban (lépésérzékelővel); null = nincs lépésérzékelő. Gyalog ennél többet nem lehet haladni. */
+    val steps: Int? = null,
 )
 
 data class FilteredFix(
@@ -52,6 +54,9 @@ private const val GO_SPEED = 0.55
 private const val FAST_SPEED = 2.5
 private const val STEP_MOVE_MIN_M = 2.0
 private const val STEP_MOVE_ACC_K = 0.4
+/** Lépésszámlálási ablak (SharingEngine) és a lépéshossz felső korlátja: ennél messzebbre lépések nélkül nem lehet elgyalogolni. */
+const val STEP_BUDGET_MS = 180_000L
+private const val STEP_LEN_MAX = 1.1
 private const val GO_FIXES = 2
 private const val ENTER_MS = 5000L
 private const val ENTER_FIXES = 4
@@ -176,6 +181,7 @@ class DriftFilter {
     private var dopDistrust = false
     private var provisionalUntil = 0L
     private var note: String? = null
+    private var stepBlock = false          // a lépés-költségvetés épp elutasít egy elmozdulást (a naplóba egyszer kerül)
 
     private fun f1(x: Double) = String.format(Locale.US, "%.1f", x).replace('.', ',')
     private fun say(t: String) { note = if (note != null) "$note · $t" else t }
@@ -448,6 +454,15 @@ class DriftFilter {
             // Ez kiszűri az ablak melletti multipath okozta sebességtüskéket.
             val confirmedFastMove = fastDopplerHist.takeLast(2).let { it.size == 2 && it.all { hit -> hit } } && outsideZone && movedRecently
             var leave = (outsideZone && ((fastHist.count { it } >= GO_FIXES && movedRecently) || bothSensors)) || confirmedFastMove
+            // Lépés-költségvetés: lépésérzékelővel a gyalog megtett út legfeljebb lépésszám · 1,1 m (+ a GPS-bizonytalanság). Ha a GPS ennél
+            // messzebbi elmozdulást mutat (és nincs gyors Doppler), az nem járás, hanem beltéri GPS-sodródás: a pont marad, nincs kilépés.
+            val fastDop = dopplerOk && sp!! >= FAST_SPEED
+            val walkBudget = fix.steps?.let { it * STEP_LEN_MAX + max(10.0, fix.acc ?: 10.0) }
+            val impossibleJump = at >= provisionalUntil && walkBudget != null && d > walkBudget && !fastDop && (far.isEmpty() || at - far[0].at < 300_000L)
+            if (leave && walkBudget != null && d > walkBudget && !fastDop) {
+                leave = false
+                if (!stepBlock) { stepBlock = true; say("Sodródás: ${f1(d)} m-es elmozdulás, de csak ${fix.steps} lépés az utóbbi 3 percben: nem indulás") }
+            } else if (!impossibleJump) stepBlock = false
             val walkLeave = leave && !(dopplerOk && sp!! >= FAST_SPEED)
             var relocate: Vec? = null
             var why = if (leave) {
@@ -464,12 +479,12 @@ class DriftFilter {
                     val allStill = far.all { it.dopStill }
                     val allNoDoppler = far.all { !it.dopplerKnown }
                     val afterGapPair = allNoDoppler && far[0].afterGap && far.size >= 2
-                    val noSpeedCluster = allNoDoppler && (afterGapPair || far.size >= 3)
+                    val noSpeedCluster = allNoDoppler && (afterGapPair || (far.size >= 3 && !impossibleJump))
                     val farStillMs = if (at < provisionalUntil) PROV_FAR_MS else FAR_STILL_MS
                     val stillCount = if (at < provisionalUntil) max(3, min(15, ceil(farStillMs / 1000.0 / dtS).toInt())) else min(15, ceil(farStillMs / 1000.0 / dtS).toInt())
                     // Doppler-állásnál továbbra is 45 s védelem kell a tartós multipath ellen. Sebességadat hiányában három egyező
                     // távoli fix elég; hosszú GPS-kiesés után két egyező fix is elég a követés helyreállításához.
-                    if ((allStill && far.size >= stillCount && at - far[0].at >= farStillMs) || noSpeedCluster) {
+                    if ((allStill && far.size >= stillCount && at - far[0].at >= farStillMs && !impossibleJump) || noSpeedCluster) {
                         relocate = mean(far.map { it.p })
                         leave = true
                         why = "a pozíció tartósan ${f1(hypot(relocate.x - anchor.x, relocate.y - anchor.y))} m-re van a horgonytól (${far.size} egyező fix)"
@@ -491,6 +506,7 @@ class DriftFilter {
                         val lateral = sqrt(lat.sumOf { it * it } / lat.size)
                         val persistent = proj.sorted()[1] >= 0.5 * thr
                         leave = persistent && proj[3] >= proj[0] + 1 && proj[3] >= thr && lateral <= 0.6 * dl
+                        if (leave && walkBudget != null && dl > walkBudget) leave = false   // lépés nélkül nem gyalogolt ennyit: sodródás
                         if (leave) { relocate = c; why = "tartós, egyirányú elmozdulás ${f1(dl)} m (sebességadat nélkül)" }
                     }
                 }
@@ -535,7 +551,10 @@ class DriftFilter {
                         val crms = rmsAround(cand.map { it.p }, cc); val mv = hypot(cc.x - anchor.x, cc.y - anchor.y)
                         val accs = cand.map { it.acc }.sorted()
                         val rmsLimit = max(CAND_MAX_RMS, CAND_RMS_ACC_K * accs[accs.size / 2])
-                        if (crms <= rmsLimit && candFlat(cand.map { it.p }, crms)) {
+                        // Bevált (nem ideiglenes) horgonyt a lassú korrekció csak a bizonytalan sávon túl mozgatja: a 7–18 m-es, 2 percig
+                        // „stabil” eltolódás beltéren szinte mindig GPS-sodródás (valódi elmozdulást a járás-jelzéses kilépés kezeli).
+                        val trusted = at >= provisionalUntil
+                        if (crms <= rmsLimit && candFlat(cand.map { it.p }, crms) && (!trusted || mv >= UNCONFIRMED_ZONE_M)) {
                             say("Horgonykorrekció ${f1(mv)} m-rel: ${cand.size} egyező fix ${((at - cand[0].at) / 1000.0).roundToLong()} s alatt")
                             anchor = cc; resetCand(); far = ArrayList()
                         }

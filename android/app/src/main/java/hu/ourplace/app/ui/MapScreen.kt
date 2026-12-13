@@ -781,7 +781,7 @@ fun PersonBubble(person: MapPerson, self: MapPerson?, addressAllowed: Boolean, o
             val p = lastNow
             if (p != null) {
                 val q = lastQuery; val now = System.currentTimeMillis()
-                val moved = q == null || distanceMeters(LatLng(q.first, q.second), LatLng(p.lat, p.lng)) >= 25
+                val moved = q == null || distanceMeters(LatLng(q.first, q.second), LatLng(p.lat, p.lng)) >= 8
                 if ((moved || failed) && (q == null || now - q.third >= (if (failed) 5000 else 15000))) {
                     lastQuery = Triple(p.lat, p.lng, now)
                     try {

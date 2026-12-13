@@ -46,8 +46,11 @@ class StillnessDetector(private val onChange: (Boolean) -> Unit) {
 /** Igaz, ha az utóbbi [windowMs]-ban volt lépésesemény. */
 class StepWindow(private val windowMs: Long = 2500L) {
     private var last = 0L
-    fun hit(now: Long) { last = now }
+    private val times = ArrayDeque<Long>()
+    fun hit(now: Long) { last = now; times.addLast(now); while (times.isNotEmpty() && now - times.first() > 300_000L) times.removeFirst() }
     fun active(now: Long) = last != 0L && now - last <= windowMs
+    /** Az utóbbi [ms]-ban (legfeljebb 5 perc) érzékelt lépések száma: a gyalog megtehető távolság felső korlátja. */
+    fun countSince(now: Long, ms: Long): Int = times.count { now - it <= ms }
 }
 
 /** Két ujjlenyomat (azonosító-halmaz) hasonlósága: Jaccard-index, 0..1; üres/üres = 1. */

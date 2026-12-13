@@ -302,7 +302,7 @@ class SharingEngine(
         if (now - at > 30_000 || at > now + 60_000 || !raw.lat.isFinite() || !raw.lng.isFinite()) return
         // Járás-jelzés: gyorsulásmérős járásminta VAGY friss lépésesemény (a lépésérzékelő független, alacsony fogyasztású bizonyíték)
         val stepEvidence = stepping || sensors.steps.active(now)
-        val input = raw.copy(stepping = stepEvidence)
+        val input = raw.copy(stepping = stepEvidence, steps = if (sensors.hasStepDetector) sensors.steps.countSince(now, STEP_BUDGET_MS) else null)
         val f = filter.filter(input)
         // A mérésbe az eldobott fix is bekerül: a szűrő állapotát az is alakíthatja (pl. hosszú szünet utáni durva fixek).
         measure.onFix(now, input, physicallyStill, stepping, compass, curInterval, f, null)
