@@ -139,7 +139,34 @@ class Navigator(
     val speedLimit: StateFlow<Int?> = _speedLimit.asStateFlow()
     private var limitRoute: NavRoute? = null; private var limitSpans: List<SpeedSpan> = emptyList()
     private var limitUntil = 0.0; private var limitNext = 0L; private var limitJob: Job? = null
-    private fun resetLimit() { limitJob?.cancel(); limitRoute = null; limitSpans = emptyList(); limitNext = 0; _speedLimit.value = null }
+    private fun resetLimit() { limitJob?.cancel(); limitRoute = null; limitSpans = emptyList(); limitNext = 0; _speedLimit.value = null; overSince = 0L; warnedFor = null }
+
+    // ───────── Sebességhatár-túllépés jelzése ─────────
+    /** Ennyivel (km/h) lehet a határ fölött a sebesség jelzés nélkül (GPS-Doppler zaj, tachométer-eltérés). */
+    private val OVER_TOLERANCE_KMH = 3.0
+    /** Ennyi ideig kell tartósan a határ fölött lenni, hogy egy tüske ne szóljon. */
+    private val OVER_HOLD_MS = 3000L
+    /** Ugyanarra a határra legkorábban ennyi idő múlva szól újra (ha közben nem mentünk a határ alá). */
+    private val OVER_REPEAT_MS = 60_000L
+    private var overSince = 0L; private var warnedFor: Int? = null; private var warnedAt = 0L
+    private fun checkSpeedWarn(speedMs: Double?, now: Long) {
+        val limit = _speedLimit.value; val mode = prefs.value.speedWarn
+        if (limit == null || speedMs == null || mode == "off") { overSince = 0L; if (limit == null) warnedFor = null; return }
+        val kmh = speedMs * 3.6
+        if (kmh <= limit + OVER_TOLERANCE_KMH) {
+            overSince = 0L
+            if (kmh <= limit) warnedFor = null          // újra a határ alatt: a következő túllépésnél megint szól
+            return
+        }
+        if (overSince == 0L) overSince = now
+        if (now - overSince < OVER_HOLD_MS) return
+        if (warnedFor == limit && now - warnedAt < OVER_REPEAT_MS) return   // ugyanerre a határra már szóltunk
+        warnedFor = limit; warnedAt = now
+        cues.tryEmit(NavCue("camera", "Túllépted a sebességhatárt ($limit)"))
+        // Szöveges jelzés: ha a bemondás ki van kapcsolva, nincs mit felolvasni, ilyenkor hangjelzés szól
+        if (mode == "voice" && prefs.value.navVoice) voice.speak("Túllépted a sebességhatárt.")
+        else playPlop(scope, 1.5)
+    }
     private fun updateLimit(r: NavRoute, snap: Snap) {
         if (r !== limitRoute) { resetLimit(); limitRoute = r; limitUntil = 0.0 }
         _speedLimit.value = speedLimitAt(limitSpans, snap.along)
@@ -435,6 +462,7 @@ class Navigator(
         // ── Letérés → újratervezés (két egymást követő, 6 mp-nél régebbi eltérés után; legfeljebb 12 mp-enként) ──
         val limit = offRouteLimit(acc, speed)
         if (snap.off <= limit && a.vehicle == Vehicle.CAR) updateLimit(r, snap) else _speedLimit.value = null
+        checkSpeedWarn(speed, now)
         if (snap.off > limit) {
             if (offSince == 0L) offSince = now
             _active.value = a.copy(offRoute = true)

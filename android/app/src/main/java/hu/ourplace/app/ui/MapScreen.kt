@@ -403,7 +403,9 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
                         Modifier.align(Alignment.BottomStart).padding(bottom = 16.dp + mapInBottom, start = 12.dp)) { mode -> g.engine.setManualTransport(mode) }
                 }
                 // Sebességhatár: balra lent, a járműválasztó buborék fölött
-                if (navActive != null && !stepsPanelOpen) speedLimit?.let { SpeedLimitSign(it, Modifier.align(Alignment.BottomStart).padding(bottom = 16.dp + 48.dp + 10.dp + mapInBottom, start = 12.dp)) }
+                if (navActive != null && !stepsPanelOpen) speedLimit?.let { SpeedLimitSign(it, prefs.speedWarn, { m -> g.updatePrefs { p -> p.copy(speedWarn = m) }
+                    toasts.add(ToastMsg("info", when (m) { "voice" -> "Túllépés: szöveges jelzés"; "beep" -> "Túllépés: csak hangjelzés"; else -> "Túllépés jelzése kikapcsolva" }, icon = if (m == "off") "volume-x" else "volume-2", ms = 1800)) },
+                    Modifier.align(Alignment.BottomStart).padding(bottom = 16.dp + 48.dp + 10.dp + mapInBottom, start = 12.dp)) }
                 // Útvonaltervező buborék (jobbra lent) / navigáció közben az érkezés és a vezérlők
                 if (navActive == null && !pickNav) SearchBubble(plan.stops.isNotEmpty(), { g.navigator.openPlanner(); plannerOpen = true; if (plan.stops.isNotEmpty() && plan.routes.isEmpty()) g.navigator.replan() },
                     Modifier.align(Alignment.BottomEnd).padding(bottom = 16.dp + mapInBottom, end = 12.dp))

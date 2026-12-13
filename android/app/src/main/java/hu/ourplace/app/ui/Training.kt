@@ -16,6 +16,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -54,12 +55,31 @@ fun CameraButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
     }
 }
 
-/** Sebességhatár-tábla: fehér kör, piros szegély, fekete szám. */
+/** Sebességhatár-tábla: fehér kör, piros szegély, fekete szám. Hosszan nyomva felugrik a túllépés-jelzés választója:
+ *  hangszóró = szöveges jelzés („Túllépted a sebességhatárt”), felkiáltójel = csak hangjelzés, áthúzott hangszóró = ki. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-fun SpeedLimitSign(kmh: Int, modifier: Modifier = Modifier) {
-    Box(modifier.size(48.dp).clip(CircleShape).background(Color(0xFFD50000)).padding(5.dp).clip(CircleShape).background(Color.White),
-        contentAlignment = Alignment.Center) {
-        Txt("$kmh", size = if (kmh >= 100) 15f else 18f, weight = 800, color = Color.Black)
+fun SpeedLimitSign(kmh: Int, mode: String, onMode: (String) -> Unit, modifier: Modifier = Modifier) {
+    var open by remember { mutableStateOf(false) }
+    Box(modifier) {
+        Box(Modifier.size(48.dp).clip(CircleShape).background(Color(0xFFD50000)).padding(5.dp).clip(CircleShape).background(Color.White)
+            .combinedClickable(onClick = {}, onLongClick = { open = true }),
+            contentAlignment = Alignment.Center) {
+            Txt("$kmh", size = if (kmh >= 100) 15f else 18f, weight = 800, color = Color.Black)
+        }
+        if (open) androidx.compose.ui.window.Popup(alignment = Alignment.TopStart,
+            offset = androidx.compose.ui.unit.IntOffset(0, with(androidx.compose.ui.platform.LocalDensity.current) { -(48.dp + 10.dp).roundToPx() }),
+            onDismissRequest = { open = false }, properties = androidx.compose.ui.window.PopupProperties(focusable = true)) {
+            Row(Modifier.glass(shape = CircleShape).padding(6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                listOf(Triple("voice", "volume-2", "Szöveges jelzés"), Triple("beep", "circle-alert", "Csak hangjelzés"), Triple("off", "volume-x", "Jelzés kikapcsolva")).forEach { (key, icon, label) ->
+                    val on = mode == key
+                    Box(Modifier.size(44.dp).clip(CircleShape).then(if (on) Modifier.indicator(true) else Modifier)
+                        .press(onClick = { onMode(key); open = false }), contentAlignment = Alignment.Center) {
+                        LIcon(icon, size = 20.dp, tint = if (on) pal.primary else pal.mutedForeground)
+                    }
+                }
+            }
+        }
     }
 }
 

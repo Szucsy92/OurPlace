@@ -179,6 +179,10 @@ Bent a GPS 10–25 m-t téved, és a falak miatt egy irányba húz – gyakran a
 - **Adatvédelem**: a hálózatok azonosítója telepítésenként sózott hash, csak a telefonon tárolódik; a megosztott mérésben újra-hash-elve szerepel.
 - Logika és küszöbök: `domain/WifiPlaces.kt`.
 
+## Sebességhatár-túllépés jelzése
+
+Navigáció közben (autó) a sebességhatár-táblára **hosszan nyomva** három ikon ugrik fel: **hangszóró** = szöveges jelzés („Túllépted a sebességhatárt.”, alap), **felkiáltójel** = csak hangjelzés, **áthúzott hangszóró** = ki. A jelzés akkor szól, ha a sebesség 3 km/h-nál is több a határnál, és ez legalább 3 mp-ig tart; ugyanarra a határra legfeljebb percenként egyszer, a határ alá lassulás után újra. Ha a navigáció bemondása ki van kapcsolva, a szöveges mód hangjelzésre vált. Logika: `Navigator.checkSpeedWarn`, beállítás: `Prefs.speedWarn`.
+
 ## Mérés (a helymeghatározás hangolásához)
 
 1. **Rögzítés a telefonon:** Beállítások → *Mérés rögzítése* → Indítás. A térkép tetején megjelenő sávon jelöld, mit csinálsz: *Bent állok*, *Kint állok*, *Sétálok*, *Járműben*, *Egyéb*. A felvétel a drift-szűrő minden bemenetét tartalmazza (nyers fixek, lépés- és mozdulatlanság-jelzés, iránytű, GPS-intervallum, műholdak száma és jelerőssége), és a szűrő tiszta indulásával kezdődik, így pontosan visszajátszható. Csak a telefonon tárolódik.
