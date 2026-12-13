@@ -158,12 +158,14 @@ class Navigator(
 
     private val cameras = CameraAlert(scope, { _learnedCams.value },
         onFar = { d ->
-            cues.tryEmit(NavCue("camera", "Sebességmérés várható ${fmtDist(d)} múlva"))
-            say("Sebességmérés várható ${spokenDist(d)}.")
+            // Kb. 1 km-nél mindig kerek „1 km”; ha a mérő csak közelebbről derül ki (pl. újratervezés után), nem mondunk távolságot
+            val km = d >= 800
+            cues.tryEmit(NavCue("camera", if (km) "1 km múlva sebességmérés várható" else "Sebességmérés várható"))
+            say(if (km) "Egy kilométer múlva sebességmérés várható." else "Sebességmérés várható.")
         },
         onNear = {
-            cues.tryEmit(NavCue("camera", "Kamera van az úton"))
-            if (prefs.value.navVoice) { playPlop(scope); scope.launch { delay(400); say("Kamera van az úton.") } }
+            cues.tryEmit(NavCue("camera", "Sebességmérés"))
+            if (prefs.value.navVoice) { playPlop(scope); scope.launch { delay(400); say("Sebességmérés.") } }
         })
 
     // ───────── Kedvenc helyek, parkoló, előzmények ─────────
