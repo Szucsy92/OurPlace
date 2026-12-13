@@ -67,7 +67,7 @@ class MainActivity : ComponentActivity() {
 
     private val appVisible = object : DefaultLifecycleObserver {
         // Előtér: pontos mód, és a társaknak jelezzük, hogy nézzük őket (náluk is valós idejű lesz a küldés)
-        override fun onStart(owner: LifecycleOwner) { graph.engine.setVisible(true); graph.peers.setWatching(true); graph.peers.wake() }
+        override fun onStart(owner: LifecycleOwner) { graph.engine.setVisible(true); graph.peers.setWatching(true); graph.peers.wake(); graph.onForeground() }
         override fun onStop(owner: LifecycleOwner) { graph.engine.setVisible(false); graph.peers.setWatching(false) }
     }
 

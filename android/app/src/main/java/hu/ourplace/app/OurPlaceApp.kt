@@ -68,7 +68,7 @@ class AppGraph(val app: Application) {
     val places = MutableStateFlow(store.loadPlaces())
 
     // ───────── OTA-frissítés ─────────
-    // OTA-frissítés (GitHub Releases): induláskor, előtérbe lépéskor (legfeljebb 10 percenként) és kézzel a Beállításokban
+    // OTA-frissítés (GitHub Releases): induláskor, előtérbe lépéskor (legfeljebb percenként) és kézzel a Beállításokban
     val updater = Updater(app)
     /** OpenStreetMap-fiók a fejlesztői fülhöz (új hely beküldése). */
     val osm = hu.ourplace.app.data.OsmAccount(store)
@@ -79,10 +79,16 @@ class AppGraph(val app: Application) {
     val updateCheck = MutableStateFlow("idle")           // idle | checking | latest | error
     private var lastCheckAt = 0L
 
+    /** Előtérbe hozáskor: a „Később”-re tett frissítés ablaka újra megjelenik, és új verziót is keresünk. */
+    fun onForeground() {
+        if (availableUpdate.value != null && updateStatus.value != "downloading") updateDismissed.value = false
+        checkForUpdate(false)
+    }
+
     fun checkForUpdate(manual: Boolean) {
         val repo = BuildConfig.RELEASE_REPOSITORY
         if (!validRepository(repo)) { if (manual) updateCheck.value = "error"; return }
-        if (!manual && System.currentTimeMillis() - lastCheckAt < 10 * 60_000) return
+        if (!manual && System.currentTimeMillis() - lastCheckAt < 60_000) return
         lastCheckAt = System.currentTimeMillis()
         if (manual) updateCheck.value = "checking"
         scope.launch {
