@@ -135,7 +135,7 @@ fun valhallaRequest(stops: List<LatLng>, o: RouteOptions, alternates: Int, headi
     val tolls = if (o.avoidTolls || o.avoidHighways) 0.0 else 1.0     // a magyar autópályák fizetősek: autópálya nélkül a fizetős utat is kerüli
     val co = JSONObject()
     // Alapból idő szerinti tervezés (a rövidebb változatot külön kérés adja): autópálya / főút előnyben, földút (burkolatlan, „track”) kizárva, lakóövezeti utca kerülve.
-    fun motor(j: JSONObject) = j.put("use_tolls", tolls).put("use_highways", if (o.avoidHighways) 0.0 else 1.0).put("use_tracks", 0.0).put("exclude_unpaved", true)
+    fun motor(j: JSONObject) = j.put("use_tolls", tolls).put("use_highways", if (o.avoidHighways) 0.0 else if (useDistance > 0) 0.5 else 1.0).put("use_tracks", 0.0).put("exclude_unpaved", true)
         .put("use_living_streets", 0.1).put("use_distance", useDistance).apply { if (o.avoidTolls) put("exclude_tolls", true) }
     when (o.vehicle) {
         Vehicle.CAR -> co.put("auto", motor(JSONObject()))

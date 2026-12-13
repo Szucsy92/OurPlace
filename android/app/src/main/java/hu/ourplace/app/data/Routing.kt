@@ -80,7 +80,12 @@ suspend fun fetchRoutes(stops: List<LatLng>, o: RouteOptions, alternates: Int = 
     ensureActive()
     // Csak azonos tervező idejét vetjük össze (az OSRM másképp becsül)
     val base = routes.first().takeIf { it.engine == "Valhalla" } ?: return@withContext routes
-    val pick = pickBetter(base, routes.drop(1).filter { it.engine == "Valhalla" } + short) ?: return@withContext routes
+    val pick = pickBetter(base, routes.drop(1).filter { it.engine == "Valhalla" } + short)
+    if (pick == null) {
+        // Nincs időben jobb: a lényegesen rövidebb (legfeljebb 15 %-kal lassabb) út választható alternatíva marad
+        val alt = short.filter { alternates > 0 && base.lengthM - it.lengthM >= 3000 && it.timeS <= base.timeS * 1.15 }.minByOrNull { it.lengthM }
+        return@withContext if (alt == null) routes else routes + alt.withEngine("Rövidebb")
+    }
     fallbackNote = null
     val label = if (pick.lengthM < base.lengthM) "Rövidebb" else "Gyorsabb"
     listOf(pick.withEngine(label)) + routes.filter { it !== pick }

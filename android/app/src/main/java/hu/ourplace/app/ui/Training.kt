@@ -46,6 +46,23 @@ fun TrainButton(active: Boolean, onClick: () -> Unit, modifier: Modifier = Modif
     }
 }
 
+/** Traffipax-tanító gomb (kamera ikon). */
+@Composable
+fun CameraButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Box(modifier.size(48.dp).glass(shape = CircleShape).clip(CircleShape).press(onClick = onClick), contentAlignment = Alignment.Center) {
+        LIcon("camera", size = 20.dp, tint = pal.foreground)
+    }
+}
+
+/** Sebességhatár-tábla: fehér kör, piros szegély, fekete szám. */
+@Composable
+fun SpeedLimitSign(kmh: Int, modifier: Modifier = Modifier) {
+    Box(modifier.size(48.dp).clip(CircleShape).background(Color(0xFFD50000)).padding(5.dp).clip(CircleShape).background(Color.White),
+        contentAlignment = Alignment.Center) {
+        Txt("$kmh", size = if (kmh >= 100) 15f else 18f, weight = 800, color = Color.Black)
+    }
+}
+
 /** A Beállítások → Betanított útvonalak nézet. */
 @Composable
 fun TrainedPanel(onBack: () -> Unit) {
@@ -63,6 +80,15 @@ fun TrainedPanel(onBack: () -> Unit) {
                 "Ugyanehhez az úticélhoz a következő tervezésnél, ha a terv áthalad a betanított szakasz elején, ezt ajánljuk elsőként; " +
                 "a tervező saját útja alternatíva marad. Minden bejegyzés az úticélt, az eredeti tervezett és a betanított útvonalat is tartalmazza; csak ezen a telefonon tároljuk.",
                 size = 12f, color = pal.mutedForeground, lineHeight = 16f)
+            val cams by g.navigator.learnedCameras.collectAsState()
+            Txt("Tanított traffipaxok (${cams.size})", size = 13f, weight = 600)
+            if (cams.isNotEmpty()) TextBtn("Mind másolása", { copy("Traffipaxok", g.navigator.camerasExport()) }, Modifier.fillMaxWidth(), variant = Variant.Outline, small = true, icon = "copy")
+            cams.asReversed().forEach { c ->
+                Row(Modifier.fillMaxWidth().glassInset().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Txt(String.format(java.util.Locale.US, "%.5f, %.5f", c.at.lat, c.at.lng) + " · " + formatDateTime(c.at0), Modifier.weight(1f), size = 12f)
+                    IconBtn("trash-2", "Törlés", { g.navigator.removeCamera(c) }, size = 36.dp, tint = pal.mutedForeground)
+                }
+            }
             if (list.isEmpty()) Txt("Még nincs betanított útvonal.", size = 13f, weight = 600)
             else Row(verticalAlignment = Alignment.CenterVertically) {
                 Txt("Mentett útvonalak (${list.size})", Modifier.weight(1f), size = 13f, weight = 600)

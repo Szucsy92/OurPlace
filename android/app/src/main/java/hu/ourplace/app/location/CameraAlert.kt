@@ -9,7 +9,7 @@ import hu.ourplace.app.domain.*
 import kotlinx.coroutines.*
 import kotlin.math.*
 
-class CameraAlert(private val scope: CoroutineScope, private val onFar: (Double) -> Unit, private val onNear: () -> Unit) {
+class CameraAlert(private val scope: CoroutineScope, private val learned: () -> List<Camera>, private val onFar: (Double) -> Unit, private val onNear: () -> Unit) {
     private var route: NavRoute? = null
     private var onRoute: List<RouteCamera> = emptyList()
     private var area: DoubleArray? = null                  // a letöltött terület: dél, nyugat, észak, kelet
@@ -17,6 +17,9 @@ class CameraAlert(private val scope: CoroutineScope, private val onFar: (Double)
     private var job: Job? = null
     private var retryAt = 0L
     private val far = HashSet<LatLng>(); private val near = HashSet<LatLng>()
+
+    /** Most tanított mérő: erre ne szóljon azonnal, a listát pedig számolja újra. */
+    fun taught(at: LatLng) { far.add(at); near.add(at); route = null }
 
     fun reset() { job?.cancel(); route = null; onRoute = emptyList(); retryAt = 0; far.clear(); near.clear() }
 
@@ -33,12 +36,15 @@ class CameraAlert(private val scope: CoroutineScope, private val onFar: (Double)
         val s = r.points.minOf { it.lat } - .01; val w = r.points.minOf { it.lng } - .01
         val n = r.points.maxOf { it.lat } + .01; val e = r.points.maxOf { it.lng } + .01
         job = scope.launch {
+            // A tanított és beépített mérők hálózat nélkül is azonnal élnek
+            val own = BUILTIN_CAMERAS + learned()
+            onRoute = withContext(Dispatchers.Default) { camerasOnRoute(r, own) }
             try {
                 val a = area
                 if (a == null || s < a[0] || w < a[1] || n > a[2] || e > a[3]) {
                     nodes = fetchSpeedCameras(s, w, n, e); area = doubleArrayOf(s, w, n, e)
                 }
-                val found = withContext(Dispatchers.Default) { camerasOnRoute(r, nodes) }
+                val found = withContext(Dispatchers.Default) { camerasOnRoute(r, own + nodes.map { Camera(it) }) }
                 onRoute = found
             } catch (ex: Exception) {
                 if (ex is CancellationException) throw ex

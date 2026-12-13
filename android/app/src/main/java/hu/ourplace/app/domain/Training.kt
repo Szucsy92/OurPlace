@@ -108,6 +108,38 @@ fun matchTrained(all: List<TrainedRoute>, plan: NavRoute, dest: LatLng, vehicle:
         .mapNotNull { t -> val s = locateOnRoute(plan, t.driven.first(), null); if (s.off <= TRAIN_START_M) TrainedMatch(t, s.along) else null }
         .sortedBy { it.along }
 
+// ───────── Saját mérés bármely úticélhoz ─────────
+/** A terv becsült menetideje két, útvonal menti pont között (a manőverek idejéből arányosan). */
+fun timeBetween(r: NavRoute, from: Double, to: Double): Double = r.maneuvers.sumOf { m ->
+    val a = r.cum[m.begin.coerceIn(0, r.cum.size - 1)]; val b = r.cum[m.end.coerceIn(0, r.cum.size - 1)]
+    if (b <= a) 0.0 else m.timeS * ((min(b, to) - max(a, from)).coerceAtLeast(0.0) / (b - a))
+}
+
+/** Korábban megmért szakasz, amely az új tervet is kiválthatja. `savedS`: ennyivel gyorsabb a mérés, mint a terv becslése. */
+class Corridor(val path: List<LatLng>, val along: Double, val savedS: Double)
+
+private const val CORRIDOR_END_M = 300.0
+private const val CORRIDOR_TRIM_M = 1500.0
+
+/**
+ * A betanítások mint mért szakaszok, úticéltól függetlenül és mindkét irányban (visszafelé azonos menetidőt feltételezve).
+ * Feltétel: a terv mindkét végpont közelében halad (ugyanazon a lábon), a köztes út viszont eltér. A legtöbbet hozó nyer.
+ */
+fun matchCorridor(all: List<TrainedRoute>, plan: NavRoute, vehicle: String): Corridor? = all
+    .filter { it.vehicle == vehicle && it.driven.size >= 2 && it.drivenLengthM >= 5000 && it.drivenDurationS > 0 &&
+        it.drivenLengthM / it.drivenDurationS in 6.0..42.0 }                     // hihetetlen átlagsebesség: hibás mérés
+    .flatMap { t -> listOf(t.driven to t.drivenDurationS, t.driven.asReversed() to t.drivenDurationS) }
+    .mapNotNull { (path, seconds) ->
+        val a = locateOnRoute(plan, path.first(), null); val b = locateOnRoute(plan, path.last(), null)
+        if (a.off > CORRIDOR_END_M || b.off > CORRIDOR_END_M || b.along - a.along < 5000) return@mapNotNull null
+        if (plan.legEnds.any { plan.cum[it] > a.along && plan.cum[it] < b.along }) return@mapNotNull null
+        if (locateOnRoute(plan, path[path.size / 2], null).off <= CORRIDOR_END_M) return@mapNotNull null
+        // A végeken lévő csomóponti hurkokat levágjuk: visszafelé ezek nem járhatók
+        val total = pathLengthM(path); var run = 0.0
+        val inner = path.filterIndexed { i, p -> if (i > 0) run += distanceMeters(path[i - 1], p); run in CORRIDOR_TRIM_M..(total - CORRIDOR_TRIM_M) }
+        if (inner.size < 2) null else Corridor(inner, a.along, timeBetween(plan, a.along, b.along) - seconds)
+    }.maxByOrNull { it.savedS }
+
 // ───────── Másolható szövegek ─────────
 private fun pts(p: List<LatLng>): String {
     val sb = StringBuilder("[")

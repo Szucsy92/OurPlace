@@ -113,14 +113,57 @@ class Navigator(
     private var alertSeq = 0
 
     // ───────── Fix sebességmérők ─────────
-    private val cameras = CameraAlert(scope,
+    private val cameraFile = java.io.File(ctx.filesDir, "tanitott_kamerak.json")
+    private val _learnedCams = MutableStateFlow(runCatching { camerasFromJson(cameraFile.readText()) }.getOrDefault(emptyList()))
+    val learnedCameras: StateFlow<List<Camera>> = _learnedCams.asStateFlow()
+    private fun saveCameras(list: List<Camera>): Boolean = runCatching {
+        val tmp = java.io.File(cameraFile.path + ".tmp"); tmp.writeText(camerasToJson(list))
+        check(tmp.renameTo(cameraFile)); _learnedCams.value = list
+    }.isSuccess
+
+    /** A traffipax-gomb: a mostani helyet és haladási irányt mérőként menti. */
+    fun teachCamera() {
+        val p = engine.state.value.point
+        if (p == null) { toast("warning", "Még nincs meg a helyzeted, a mérőt nem tudtam menteni."); return }
+        val a = _active.value
+        val heading = engine.travelCourse() ?: a?.let { n -> n.progress?.let { routeBearing(n.route, it.snap.seg) } }
+        if (saveCameras(addCamera(_learnedCams.value, Camera(p, heading, System.currentTimeMillis())))) {
+            cameras.taught(p); toast("success", "Traffipax mentve (összesen ${_learnedCams.value.size}).")
+        } else toast("error", "A mérőt nem sikerült menteni.")
+    }
+    fun removeCamera(c: Camera) { saveCameras(_learnedCams.value - c) }
+    fun camerasExport(): String = camerasToJson(_learnedCams.value)
+
+    // ───────── Sebességhatár az útvonalon ─────────
+    private val _speedLimit = MutableStateFlow<Int?>(null)
+    val speedLimit: StateFlow<Int?> = _speedLimit.asStateFlow()
+    private var limitRoute: NavRoute? = null; private var limitSpans: List<SpeedSpan> = emptyList()
+    private var limitUntil = 0.0; private var limitNext = 0L; private var limitJob: Job? = null
+    private fun resetLimit() { limitJob?.cancel(); limitRoute = null; limitSpans = emptyList(); limitNext = 0; _speedLimit.value = null }
+    private fun updateLimit(r: NavRoute, snap: Snap) {
+        if (r !== limitRoute) { resetLimit(); limitRoute = r; limitUntil = 0.0 }
+        _speedLimit.value = speedLimitAt(limitSpans, snap.along)
+        val now = System.currentTimeMillis()
+        if (snap.along < limitUntil - 3000 || now < limitNext || limitJob?.isActive == true) return
+        limitNext = now + 30_000                                   // a nyilvános szervert nem terheljük sűrűbben
+        val from = snap.seg.coerceIn(0, r.points.size - 2)
+        var to = from + 1; while (to < r.points.size - 1 && r.cum[to] - r.cum[from] < 25_000) to++
+        limitJob = scope.launch {
+            try {
+                limitSpans = hu.ourplace.app.data.fetchSpeedLimits(r.points.subList(from, to + 1), r.cum[from])
+                limitUntil = if (to == r.points.size - 1) Double.MAX_VALUE else r.cum[to]
+            } catch (e: Exception) { if (e is CancellationException) throw e }
+        }
+    }
+
+    private val cameras = CameraAlert(scope, { _learnedCams.value },
         onFar = { d ->
             cues.tryEmit(NavCue("camera", "Sebességmérés várható ${fmtDist(d)} múlva"))
             say("Sebességmérés várható ${spokenDist(d)}.")
         },
         onNear = {
             cues.tryEmit(NavCue("camera", "Kamera van az úton"))
-            if (prefs.value.navVoice) scope.launch { playPlop(scope); delay(400); say("Kamera van az úton.") }
+            if (prefs.value.navVoice) { playPlop(scope); scope.launch { delay(400); say("Kamera van az úton.") } }
         })
 
     // ───────── Kedvenc helyek, parkoló, előzmények ─────────
@@ -272,7 +315,7 @@ class Navigator(
         if (_trained.value.isEmpty() || routes.isEmpty() || st.isEmpty()) return routes
         val o = options(); val base = routes.first()
         val ms = matchTrained(_trained.value, base, st.last().at, o.vehicle.key)
-        if (ms.isEmpty()) return routes
+        if (ms.isEmpty()) return applyCorridor(routes, me, st)
         val cap = (19 - (1 + st.size)).coerceAtLeast(0)                       // a tervező legfeljebb 20 pontot fogad el
         val use = ms.take((cap / 2).coerceAtLeast(0)); if (use.isEmpty()) return routes
         val per = maxOf(2, cap / use.size)
@@ -285,6 +328,26 @@ class Navigator(
         if (tr.timeS > base.timeS * 1.8 + 600) return routes                   // értelmetlenül hosszú kerülő: nem ajánljuk
         if (kotlin.math.abs(tr.lengthM - base.lengthM) < 100 && kotlin.math.abs(tr.timeS - base.timeS) < 30) return routes   // ugyanaz az út
         return listOf(tr) + routes
+    }
+
+    /** Más úticélhoz vagy ellenkező irányban mért szakasz: ha a mérés szerint gyorsabb, az a javasolt, különben alternatíva. */
+    private suspend fun applyCorridor(routes: List<NavRoute>, me: LatLng, st: List<Waypoint>): List<NavRoute> {
+        val o = options(); val base = routes.first()
+        val c = matchCorridor(_trained.value, base, o.vehicle.key) ?: return routes
+        if (c.savedS < -300) return routes                       // 5 percnél többel lassabb: nem érdemes felkínálni
+        val leg = base.legEnds.indexOfFirst { base.cum[it] >= c.along - 1 }.coerceAtLeast(0)
+        val group = ViaGroup(leg + 1, sampleVia(c.path, minOf(8, 19 - (1 + st.size))))
+        if (group.pts.size < 2) return routes
+        val tr = hu.ourplace.app.data.fetchTrainedRoute(listOf(me) + st.map { it.at }, o, listOf(group)) ?: return routes
+        // Ha a tervező kerülővel (pl. visszafordulással) tudja csak bejárni, elvetjük
+        if (tr.lengthM > base.lengthM + 2000) return routes
+        val km = (base.lengthM - tr.lengthM) / 1000
+        val min = Math.round(c.savedS / 60)
+        return when {
+            c.savedS >= 60 -> listOf(tr.withEngine("Mérted: kb. $min perccel gyorsabb")) + routes
+            km >= 3 -> routes + tr.withEngine("Mérted: ${Math.round(km)} km-rel rövidebb")
+            else -> routes
+        }
     }
 
     // ───────── Tervező ─────────
@@ -336,6 +399,7 @@ class Navigator(
         paceActual = 0.0; paceSim = 0.0; lastRaw = null; lastRawRoute = null
         resetOffer()
         cameras.reset()
+        resetLimit()
         engine.setNavigating(true)
         if (prefs.value.navVoice) voice.warm()
         // az első bemondás („Haladjon tovább a … utcán, majd …”) az első helyzettel jön
@@ -350,6 +414,7 @@ class Navigator(
         finishTraining(); resetOffer()
         if (_active.value == null) return
         _active.value = null; notifText.value = null; navNotif.value = null
+        resetLimit()
         engine.setNavigating(false)
         voice.stop()
         peers().sendNav(null)
@@ -367,6 +432,7 @@ class Navigator(
         val now = System.currentTimeMillis()
         // ── Letérés → újratervezés (két egymást követő, 6 mp-nél régebbi eltérés után; legfeljebb 12 mp-enként) ──
         val limit = offRouteLimit(acc, speed)
+        if (snap.off <= limit && a.vehicle == Vehicle.CAR) updateLimit(r, snap) else _speedLimit.value = null
         if (snap.off > limit) {
             if (offSince == 0L) offSince = now
             _active.value = a.copy(offRoute = true)

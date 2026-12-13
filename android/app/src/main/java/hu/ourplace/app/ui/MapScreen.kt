@@ -162,6 +162,7 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
     // Útvonaltervező és navigáció
     val plan by g.navigator.plan.collectAsState(); val navActive by g.navigator.active.collectAsState()
     val training by g.navigator.training.collectAsState(); val returnOffer by g.navigator.returnOffer.collectAsState()
+    val speedLimit by g.navigator.speedLimit.collectAsState()
     var plannerOpen by remember { mutableStateOf(false) }
     var plannerCompact by remember { mutableStateOf(false) }
     var pickNav by remember { mutableStateOf(false) }
@@ -388,6 +389,8 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
                     TransportControl(if (!own) net.people[follow!!.id]?.transport?.wire?.let { TransportMode.fromWire(it) } else self.transport, own, self.manualTransport != null, transportDemo,
                         Modifier.align(Alignment.BottomStart).padding(bottom = 16.dp + mapInBottom, start = 12.dp)) { mode -> g.engine.setManualTransport(mode) }
                 }
+                // Sebességhatár: balra lent, a járműválasztó buborék fölött
+                if (navActive != null && !stepsPanelOpen) speedLimit?.let { SpeedLimitSign(it, Modifier.align(Alignment.BottomStart).padding(bottom = 16.dp + 48.dp + 10.dp + mapInBottom, start = 12.dp)) }
                 // Útvonaltervező buborék (jobbra lent) / navigáció közben az érkezés és a vezérlők
                 if (navActive == null && !pickNav) SearchBubble(plan.stops.isNotEmpty(), { g.navigator.openPlanner(); plannerOpen = true; if (plan.stops.isNotEmpty() && plan.routes.isEmpty()) g.navigator.replan() },
                     Modifier.align(Alignment.BottomEnd).padding(bottom = 16.dp + mapInBottom, end = 12.dp))
@@ -395,12 +398,13 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
                 if (!plannerOpen && !pickNav) {
                     val barH = if (navActive != null) maxOf(56.dp, with(density) { navPanelRect.height.toDp() }) + 12.dp else 48.dp + 16.dp
                     TrainButton(training != null, { g.navigator.toggleTraining() }, Modifier.align(Alignment.BottomEnd).padding(bottom = barH + 8.dp + mapInBottom, end = 12.dp))
+                    CameraButton({ g.navigator.teachCamera() }, Modifier.align(Alignment.BottomEnd).padding(bottom = barH + 8.dp + 48.dp + 8.dp + mapInBottom, end = 12.dp))
                 }
                 // Letérés után: „Vissza az autópályára?” – csak ha az gyorsabb (a betanítás gomb fölött)
                 if (navActive != null) returnOffer?.let { o ->
                     val barH = maxOf(56.dp, with(density) { navPanelRect.height.toDp() }) + 12.dp
                     ReturnOfferCard(o, { g.navigator.acceptReturn() }, { g.navigator.declineReturn() },
-                        Modifier.align(Alignment.BottomStart).padding(bottom = barH + 8.dp + 48.dp + 8.dp + mapInBottom, start = 12.dp, end = 12.dp).fillMaxWidth())
+                        Modifier.align(Alignment.BottomStart).padding(bottom = barH + 8.dp + 48.dp + 8.dp + 56.dp + mapInBottom, start = 12.dp, end = 12.dp).fillMaxWidth())
                 }
                 // Kinyitott lépéslista: bárhova koppintva a térképen becsukódik
                 if (showSteps && navActive != null) Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { stepsTick = -Math.abs(stepsTick) - 1 } })
