@@ -73,7 +73,7 @@ fun TrainedPanel(onBack: () -> Unit) {
             .onSuccess { g.toast("success", "$label másolva") }
             .onFailure { g.toast("error", "Nem sikerült a vágólapra másolni (túl nagy lehet az útvonal).") }
     }
-    BackHeader("Betanított útvonalak", onBack)
+    BackHeader("Betanítások és traffipaxok", onBack)
     ElasticScroll(Modifier.padding(horizontal = 16.dp), maxHeight = dlgMax(560.dp, 100.dp)) {
         Column(Modifier.fillMaxWidth().padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Txt("Navigáció közben a térkép jobb alsó gombjával tanítható: addig rögzítjük, merre haladsz, amíg újra rá nem koppintasz. " +
@@ -82,6 +82,7 @@ fun TrainedPanel(onBack: () -> Unit) {
                 size = 12f, color = pal.mutedForeground, lineHeight = 16f)
             val cams by g.navigator.learnedCameras.collectAsState()
             Txt("Tanított traffipaxok (${cams.size})", size = 13f, weight = 600)
+            if (cams.isEmpty()) Txt("Még nincs mentett traffipax. A térképen a kamera gombbal rögzíthetsz.", size = 12f, color = pal.mutedForeground)
             if (cams.isNotEmpty()) TextBtn("Mind másolása", { copy("Traffipaxok", g.navigator.camerasExport()) }, Modifier.fillMaxWidth(), variant = Variant.Outline, small = true, icon = "copy")
             cams.asReversed().forEach { c ->
                 Row(Modifier.fillMaxWidth().glassInset().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {

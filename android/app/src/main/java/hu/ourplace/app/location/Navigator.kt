@@ -127,8 +127,12 @@ class Navigator(
         if (p == null) { toast("warning", "Még nincs meg a helyzeted, a mérőt nem tudtam menteni."); return }
         val a = _active.value
         val heading = engine.travelCourse() ?: a?.let { n -> n.progress?.let { routeBearing(n.route, it.snap.seg) } }
-        if (saveCameras(addCamera(_learnedCams.value, Camera(p, heading, System.currentTimeMillis())))) {
-            cameras.taught(p); toast("success", "Traffipax mentve (összesen ${_learnedCams.value.size}).")
+        // A gombot jellemzően kicsit a mérő után nyomjuk meg: kb. 0,6 mp útjával visszahelyezzük
+        val back = (engine.state.value.speed ?: 0.0).coerceIn(0.0, 45.0) * 0.6
+        val at = if (heading == null) p else LatLng(p.lat - back * kotlin.math.cos(Math.toRadians(heading)) / 111_195.0,
+            p.lng - back * kotlin.math.sin(Math.toRadians(heading)) / (111_195.0 * kotlin.math.cos(Math.toRadians(p.lat))))
+        if (saveCameras(addCamera(_learnedCams.value, Camera(at, heading, System.currentTimeMillis())))) {
+            cameras.taught(at); toast("success", "Traffipax mentve (összesen ${_learnedCams.value.size}).")
         } else toast("error", "A mérőt nem sikerült menteni.")
     }
     fun removeCamera(c: Camera) { saveCameras(_learnedCams.value - c) }

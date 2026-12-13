@@ -13,7 +13,21 @@ private const val CAMERA_OFF_M = 35.0
 data class Camera(val at: LatLng, val heading: Double? = null, val at0: Long = 0)
 
 /** Az alkalmazásba beépített, korábban tanított mérők (a kimásolt fájl tartalma ide kerülhet). */
-val BUILTIN_CAMERAS: List<Camera> = emptyList()
+val BUILTIN_CAMERAS: List<Camera> = listOf(
+    // 2026-12-13, M5: a gombnyomás a mérő után történt, ezért a haladási iránnyal szemben 20 m-rel visszahelyezve
+    Camera(LatLng(47.310759, 19.271565), 129.0, 1797156785651),
+    Camera(LatLng(47.019260, 19.592339), 144.0, 1797157878333),
+)
+
+/** Ismeretlen irányú mérő ennyinél messzebb balra: a szembejövő pályához tartozik (jobbra tartó forgalom). */
+private const val CAMERA_LEFT_M = 9.0
+
+/** A pont a `seg` útszakasz haladási irányához képest bal oldalon van-e. */
+private fun isLeft(r: NavRoute, seg: Int, p: LatLng): Boolean {
+    val i = seg.coerceIn(0, r.points.size - 2); val a = r.points[i]; val z = r.points[i + 1]
+    val k = kotlin.math.cos(Math.toRadians(a.lat))
+    return (z.lng - a.lng) * k * (p.lat - a.lat) - (z.lat - a.lat) * (p.lng - a.lng) * k > 0
+}
 
 /** Egy mérő az útvonalon: helye és távolsága az útvonal elejétől. */
 data class RouteCamera(val at: LatLng, val along: Double)
@@ -24,7 +38,11 @@ fun headingDiff(a: Double, b: Double): Double = abs(((a - b) % 360 + 540) % 360 
 fun camerasOnRoute(r: NavRoute, all: List<Camera>): List<RouteCamera> {
     val out = ArrayList<RouteCamera>()
     all.map { it to locateOnRoute(r, it.at, null) }
-        .filter { (c, s) -> s.off <= CAMERA_OFF_M && c.heading.let { h -> h == null || routeBearing(r, s.seg)?.let { headingDiff(it, h) <= 90 } != false } }
+        .filter { (c, s) ->
+            val h = c.heading
+            s.off <= CAMERA_OFF_M && if (h == null) !(s.off > CAMERA_LEFT_M && isLeft(r, s.seg, c.at))
+            else routeBearing(r, s.seg)?.let { headingDiff(it, h) <= 90 } != false
+        }
         .sortedBy { it.second.along }
         .forEach { (c, s) -> if (out.isEmpty() || s.along - out.last().along > 100.0) out.add(RouteCamera(c.at, s.along)) }
     return out

@@ -496,7 +496,8 @@ private fun SettingsMain(selfColor: String, onRooms: () -> Unit, onNav: () -> Un
         nav("Szobák${if (rooms.isNotEmpty()) " (${rooms.size})" else ""}", "users", onRooms)
         nav("Navigáció és jármű", "navigation", onNav)
         nav("Kedvenc helyek és előzmények", "star", onFavs)
-        nav("Betanított útvonalak${if (trainedN > 0) " ($trainedN)" else ""}", "graduation-cap", onTrained)
+        val camN = g.navigator.learnedCameras.collectAsState().value.size
+        nav("Betanítások és traffipaxok${if (trainedN + camN > 0) " (${trainedN + camN})" else ""}", "graduation-cap", onTrained)
         nav("Útvonalak rajzolása a térképen", null, onTrails)
         nav("Saját helyek${if (places.isNotEmpty()) " (${places.size})" else ""}", "map-pin", onPlaces)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
