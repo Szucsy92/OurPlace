@@ -112,6 +112,17 @@ class Navigator(
     val navNotif = MutableStateFlow<NavNotif?>(null)
     private var alertSeq = 0
 
+    // ───────── Fix sebességmérők ─────────
+    private val cameras = CameraAlert(scope,
+        onFar = { d ->
+            cues.tryEmit(NavCue("camera", "Sebességmérés várható ${fmtDist(d)} múlva"))
+            say("Sebességmérés várható ${spokenDist(d)}.")
+        },
+        onNear = {
+            cues.tryEmit(NavCue("camera", "Kamera van az úton"))
+            if (prefs.value.navVoice) scope.launch { playPlop(scope); delay(400); say("Kamera van az úton.") }
+        })
+
     // ───────── Kedvenc helyek, parkoló, előzmények ─────────
     private val _favs = MutableStateFlow(store.loadFavorites())
     val favorites: StateFlow<List<Favorite>> = _favs.asStateFlow()
@@ -324,6 +335,7 @@ class Navigator(
         hint = null; speechFor = -1; spoken.clear(); preset = -1; lastRoadSaid = null; offSince = 0; lastReroute = 0; lastPeerSend = 0; lastNotifKey = ""
         paceActual = 0.0; paceSim = 0.0; lastRaw = null; lastRawRoute = null
         resetOffer()
+        cameras.reset()
         engine.setNavigating(true)
         if (prefs.value.navVoice) voice.warm()
         // az első bemondás („Haladjon tovább a … utcán, majd …”) az első helyzettel jön
@@ -371,6 +383,7 @@ class Navigator(
             if (snap.off > 150) return
         } else offSince = 0
         val pr = calibrate(r, progressOn(r, snap), now)
+        if (snap.off <= limit && (a.vehicle == Vehicle.CAR || a.vehicle == Vehicle.TRUCK)) cameras.update(r, snap.along)
         if (snap.off <= limit) maybeOfferMotorway(a, p, now)
         // ── Megérkezés megállóhoz / úticélhoz ──
         // A még hátralévő megállók az útvonal utolsó szakaszai: az aktuális szakasz indexe ebből adódik

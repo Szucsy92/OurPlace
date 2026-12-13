@@ -7,7 +7,7 @@
 // ehhez a két szolgáltatóhoz kerülnek. Nincs kulcs, nincs fiók.
 //
 // Részei:
-//   • fetchRoutes – a gyors útvonal(ak), és ha van érdemben rövidebb főúti változat, az a javasolt
+//   • fetchRoutes – a gyors útvonal(ak), és ha van nem lassabb, jobb változat, az a javasolt
 //   • fastRoutes – idő szerinti lekérés (autónál az OSRM második véleményével: gyorsabb útját felkínálja / javasolja)
 //   • primaryRoutes – Valhalla (kétszer próbálva), hiba esetén OSRM tartalék
 //   • fetchTrainedRoute – útvonal a betanított szakaszokon át (átmenő pontokkal)
@@ -25,7 +25,7 @@ import hu.ourplace.app.domain.NavRoute
 import hu.ourplace.app.domain.RouteOptions
 import hu.ourplace.app.domain.parseValhalla
 import hu.ourplace.app.domain.parseOsrm
-import hu.ourplace.app.domain.pickShorter
+import hu.ourplace.app.domain.pickBetter
 import hu.ourplace.app.domain.Vehicle
 import hu.ourplace.app.domain.valhallaRequest
 import hu.ourplace.app.domain.norm
@@ -71,16 +71,19 @@ private const val OSRM = "https://routing.openstreetmap.de"
 suspend fun fetchRoutes(stops: List<LatLng>, o: RouteOptions, alternates: Int = 2, heading: Double? = null,
                         preferShorter: Boolean = true): List<NavRoute> = withContext(Dispatchers.IO) {
     val routes = fastRoutes(stops, o, alternates, heading)
-    // Tartalék tervezőnél (a Valhalla nem érhető el) és autópálya-kerülésnél nincs külön rövidebb-keresés
+    // Tartalék tervezőnél (a Valhalla nem érhető el) és autópálya-kerülésnél nincs külön második keresés
     val motor = o.vehicle == Vehicle.CAR || o.vehicle == Vehicle.TRUCK
     val valhallaUp = routes.any { it.engine == "Valhalla" }
     if (!preferShorter || !motor || o.avoidHighways || !valhallaUp) return@withContext routes
-    // Külön kérés a rövidebb útra (a fő kérés után, hogy a nyilvános szervert ne terheljük párhuzamosan); hiba esetén marad a fő terv
+    // Külön kérés rövidebb útvonal-jelöltre (a fő kérés után, hogy a nyilvános szervert ne terheljük párhuzamosan); hiba esetén marad a fő terv
     val short = runCatching { valhalla(stops, o, 0, heading, useDistance = SHORT_USE_DISTANCE) }.getOrDefault(emptyList())
     ensureActive()
-    val pick = pickShorter(routes.first(), routes.drop(1) + short) ?: return@withContext routes
+    // Csak azonos tervező idejét vetjük össze (az OSRM másképp becsül)
+    val base = routes.first().takeIf { it.engine == "Valhalla" } ?: return@withContext routes
+    val pick = pickBetter(base, routes.drop(1).filter { it.engine == "Valhalla" } + short) ?: return@withContext routes
     fallbackNote = null
-    listOf(pick.withEngine("Rövidebb")) + routes.filter { it !== pick }
+    val label = if (pick.lengthM < base.lengthM) "Rövidebb" else "Gyorsabb"
+    listOf(pick.withEngine(label)) + routes.filter { it !== pick }
 }
 
 private const val SHORT_USE_DISTANCE = 0.5
