@@ -184,7 +184,7 @@ class Navigator(
         val stops = listOf(p) + a.legStops.map { it.at }
         offerJob = scope.launch {
             // Normál (autópályás) terv az előttünk lévő útról: csak a haladási irányba, a mostani úttal összevetve
-            val rs = runCatching { fetchRoutes(stops, options().copy(avoidHighways = false), alternates = 0, heading = heading) }.getOrNull()?.firstOrNull() ?: return@launch
+            val rs = runCatching { fetchRoutes(stops, options().copy(avoidHighways = false), alternates = 0, heading = heading, preferShorter = false) }.getOrNull()?.firstOrNull() ?: return@launch
             val cur = _active.value ?: return@launch
             if (cur.route !== a.route || !avoidMotorway || cur.arrived || cur.rerouting) return@launch
             val mi = rs.maneuvers.indexOfFirst { isMotorwayRef(it) && it.lengthM > 2000 }

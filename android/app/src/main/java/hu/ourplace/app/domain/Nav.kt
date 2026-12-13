@@ -67,6 +67,23 @@ class NavRoute(val points: List<LatLng>, val maneuvers: List<Maneuver>, val legE
     fun withEngine(e: String) = NavRoute(points, maneuvers, legEnds, lengthM, timeS, hasToll, hasHighway, e)
 }
 
+// ───────── Rövidebb út főutakon ─────────
+private val MAIN_REF = Regex("^(?:[ME]\\s?\\d{1,3}|\\d{1,2})$", RegexOption.IGNORE_CASE)
+/** Nem főúton (nem M / E / 1–2 számjegyű út) megtett hossz (m). */
+fun minorRoadM(r: NavRoute): Double = r.maneuvers.filter { m -> m.names.none { MAIN_REF.matches(it) } }.sumOf { it.lengthM }
+
+/**
+ * A javasolt (leggyorsabb) úthoz képest érdemben rövidebb, főutakon maradó változat a jelöltek közül; null, ha nincs ilyen.
+ * Feltételek: legalább 2 km és 2 % rövidebb; legfeljebb 5 %-kal (min. 3, max. 10 perc) lassabb; legfeljebb 4 km-rel több mellékút.
+ */
+fun pickShorter(base: NavRoute, candidates: List<NavRoute>): NavRoute? {
+    val minSaveM = max(2000.0, base.lengthM * 0.02)
+    val maxExtraS = (base.timeS * 0.05).coerceIn(180.0, 600.0)
+    val maxMinorM = minorRoadM(base) + 4000.0
+    return candidates.filter { base.lengthM - it.lengthM >= minSaveM && it.timeS - base.timeS <= maxExtraS && minorRoadM(it) <= maxMinorM }
+        .minByOrNull { it.lengthM }
+}
+
 // ───────── Polyline ─────────
 fun decodePolyline(s: String, precision: Int = 6): List<LatLng> {
     val f = 10.0.pow(precision); val out = ArrayList<LatLng>(s.length / 4)
@@ -106,7 +123,9 @@ private fun dp(pts: List<LatLng>, tol: Double): List<LatLng> {
  * A Valhalla /route kérés törzse. Alternatívát a Valhalla csak két pont között ad. `heading`: a menetirány
  * (újratervezésnél), hogy ne a hátunk mögé küldjön.
  */
-fun valhallaRequest(stops: List<LatLng>, o: RouteOptions, alternates: Int, heading: Double? = null, vias: List<ViaGroup> = emptyList()): JSONObject {
+fun valhallaRequest(stops: List<LatLng>, o: RouteOptions, alternates: Int, heading: Double? = null, vias: List<ViaGroup> = emptyList(),
+                    /** 0 = csak az idő számít; nagyobb érték a rövidebb utat részesíti előnyben. */
+                    useDistance: Double = 0.0): JSONObject {
     val locs = JSONArray()
     // Autóval a pontot rendes útra illesztjük (lakóutca vagy fontosabb), nem földútra / szervizútra: így a célt
     // a normál úthálózat felől közelíti meg, nem kerül egy mellékút miatt a túloldalra
@@ -123,10 +142,9 @@ fun valhallaRequest(stops: List<LatLng>, o: RouteOptions, alternates: Int, headi
     }
     val tolls = if (o.avoidTolls || o.avoidHighways) 0.0 else 1.0     // a magyar autópályák fizetősek: autópálya nélkül a fizetős utat is kerüli
     val co = JSONObject()
-    // Idő szerinti tervezés: autópálya / főút előnyben, földút (burkolatlan, „track”) kizárva, lakóövezeti utca kerülve.
-    // use_distance = 0 (csak az idő számít): a korábbi 0.15 a rövidebb, de lassabb utakat részesítette előnyben.
+    // Alapból idő szerinti tervezés (a rövidebb változatot külön kérés adja): autópálya / főút előnyben, földút (burkolatlan, „track”) kizárva, lakóövezeti utca kerülve.
     fun motor(j: JSONObject) = j.put("use_tolls", tolls).put("use_highways", if (o.avoidHighways) 0.0 else 1.0).put("use_tracks", 0.0).put("exclude_unpaved", true)
-        .put("use_living_streets", 0.1).put("use_distance", 0.0).apply { if (o.avoidTolls) put("exclude_tolls", true) }
+        .put("use_living_streets", 0.1).put("use_distance", useDistance).apply { if (o.avoidTolls) put("exclude_tolls", true) }
     when (o.vehicle) {
         Vehicle.CAR -> co.put("auto", motor(JSONObject()))
         Vehicle.TRUCK -> co.put("truck", motor(JSONObject())

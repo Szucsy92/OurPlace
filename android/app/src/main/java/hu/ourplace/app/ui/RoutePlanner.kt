@@ -294,7 +294,7 @@ fun RoutePlannerSheet(people: List<PersonTarget>, compact: Boolean, onCompact: (
                     plan.busy -> Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.Center) { Txt("Útvonal tervezése…", size = 13f, color = pal.mutedForeground) }
                     plan.error != null -> Txt(plan.error!!, size = 13f, color = pal.destructive, modifier = Modifier.padding(8.dp))
                     else -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        val best = plan.routes.firstOrNull()?.timeS ?: 0.0
+                        val best = plan.routes.minOfOrNull { it.timeS } ?: 0.0
                         plan.routes.forEachIndexed { i, r -> RouteCard(r, i, i == plan.selected, best, plan.routes.any { it.engine == "Betanított" }) { nav.selectRoute(i) } }
                         plan.note?.let { Txt(it, size = 11.5f, color = pal.warn, modifier = Modifier.padding(start = 4.dp), lineHeight = 15f) }
                         if (plan.routes.size == 1 && plan.stops.size == 1) Txt("Nincs jelentősen eltérő másik útvonal.", size = 11f, color = pal.mutedForeground, modifier = Modifier.padding(start = 4.dp))

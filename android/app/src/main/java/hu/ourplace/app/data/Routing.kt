@@ -7,7 +7,8 @@
 // ehhez a két szolgáltatóhoz kerülnek. Nincs kulcs, nincs fiók.
 //
 // Részei:
-//   • fetchRoutes – útvonal(ak) lekérése (autónál az OSRM második véleményével: gyorsabb útját felkínálja / javasolja)
+//   • fetchRoutes – a gyors útvonal(ak), és ha van érdemben rövidebb főúti változat, az a javasolt
+//   • fastRoutes – idő szerinti lekérés (autónál az OSRM második véleményével: gyorsabb útját felkínálja / javasolja)
 //   • primaryRoutes – Valhalla (kétszer próbálva), hiba esetén OSRM tartalék
 //   • fetchTrainedRoute – útvonal a betanított szakaszokon át (átmenő pontokkal)
 //   • searchAddress – magyar cím (utca, házszám, irányítószám, település) strukturált kereséssel
@@ -24,6 +25,7 @@ import hu.ourplace.app.domain.NavRoute
 import hu.ourplace.app.domain.RouteOptions
 import hu.ourplace.app.domain.parseValhalla
 import hu.ourplace.app.domain.parseOsrm
+import hu.ourplace.app.domain.pickShorter
 import hu.ourplace.app.domain.Vehicle
 import hu.ourplace.app.domain.valhallaRequest
 import hu.ourplace.app.domain.norm
@@ -66,7 +68,25 @@ private const val OSRM = "https://routing.openstreetmap.de"
  * (kétszer próbálva); ha nem érhető el, tartalékként a FOSSGIS OSRM-szervere (autó / kerékpár / gyalog; teherautónál
  * autós útvonal, korlátozások nélkül – ezt a `fallbackNote` jelzi).
  */
-suspend fun fetchRoutes(stops: List<LatLng>, o: RouteOptions, alternates: Int = 2, heading: Double? = null): List<NavRoute> = withContext(Dispatchers.IO) {
+suspend fun fetchRoutes(stops: List<LatLng>, o: RouteOptions, alternates: Int = 2, heading: Double? = null,
+                        preferShorter: Boolean = true): List<NavRoute> = withContext(Dispatchers.IO) {
+    val routes = fastRoutes(stops, o, alternates, heading)
+    // Tartalék tervezőnél (a Valhalla nem érhető el) és autópálya-kerülésnél nincs külön rövidebb-keresés
+    val motor = o.vehicle == Vehicle.CAR || o.vehicle == Vehicle.TRUCK
+    val valhallaUp = routes.any { it.engine == "Valhalla" }
+    if (!preferShorter || !motor || o.avoidHighways || !valhallaUp) return@withContext routes
+    // Külön kérés a rövidebb útra (a fő kérés után, hogy a nyilvános szervert ne terheljük párhuzamosan); hiba esetén marad a fő terv
+    val short = runCatching { valhalla(stops, o, 0, heading, useDistance = SHORT_USE_DISTANCE) }.getOrDefault(emptyList())
+    ensureActive()
+    val pick = pickShorter(routes.first(), routes.drop(1) + short) ?: return@withContext routes
+    fallbackNote = null
+    listOf(pick.withEngine("Rövidebb")) + routes.filter { it !== pick }
+}
+
+private const val SHORT_USE_DISTANCE = 0.5
+
+/** Idő szerinti tervezés (fő tervező + második vélemény). */
+private suspend fun fastRoutes(stops: List<LatLng>, o: RouteOptions, alternates: Int, heading: Double?): List<NavRoute> = withContext(Dispatchers.IO) {
     require(stops.size >= 2)
     // Második vélemény: autónál párhuzamosan az OSRM-et is megkérdezzük (más térképfrissesség, más útköltség). Ha ő jelentősen
     // gyorsabb utat talál, azt is felkínáljuk (vagy javasoljuk). Újratervezésnél (heading) nem: menet közben ne ugráljon az út.
@@ -120,8 +140,9 @@ suspend fun fetchTrainedRoute(stops: List<LatLng>, o: RouteOptions, vias: List<h
 /** Utolsó tervezés megjegyzése (pl. tartalék szerverrel készült); null, ha a fő tervező válaszolt. */
 @Volatile var fallbackNote: String? = null
 
-private fun valhalla(stops: List<LatLng>, o: RouteOptions, alternates: Int, heading: Double?, vias: List<hu.ourplace.app.domain.ViaGroup> = emptyList()): List<NavRoute> {
-    val body = valhallaRequest(stops, o, alternates, heading, vias).toString().toByteArray()
+private fun valhalla(stops: List<LatLng>, o: RouteOptions, alternates: Int, heading: Double?, vias: List<hu.ourplace.app.domain.ViaGroup> = emptyList(),
+                     useDistance: Double = 0.0): List<NavRoute> {
+    val body = valhallaRequest(stops, o, alternates, heading, vias, useDistance).toString().toByteArray()
     val c = URL(VALHALLA).openConnection() as HttpURLConnection
     c.requestMethod = "POST"; c.doOutput = true
     c.setRequestProperty("User-Agent", USER_AGENT); c.setRequestProperty("Content-Type", "application/json")
