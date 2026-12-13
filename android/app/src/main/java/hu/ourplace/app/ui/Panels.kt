@@ -539,6 +539,8 @@ private fun SettingsMain(selfColor: String, onRooms: () -> Unit, onNav: () -> Un
         MeasureSettings()
         PPButton({ (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("napló", g.engine.filterLog.joinToString("\n").ifEmpty { "(üres)" })); g.toast("success", "Napló másolva") },
             Modifier.fillMaxWidth(), variant = Variant.Outline, small = true) { BtnText("Szűrő napló másolása", it, true) }
+        PPButton({ (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("energia", g.engine.powerReport())); g.toast("success", "Energia-napló másolva") },
+            Modifier.fillMaxWidth(), variant = Variant.Outline, small = true) { BtnText("Energia-napló másolása", it, true) }
         Txt("OurPlace ${g.updater.installedVersionName()} (#${g.updater.installedVersionCode()})", size = 11f, color = pal.mutedForeground, align = TextAlign.Center, modifier = Modifier.fillMaxWidth())
     }
     // Fekvő módban két oszlop (a webes .settings-cols), a lap teljes magasságú és belül görget

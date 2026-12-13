@@ -105,6 +105,16 @@ class Store(context: Context) {
         val o = JSONObject(get("lastPos") ?: return null)
         LatLng(o.getDouble("lat"), o.getDouble("lng"))
     }.getOrNull()
+    /** Energia-napló: napok (yyyy-MM-dd) → számlálók; az utolsó 7 nap marad meg. */
+    fun loadPowerDays(): Map<String, Map<String, Long>> = runCatching {
+        val o = JSONObject(get("powerDays") ?: return emptyMap())
+        o.keys().asSequence().associateWith { d -> val m = o.getJSONObject(d); m.keys().asSequence().associateWith { k -> m.getLong(k) } }
+    }.getOrDefault(emptyMap())
+    fun savePowerDay(day: String, m: Map<String, Long>) {
+        val all = loadPowerDays().toMutableMap(); all[day] = m
+        val o = JSONObject(); all.keys.sorted().takeLast(7).forEach { d -> o.put(d, JSONObject(all.getValue(d))) }
+        put("powerDays", o.toString())
+    }
     fun saveLastPos(p: LatLng) = put("lastPos", JSONObject().put("lat", p.lat).put("lng", p.lng).toString())
 
     /** Az utolsó tartósan állva felvett horgony (hely + mentés ideje): újranyitáskor csak friss, egyező mérés mellett használjuk. */

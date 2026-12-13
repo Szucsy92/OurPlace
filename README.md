@@ -183,6 +183,10 @@ Bent a GPS 10–25 m-t téved, és a falak miatt egy irányba húz – gyakran a
 
 Navigáció közben (autó) a sebességhatár-táblára **hosszan nyomva** három ikon ugrik fel: **hangszóró** = szöveges jelzés („Túllépted a sebességhatárt.”, alap), **felkiáltójel** = csak hangjelzés, **áthúzott hangszóró** = ki. A jelzés akkor szól, ha a sebesség 3 km/h-nál is több a határnál, és ez legalább 3 mp-ig tart; egy túllépésre csak egyszer; újra csak akkor, ha közben a sebesség a határ alá ment. Ha a navigáció bemondása ki van kapcsolva, a szöveges mód hangjelzésre vált. Logika: `Navigator.checkSpeedWarn`, beállítás: `Prefs.speedWarn`.
 
+## Energia-napló és forgatókönyv-tesztek
+
+Beállítások → **Energia-napló másolása**: naponta (7 napig) összegzi, mennyi időt töltött az app élő / takarékos / GPS-szünet / mélyalvás módban, mennyi volt a GPS és a (becsült) wake lock ideje, a navigáció, a küldött helyüzenetek száma és az akku változása (`PowerStats.kt`, 3 mp-es mintavétel; a „nem mért” idő az, amikor a folyamat nem futott). A CI az `android/app/src/test/.../PowerScenarioTest.kt` forgatókönyveit is lefuttatja (ki néz, mozgunk-e, képernyő, mélyalvás-szabályok); a teszt hibája nem állítja meg az APK-építést.
+
 ## Mérés (a helymeghatározás hangolásához)
 
 1. **Rögzítés a telefonon:** Beállítások → *Mérés rögzítése* → Indítás. A térkép tetején megjelenő sávon jelöld, mit csinálsz: *Bent állok*, *Kint állok*, *Sétálok*, *Járműben*, *Egyéb*. A felvétel a drift-szűrő minden bemenetét tartalmazza (nyers fixek, lépés- és mozdulatlanság-jelzés, iránytű, GPS-intervallum, műholdak száma és jelerőssége), és a szűrő tiszta indulásával kezdődik, így pontosan visszajátszható. Csak a telefonon tárolódik.

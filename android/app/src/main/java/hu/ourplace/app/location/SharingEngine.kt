@@ -148,6 +148,21 @@ class SharingEngine(
     private val _deepSleep = MutableStateFlow(false)
     /** Igaz: a CPU elengedhető, a P2P-kapcsolat ilyenkor megszakadhat; mozgásra vagy 5 percenkénti ébresztéskor áll helyre. */
     val deepSleep: StateFlow<Boolean> = _deepSleep.asStateFlow()
+    // ───────── Energia-napló (PowerStats.kt) ─────────
+    private val powerStats = PowerStats()
+    private var powerDay = ""; private var powerSavedAt = 0L
+    private fun recordPower(now: Long) {
+        val day = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date(now))
+        if (powerDay.isEmpty()) { powerDay = day; store.loadPowerDays()[day]?.let { powerStats.restore(it) } }
+        else if (day != powerDay) { store.savePowerDay(powerDay, powerStats.toMap()); powerStats.restore(emptyMap()); powerDay = day }
+        val c = powerContext(); val ds = _deepSleep.value
+        powerStats.tick(now, powerStateOf(c, curInterval, ds), curInterval != PAUSED_GPS_MS && !ds && (c.sharing || c.navigating || c.visible),
+            wakeLockHeld(c, ds), c.navigating, _state.value.battery)
+        if (now - powerSavedAt > 60_000) { powerSavedAt = now; store.savePowerDay(powerDay, powerStats.toMap()) }
+    }
+    /** A másolható energia-jelentés (a mai nap és az előző napok). */
+    fun powerReport(): String { recordPower(System.currentTimeMillis()); store.savePowerDay(powerDay, powerStats.toMap()); return powerReportText(store.loadPowerDays()) }
+
     private fun updateDeepSleep(now: Long = System.currentTimeMillis()) {
         val paused = curInterval == PAUSED_GPS_MS && pausedSince > 0 && job?.isActive == true
         val ok = paused && deepSleepAllowed(now - pausedSince, precise(powerContext()), deepSleepPref, _state.value.battery, charging)
@@ -264,13 +279,14 @@ class SharingEngine(
             kotlinx.coroutines.delay(3000)
             val now = System.currentTimeMillis(); val s = _state.value
             updateDeepSleep(now)
+            recordPower(now)
             val p = s.point ?: continue
             val paused = curInterval == PAUSED_GPS_MS
             if ((!paused && now - lastFixAt < 8000) || !physicallyStill || stepping || sensors.steps.active(now)) continue
             if ((s.acc ?: 99.0) > 60.0) continue
             _state.update { it.copy(at = now, still = true) }
             if (s.sharing && now - lastSent >= publishEveryMs(precise(powerContext()), visible, true)) {
-                lastSent = now
+                lastSent = now; powerStats.onSent()
                 peers().sendLocation(LocationMessage(p.lat, p.lng, now, s.acc, 0.0, s.heading, s.battery?.toDouble(), s.sharingSince, s.stoppedSince ?: now, transportState.mode))
             }
         }
@@ -346,7 +362,7 @@ class SharingEngine(
         lastCalm = calm
         val ctxP = powerContext(); val isPrecise = precise(ctxP)
         if (next.sharing && shouldPublishLocation(true, now, lastSent, publishEveryMs(isPrecise, visible, still))) {
-            lastSent = now
+            lastSent = now; powerStats.onSent()
             pm.sendLocation(LocationMessage(shown.lat, shown.lng, at, f.acc, f.speed, headingState.angle, next.battery?.toDouble(),
                 next.sharingSince, f.stoppedSince, transportState.mode))   // eredeti mérési idő: elavult mérést nem álcázunk frissnek
         }
