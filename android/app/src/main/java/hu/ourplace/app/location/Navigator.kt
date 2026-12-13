@@ -139,29 +139,29 @@ class Navigator(
     val speedLimit: StateFlow<Int?> = _speedLimit.asStateFlow()
     private var limitRoute: NavRoute? = null; private var limitSpans: List<SpeedSpan> = emptyList()
     private var limitUntil = 0.0; private var limitNext = 0L; private var limitJob: Job? = null
-    private fun resetLimit() { limitJob?.cancel(); limitRoute = null; limitSpans = emptyList(); limitNext = 0; _speedLimit.value = null; overSince = 0L; warnedFor = null }
+    private fun resetLimit() { limitJob?.cancel(); limitRoute = null; limitSpans = emptyList(); limitNext = 0; _speedLimit.value = null; overSince = 0L; warned = false }
 
     // ───────── Sebességhatár-túllépés jelzése ─────────
     /** Ennyivel (km/h) lehet a határ fölött a sebesség jelzés nélkül (GPS-Doppler zaj, tachométer-eltérés). */
     private val OVER_TOLERANCE_KMH = 3.0
     /** Ennyi ideig kell tartósan a határ fölött lenni, hogy egy tüske ne szóljon. */
     private val OVER_HOLD_MS = 3000L
-    /** Ugyanarra a határra legkorábban ennyi idő múlva szól újra (ha közben nem mentünk a határ alá). */
-    private val OVER_REPEAT_MS = 60_000L
-    private var overSince = 0L; private var warnedFor: Int? = null; private var warnedAt = 0L
+    private var overSince = 0L
+    /** Egy túllépésre csak egyszer szól; csak akkor szólhat újra, ha közben a sebesség a határ alá ment. */
+    private var warned = false
     private fun checkSpeedWarn(speedMs: Double?, now: Long) {
         val limit = _speedLimit.value; val mode = prefs.value.speedWarn
-        if (limit == null || speedMs == null || mode == "off") { overSince = 0L; if (limit == null) warnedFor = null; return }
+        if (limit == null || speedMs == null || mode == "off") { overSince = 0L; return }
         val kmh = speedMs * 3.6
         if (kmh <= limit + OVER_TOLERANCE_KMH) {
             overSince = 0L
-            if (kmh <= limit) warnedFor = null          // újra a határ alatt: a következő túllépésnél megint szól
+            if (kmh <= limit) warned = false            // újra a határ alatt: a következő túllépésnél megint szól
             return
         }
         if (overSince == 0L) overSince = now
         if (now - overSince < OVER_HOLD_MS) return
-        if (warnedFor == limit && now - warnedAt < OVER_REPEAT_MS) return   // ugyanerre a határra már szóltunk
-        warnedFor = limit; warnedAt = now
+        if (warned) return
+        warned = true
         cues.tryEmit(NavCue("camera", "Túllépted a sebességhatárt ($limit)"))
         // Szöveges jelzés: ha a bemondás ki van kapcsolva, nincs mit felolvasni, ilyenkor hangjelzés szól
         if (mode == "voice" && prefs.value.navVoice) voice.speak("Túllépted a sebességhatárt.")
