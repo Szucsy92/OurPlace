@@ -752,7 +752,7 @@ fun PersonBubbleHost(person: MapPerson, self: MapPerson?, at: IntOffset, below: 
                      route: RouteInfo? = null, roadBusy: Boolean = false, roadFailed: Boolean = false, onRoad: () -> Unit = {}, onNavigate: () -> Unit = {}) =
     BubbleHost(person.id, at, below) { PersonBubble(person, self, addressAllowed, onAllow, route, roadBusy, roadFailed, onRoad, onNavigate) }
 
-/** Általános térképes felugró: a megadott képernyőpont fölött (vagy alatt) lebeg, a széleken a képernyőn belül marad. */
+/** Általános térképes felugró: a megadott képernyőpont fölött (vagy alatt) lebeg, a széleken (fent, lent, balra, jobbra) a térképen belül marad, akkor is, ha a jelölő kicsúszik a képből. */
 @Composable
 fun BubbleHost(key: Any, at: IntOffset, below: Boolean, content: @Composable () -> Unit) {
     // Megjelenés: a webes bubble-open (160 ms: fade + 8 px csúszás + 90% → 100% méret)
@@ -763,7 +763,9 @@ fun BubbleHost(key: Any, at: IntOffset, below: Boolean, content: @Composable () 
         val p = m.measure(c.copy(minWidth = 0, minHeight = 0, maxWidth = minOf(c.maxWidth - 16.dp.roundToPx(), 320.dp.roundToPx())))
         val minX = 8.dp.roundToPx(); val maxX = c.maxWidth - 8.dp.roundToPx() - p.width
         val x = (at.x - p.width / 2).coerceIn(minX, maxOf(minX, maxX))
-        val y = if (below) at.y + 32.dp.roundToPx() else at.y - 32.dp.roundToPx() - p.height
+        // Függőlegesen is a térképen belül marad: ha a jelölő kicsúszik felül / alul, a buborék a szélen marad (nem tűnik el)
+        val minY = 8.dp.roundToPx(); val maxY = c.maxHeight - 8.dp.roundToPx() - p.height
+        val y = (if (below) at.y + 32.dp.roundToPx() else at.y - 32.dp.roundToPx() - p.height).coerceIn(minY, maxOf(minY, maxY))
         layout(c.maxWidth, c.maxHeight) { p.place(x, y) }
     }) {
         Box(Modifier.graphicsLayer {
