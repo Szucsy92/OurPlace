@@ -239,7 +239,7 @@ internal fun osrmText(type: String, mod: String, exit: Int, road: String): Pair<
     return when (type) {
         "depart" -> 1 to "Induljon el$on"
         "arrive" -> (if (mod.contains("right")) 5 else if (mod.contains("left")) 6 else 4) to "Megérkezett az úti célhoz"
-        "roundabout", "rotary", "exit roundabout", "exit rotary" -> 26 to (if (exit > 0) "A körforgalomból a $exit. kijáraton hajtson ki$on" else "Hajtson be a körforgalomba$on")
+        "roundabout", "rotary", "exit roundabout", "exit rotary" -> 26 to (if (exit > 0) "A körforgalomból ${article(exit.toString())} $exit. kijáraton hajtson ki$on" else "Hajtson be a körforgalomba$on")
         "on ramp" -> (if (mod.contains("left")) 19 else 18) to "Hajtson fel a felhajtón$on"
         "off ramp" -> (if (mod.contains("left")) 21 else 20) to "Hajtson le a lehajtón$on"
         "merge" -> 25 to "Csatlakozzon a forgalomhoz$on"

@@ -246,7 +246,7 @@ class AppGraph(val app: Application) {
     private fun onRoomGone(token: String, reason: String) {
         val room = rooms.value.firstOrNull { it.token == token }
         setRooms(removeRoom(rooms.value, token)); closedRooms.tryEmit(token to reason)
-        if (room != null && !room.owner) toast("info", if (reason == "kicked") "A létrehozó eltávolított a(z) „${room.name}” szobából." else "A(z) „${room.name}” szobát a létrehozója törölte.")
+        if (room != null && !room.owner) toast("info", if (reason == "kicked") "A létrehozó eltávolított ${article(room.name)} „${room.name}” szobából." else "${cap(article(room.name))} „${room.name}” szobát a létrehozója törölte.")
     }
 
     // ───────── Követett személy elindulása ─────────

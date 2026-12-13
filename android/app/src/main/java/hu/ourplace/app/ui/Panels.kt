@@ -255,7 +255,7 @@ private fun JoinPanel(initial: Invitation?, actions: PermissionActions, onJoin: 
     val name = parsed?.name ?: initial?.name
     val avail by g.availableUpdate.collectAsState()
     PanelHeader(if (initial != null) "Meghívást kaptál" else "Csatlakozás szobához",
-        if (initial != null) "Csatlakozol a(z) „${initial.name ?: "meghívott"}” szobához? Ott kölcsönösen láthatjátok egymást, ha bekapcsoljátok a megosztást." else "Olvasd be a QR-kódot, vagy írd be a kapott kódot, illetve linket.")
+        if (initial != null) "Csatlakozol ${article(initial.name ?: "meghívott")} „${initial.name ?: "meghívott"}” szobához? Ott kölcsönösen láthatjátok egymást, ha bekapcsoljátok a megosztást." else "Olvasd be a QR-kódot, vagy írd be a kapott kódot, illetve linket.")
     val land = isLandscapeLayout()
     ElasticScroll(Modifier.padding(horizontal = 20.dp), maxHeight = dlgMax(480.dp, 100.dp)) {
         Column(Modifier.padding(bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(if (land) 8.dp else 12.dp)) {

@@ -25,10 +25,33 @@ private val NUM = Regex("^\\d{1,5}$")
 fun article(word: String): String {
     val w = word.trim(); if (w.isEmpty()) return "a"
     if (REF.matches(w)) return "az"                                // M → „em”, E → „e”
+    // „M7 autópálya”, „E71 út”, „M0-s”: a szó elején útszám – az M „em”, az E „e”
+    if (REF_START.containsMatchIn(w)) return "az"
     // számok: 1 (egy), 1000–1999 (ezer…), 5… (öt…) magánhangzóval kezdődik; 10–19 (tíz…), 100–199 (száz…) nem
-    if (NUM.matches(w)) return when { w[0] == '5' -> "az"; w[0] == '1' && (w.length == 1 || w.length == 4) -> "az"; else -> "a" }
+    if (NUM.matches(w)) return numArticle(w)
+    // számmal kezdődő név: „56-os főút”, „84106-os út”, „2. kerület”, „9 utca” – a kezdő szám kiejtése dönt
+    LEAD_NUM.find(w)?.let { return numArticle(it.value) }
     return if (w[0].lowercaseChar() in VOWELS) "az" else "a"
 }
+
+private val REF_START = Regex("^[MmEe]\\s?\\d{1,3}(?=\\D|$)")
+private val LEAD_NUM = Regex("^\\d{1,5}")
+private fun numArticle(w: String): String = when { w[0] == '5' -> "az"; w[0] == '1' && (w.length == 1 || w.length == 4) -> "az"; else -> "a" }
+
+/** Sorszámnév: első, második … nyolcadik, utána „9.”; a névelő a kiejtés szerint („az első”, „a második”, „az ötödik”, „a 9.”). */
+fun ordinalWithArticle(n: Int): String {
+    val ord = ORD.getOrNull(n - 1) ?: "$n."
+    return "${article(ord)} $ord"
+}
+
+/** Útjelző táblákról átvett „felé” cél: útszám / út / utca neve névelővel („az M7 felé”, „a Fő utca felé”), településnév névelő nélkül („Budapest felé”). */
+fun signToward(name: String): String {
+    val n = name.trim()
+    val low = n.lowercase()
+    val road = REF_START.containsMatchIn(n) || NUM.matches(n) || ROAD_WORDS.any { low.endsWith(" $it") || low == it }
+    return if (road) toward(n) else "$n felé"
+}
+private val ROAD_WORDS = listOf("utca", "út", "körút", "útja", "tér", "tere", "sor", "sétány", "köz", "rakpart", "híd", "fasor", "autópálya", "főút", "gyorsforgalmi út", "körgyűrű")
 
 /** Számnév-képző: 7 → „es” (hetes), 8 → „as” (nyolcas), 10 → „es” (tízes)… */
 private fun numSuffix(n: String): String {
@@ -54,7 +77,9 @@ fun onRoad(name: String): String? {
     val low = n.lowercase()
     val sfx = listOf("utca" to "utcán", "körút" to "körúton", "út" to "úton", "útja" to "útján", "tér" to "téren", "tere" to "terén",
         "sor" to "soron", "sétány" to "sétányon", "köz" to "közön", "rakpart" to "rakparton", "híd" to "hídon", "fasor" to "fasoron",
-        "dűlő" to "dűlőn", "lejtő" to "lejtőn", "park" to "parkon", "körönd" to "köröndön", "árok" to "árkon", "liget" to "ligeten")
+        "dűlő" to "dűlőn", "lejtő" to "lejtőn", "park" to "parkon", "körönd" to "köröndön", "árok" to "árkon", "liget" to "ligeten",
+        "ösvény" to "ösvényen", "lakótelep" to "lakótelepen", "átjáró" to "átjárón", "felüljáró" to "felüljárón", "sikátor" to "sikátoron",
+        "udvar" to "udvaron", "gát" to "gáton", "lépcső" to "lépcsőn", "sugárút" to "sugárúton", "major" to "majoron", "telep" to "telepen")
     for ((end, on) in sfx) if (low.endsWith(" $end") || low == end) return "${article(n)} ${n.dropLast(end.length)}$on"
     return null
 }
@@ -88,15 +113,15 @@ fun actionPhrase(m: Maneuver, names: Boolean = true, prev: Maneuver? = null): St
         12, 13 -> "forduljon vissza"
         17, 18, 19 -> {
             val side = when (m.type) { 18 -> " jobbra"; 19 -> " balra"; else -> "" }
-            "hajtson fel$side a felhajtóra" + (m.ref?.let { " ${toward(it)}" } ?: m.toward?.let { " $it felé" } ?: to)
+            "hajtson fel$side a felhajtóra" + (m.ref?.let { " ${toward(it)}" } ?: m.toward?.let { " ${signToward(it)}" } ?: to)
         }
         20, 21 -> {
             val n = m.exitNo?.substringBefore(',')?.trim()?.takeWhile { it.isDigit() }.orEmpty()
-            (if (n.isNotEmpty()) "hajtson le ${article(n)} $n-${numSuffix(n)} kijáraton" else "hajtson le a kijáraton") + (m.toward?.let { " $it felé" } ?: to)
+            (if (n.isNotEmpty()) "hajtson le ${article(n)} $n-${numSuffix(n)} kijáraton" else "hajtson le a kijáraton") + (m.toward?.let { " ${signToward(it)}" } ?: to)
         }
         22 -> "haladjon egyenesen$to"; 23 -> "tartson jobbra$to"; 24 -> "tartson balra$to"
         25, 37, 38 -> "csatlakozzon a forgalomhoz" + (m.ref?.let { " ${onRoad(it) ?: toward(it)}" } ?: "")
-        26 -> if (m.exitCount > 0) "a körforgalomból a ${m.exitCount}. kijáraton hajtson ki$to" else "hajtson be a körforgalomba"
+        26 -> if (m.exitCount > 0) "a körforgalomból ${ordinalWithArticle(m.exitCount)} kijáraton hajtson ki$to" else "hajtson be a körforgalomba"
         27 -> "hajtson ki a körforgalomból$to"
         28 -> "hajtson fel a kompra"; 29 -> "hajtson le a kompról"
         else -> "haladjon tovább$to"
@@ -121,7 +146,7 @@ private fun exitPhrase(m: Maneuver, side: String, names: Boolean): String {
     if (!names) return "hajtson ki a $side oldali kijáraton"
     val n = m.exitNo?.substringBefore(',')?.trim()?.takeWhile { it.isDigit() }.orEmpty()
     val no = if (n.isNotEmpty()) " $n-${numSuffix(n)}" else ""
-    val to = m.toward?.let { " $it felé" } ?: target(m)?.let { " ${toward(it)}" } ?: ""
+    val to = m.toward?.let { " ${signToward(it)}" } ?: target(m)?.let { " ${toward(it)}" } ?: ""
     return "hajtson ki a $side oldali$no kijáraton$to"
 }
 
@@ -129,10 +154,9 @@ private val ORD = listOf("első", "második", "harmadik", "negyedik", "ötödik"
 /** Körforgalom: „hajtson ki a második kijáraton” (előre jelzésnél „a körforgalomban …”). */
 fun roundaboutPhrase(m: Maneuver, names: Boolean, inRoundabout: Boolean): String {
     if (m.exitCount <= 0) return "hajtson be a körforgalomba"
-    val ord = ORD.getOrNull(m.exitCount - 1) ?: "${m.exitCount}."
     val to = if (names) target(m)?.let { " ${toward(it)}" } ?: "" else ""
     // névelő a sorszám szerint: „az első”, „a második”, „a harmadik”, „a negyedik”, „az ötödik”…
-    return (if (inRoundabout) "a körforgalomban " else "") + "hajtson ki ${article(ord)} $ord kijáraton$to"
+    return (if (inRoundabout) "a körforgalomban " else "") + "hajtson ki ${ordinalWithArticle(m.exitCount)} kijáraton$to"
 }
 
 /** Csak az irány, nevek nélkül: „forduljon jobbra”, „hajtson le a jobb oldali kijáraton”, „a körforgalomból a 2. kijáraton hajtson ki”. */
@@ -145,7 +169,7 @@ private fun bareAction(m: Maneuver): String = when (m.type) {
     20 -> "hajtson le a jobb oldali kijáraton"; 21 -> "hajtson le a bal oldali kijáraton"
     22 -> "haladjon egyenesen"
     25, 37, 38 -> "csatlakozzon a forgalomhoz"
-    26 -> if (m.exitCount > 0) "a körforgalomból a ${m.exitCount}. kijáraton hajtson ki" else "hajtson be a körforgalomba"
+    26 -> if (m.exitCount > 0) "a körforgalomból ${ordinalWithArticle(m.exitCount)} kijáraton hajtson ki" else "hajtson be a körforgalomba"
     27 -> "hajtson ki a körforgalomból"
     28 -> "hajtson fel a kompra"; 29 -> "hajtson le a kompról"
     else -> "haladjon tovább"
@@ -210,7 +234,7 @@ fun nextStage(dist: Double, speedMs: Double, fast: Boolean, slow: Boolean, done:
  * „Forduljon balra”), mellék sor a részletek (útszám, kijárat száma, irány, utca) – ez lehet levágva.
  */
 fun bannerText(m: Maneuver, prev: Maneuver?): Pair<String, String?> {
-    val toward = m.toward?.let { "$it felé" }
+    val toward = m.toward?.let { signToward(it) }
     return when {
         m.type == 26 && m.exitCount > 0 -> "Hajtson ki ${article(m.exitCount.toString())} ${m.exitCount}. kijáraton" to listOfNotNull(target(m), toward).joinToString(" · ").ifEmpty { null }
         m.type == 26 -> "Hajtson be a körforgalomba" to target(m)
