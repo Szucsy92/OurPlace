@@ -359,7 +359,20 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
                         remote.mapNotNull { p -> p.nav?.takeIf { p.online && p.sharing }?.let { p.color to it } }, navFitN, if (!plannerOpen) 0f else if (plannerCompact) .18f else .5f,
                         navActive?.let { a -> a.progress?.snap?.seg?.let { routeBearing(a.route, it) } }, train = training?.points ?: emptyList(),
                         maneuverZoom = navActive?.let { a -> if (a.arrived) 0.0 else maneuverZoomWeight(a.route, a.progress, self.speed ?: 0.0) } ?: 0.0),
-                    onPickRoute = { g.navigator.selectRoute(it) })
+                    onPickRoute = { g.navigator.selectRoute(it) },
+                    onNavigateTo = { p ->
+                        val last = p.points.lastOrNull()
+                        when {
+                            g.navigator.active.value != null -> g.toast("info", "Már fut egy navigáció: előbb állítsd le.")
+                            last == null -> g.toast("warning", "${p.name} helyzete még nem ismert.")
+                            else -> {
+                                // Új terv: egyetlen úticél, a személy mostani helye; a jármű a tervezőben választható, onnan indítható
+                                g.navigator.clearPlan(); g.navigator.openPlanner()
+                                g.navigator.addStop(p.name, LatLng(last.lat, last.lng))
+                                dialog = null; follow = null; plannerOpen = true; plannerCompact = false
+                            }
+                        }
+                    })
                 // belső árnyék-gyűrű
                 Box(Modifier.fillMaxSize().innerGlow(pal.shade.copy(alpha = .30f)).border(1.dp, pal.tint.copy(alpha = .06f), panelShape))
 
@@ -736,8 +749,8 @@ fun BoxScope.PickOverlay(onCancel: () -> Unit, text: String = "Told a térképet
 // ───────── Személy-buborék (PersonBubble) ─────────
 @Composable
 fun PersonBubbleHost(person: MapPerson, self: MapPerson?, at: IntOffset, below: Boolean, addressAllowed: Boolean, onAllow: () -> Unit,
-                     route: RouteInfo? = null, roadBusy: Boolean = false, roadFailed: Boolean = false, onRoad: () -> Unit = {}) =
-    BubbleHost(person.id, at, below) { PersonBubble(person, self, addressAllowed, onAllow, route, roadBusy, roadFailed, onRoad) }
+                     route: RouteInfo? = null, roadBusy: Boolean = false, roadFailed: Boolean = false, onRoad: () -> Unit = {}, onNavigate: () -> Unit = {}) =
+    BubbleHost(person.id, at, below) { PersonBubble(person, self, addressAllowed, onAllow, route, roadBusy, roadFailed, onRoad, onNavigate) }
 
 /** Általános térképes felugró: a megadott képernyőpont fölött (vagy alatt) lebeg, a széleken a képernyőn belül marad. */
 @Composable
@@ -763,7 +776,7 @@ fun BubbleHost(key: Any, at: IntOffset, below: Boolean, content: @Composable () 
 
 @Composable
 fun PersonBubble(person: MapPerson, self: MapPerson?, addressAllowed: Boolean, onAllow: () -> Unit,
-                 route: RouteInfo? = null, roadBusy: Boolean = false, roadFailed: Boolean = false, onRoad: () -> Unit = {}) {
+                 route: RouteInfo? = null, roadBusy: Boolean = false, roadFailed: Boolean = false, onRoad: () -> Unit = {}, onNavigate: () -> Unit = {}) {
     val clock by rememberClock()
     val last = person.points.lastOrNull(); val own = self?.points?.lastOrNull()
     // Gyorsítótárból azonnal: újranyitáskor / ugyanott nincs villanás és felesleges kérés
@@ -813,7 +826,8 @@ fun PersonBubble(person: MapPerson, self: MapPerson?, addressAllowed: Boolean, o
         // „Találjanak el hozzám”: a személy kéri, hogy rátaláljunk – a legrövidebb út hozzá az ő színével rajzolódik
         if (person.meeting && !person.isSelf) {
             val c = parseColor(person.color); val box = RoundedCornerShape(10.dp)
-            Column(Modifier.padding(top = 6.dp).fillMaxWidth().background(c.copy(alpha = .16f), box).border(1.dp, c.copy(alpha = .5f), box).padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(Modifier.padding(top = 6.dp).fillMaxWidth().clip(box).background(c.copy(alpha = .16f), box).border(1.dp, c.copy(alpha = .5f), box)
+                .clickable(onClick = onNavigate).padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) { LIcon("route", size = 12.dp, tint = c); Txt("Találj meg!", size = 11f, weight = 700, color = c) }
                 Txt(if (route == null) "Várom a helyzeteket…" else "${formatMeters(route.meters)} · ${if (route.road) "gyalog, úton" else "légvonalban"}", size = 12f, weight = 600, align = TextAlign.Center)
                 if (route != null && !route.road) {
@@ -821,6 +835,9 @@ fun PersonBubble(person: MapPerson, self: MapPerson?, addressAllowed: Boolean, o
                         LIcon("footprints", size = 12.dp, tint = it); Spacer(Modifier.width(4.dp)); BtnText(if (roadBusy) "Keresem…" else "Gyalogút", it, true) }
                     Txt("Az útkereséshez a két pont egy külső szerverre kerül.", size = 10f, color = pal.mutedForeground, align = TextAlign.Center, lineHeight = 13f, modifier = Modifier.padding(top = 3.dp))
                 }
+                // Koppintás a kártyán / a gombon: navigáció a személyhez (jármű választása, majd indítás a tervezőben)
+                PPButton(onNavigate, Modifier.padding(top = 4.dp), small = true, height = 28.dp) {
+                    LIcon("navigation", size = 12.dp, tint = it); Spacer(Modifier.width(4.dp)); BtnText("Navigáció hozzá", it, true) }
                 if (roadFailed) Txt("Az útvonal most nem érhető el.", size = 10f, color = pal.mutedForeground, align = TextAlign.Center)
             }
         }

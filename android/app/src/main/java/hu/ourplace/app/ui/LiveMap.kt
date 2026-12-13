@@ -323,6 +323,8 @@ fun LiveMap(
     /** Pillanatkép a térképről (a homályos panel-háttérhez). */
     snapshotRef: MutableState<(((android.graphics.Bitmap) -> Unit) -> Unit)?>? = null,
     nav: NavMap = NavMap(), onPickRoute: (Int) -> Unit = {},
+    /** „Találj meg!” kártya koppintása: navigáció indítása a személyhez (jármű választás → indítás a tervezőben). */
+    onNavigateTo: (MapPerson) -> Unit = {},
 ) {
     val ctx = LocalContext.current; val palette = pal; val fonts = LocalFonts.current
     val view = rememberMapView()
@@ -766,7 +768,7 @@ fun LiveMap(
         val bp = bubblePos; val sel = selected
         val person = people.firstOrNull { it.id == sel }
         if (bp != null && person != null) PersonBubbleHost(person, people.firstOrNull { it.isSelf }, bp, bubbleBelow, addressAllowed, onAllowAddress,
-            route = route, roadBusy = roadBusy, roadFailed = roadFailed, onRoad = { roadWanted = person.id; roadFailed = false })
+            route = route, roadBusy = roadBusy, roadFailed = roadFailed, onRoad = { roadWanted = person.id; roadFailed = false }, onNavigate = { onNavigateTo(person) })
         val rp = recBubblePos; val sr = selRec
         val recSel = recs.firstOrNull { it.id == sr?.first }
         if (rp != null && recSel != null) BubbleHost(recSel.id, rp, recBubbleBelow) { RecBubble(recSel, recActions) }
