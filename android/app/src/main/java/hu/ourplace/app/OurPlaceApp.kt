@@ -165,6 +165,7 @@ class AppGraph(val app: Application) {
             else updatePrefs { it.copy(sharing = false) }
         }
         watchNetwork()
+        watchDepartures()
         offlineMap.ensureLast()
         scope.launch { engine.state.map { it.point }.filterNotNull().first().let { offlineMap.ensure(it.lat, it.lng) } }
     }
@@ -242,7 +243,40 @@ class AppGraph(val app: Application) {
         if (room != null && !room.owner) toast("info", if (reason == "kicked") "A létrehozó eltávolított a(z) „${room.name}” szobából." else "A(z) „${room.name}” szobát a létrehozója törölte.")
     }
 
+    // ───────── Követett személy elindulása ─────────
+    private fun watchDepartures() {
+        val stays = HashMap<String, Stay>(); val seen = HashMap<String, Long>()
+        scope.launch {
+            peers.state.collect { net ->
+                stays.keys.retainAll(net.people.values.filter { it.sharing }.map { it.deviceId }.toSet())
+                for (person in net.people.values) {
+                    if (!person.sharing || !person.online) continue
+                    val last = person.points.lastOrNull() ?: continue
+                    val at = person.at ?: continue
+                    if (seen.put(person.deviceId, at) == at) continue          // nincs új mérés
+                    val (next, departed) = departureStep(stays[person.deviceId], LatLng(last.lat, last.lng), at, person.acc)
+                    stays[person.deviceId] = next
+                    if (departed) notifyDeparture(person.deviceId, person.name)
+                }
+            }
+        }
+    }
+
     // ───────── Értesítés ─────────
+    private fun notifyDeparture(dev: String, name: String) {
+        toast("info", "$name elindult")
+        hu.ourplace.app.location.playDeparture(scope)
+        val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        // A hangot az alkalmazás adja (három putty), ezért a csatorna néma; a rezgés miatt felül is megjelenik
+        nm.createNotificationChannel(NotificationChannel("departures", "Elindulás-jelzés", NotificationManager.IMPORTANCE_HIGH).apply {
+            setSound(null, null); enableVibration(true); vibrationPattern = longArrayOf(0, 80) })
+        val open = android.app.PendingIntent.getActivity(app, 0, Intent(app, hu.ourplace.app.ui.MainActivity::class.java), android.app.PendingIntent.FLAG_IMMUTABLE)
+        runCatching {
+            nm.notify("departure".hashCode() xor dev.hashCode(), NotificationCompat.Builder(app, "departures").setSmallIcon(R.drawable.ic_stat)
+                .setContentTitle("$name elindult").setContentText("Elhagyta a helyet, ahol eddig állt.").setContentIntent(open).setAutoCancel(true).build())
+        }
+    }
+
     private fun notifyShareAsk(dev: String) {
         val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.createNotificationChannel(NotificationChannel("asks", "Megosztáskérések", NotificationManager.IMPORTANCE_HIGH))

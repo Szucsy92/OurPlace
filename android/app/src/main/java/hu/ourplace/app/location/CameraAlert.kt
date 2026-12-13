@@ -55,22 +55,29 @@ class CameraAlert(private val scope: CoroutineScope, private val learned: () -> 
 }
 
 /** Tompa, lefelé ívelő „putty” hang (kb. 0,3 mp), hangfájl nélkül előállítva. */
-fun playPlop(scope: CoroutineScope) {
+fun playPlop(scope: CoroutineScope, pitch: Double = 1.0, usage: Int = AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE) {
     scope.launch(Dispatchers.Default) {
         runCatching {
             val rate = 44100; val n = rate * 3 / 10
             var phase = 0.0
             val pcm = ShortArray(n) { i ->
                 val t = i.toDouble() / n
-                phase += 2 * PI * (300 + 260 * (1 - t).pow(2)) / rate
+                phase += 2 * PI * pitch * (300 + 260 * (1 - t).pow(2)) / rate
                 val env = min(1.0, t / .06) * (1 - t).pow(2)
                 (sin(phase) * env * 0.8 * Short.MAX_VALUE).toInt().toShort()
             }
             val track = AudioTrack.Builder()
-                .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+                .setAudioAttributes(AudioAttributes.Builder().setUsage(usage).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
                 .setAudioFormat(AudioFormat.Builder().setSampleRate(rate).setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
                 .setTransferMode(AudioTrack.MODE_STATIC).setBufferSizeInBytes(n * 2).build()
             try { track.write(pcm, 0, n); track.play(); delay(450) } finally { track.release() }
         }
+    }
+}
+
+/** Három tompa putty, egyre magasabban (egy követett személy elindult). A telefon néma módja elnémítja. */
+fun playDeparture(scope: CoroutineScope) {
+    scope.launch {
+        for (pitch in listOf(1.0, 1.35, 1.8)) { playPlop(scope, pitch, AudioAttributes.USAGE_NOTIFICATION); delay(340) }
     }
 }
