@@ -57,6 +57,14 @@ class Store(context: Context) {
     private fun get(k: String) = sp.getString(k, null)
     private fun put(k: String, v: String) = sp.edit().putString(k, v).apply()
 
+    fun loadPlaceStay(): hu.ourplace.app.domain.PlaceStay? = runCatching {
+        val o = org.json.JSONObject(get("placeStay") ?: return null)
+        hu.ourplace.app.domain.PlaceStay(o.getString("id"), o.getString("name"), o.getLong("since"), o.getLong("in"),
+            if (o.has("left")) o.getLong("left") else null)
+    }.getOrNull()
+    fun savePlaceStay(s: hu.ourplace.app.domain.PlaceStay) = put("placeStay", org.json.JSONObject()
+        .put("id", s.placeId).put("name", s.name).put("since", s.since).put("in", s.lastInside).apply { s.left?.let { put("left", it) } }.toString())
+
     // ───────── Profil, azonosítók ─────────
     fun loadProfile(): LocalProfile? = runCatching {
         val o = JSONObject(get("profile") ?: return null)

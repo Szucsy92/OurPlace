@@ -218,16 +218,16 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
         val coll = Collator.getInstance(Locale("hu"))
         net.people.values.map { p -> colors[p.deviceId]?.let { p.copy(color = it) } ?: p }.sortedWith(compareBy<RemotePerson>({ !it.online }).thenComparator { a, b -> coll.compare(a.name, b.name) })
     }
-    val mapPeople = remember(profile, selfTrack, remote, self.heading, self.battery, self.speed, selfColor, self.stoppedSince, meeting, self.wifiSnapped, self.still, self.point) {
+    val mapPeople = remember(profile, selfTrack, remote, self.heading, self.battery, self.speed, selfColor, self.stoppedSince, meeting, self.wifiSnapped, self.still, self.point, self.place) {
         // Ha engem a Wi-Fi a mentett pontra rögzített, a mellettem álló társ jelölője is oda kerül (csak az én képernyőmön)
         val home = self.point?.takeIf { self.wifiSnapped && self.still }
         buildList {
-            if (profile != null && selfTrack.isNotEmpty()) add(MapPerson(SELF, profile!!.name, profile!!.avatar, selfColor, selfTrack, true, self.heading, self.battery, self.stoppedSince, self.speed, meeting))
+            if (profile != null && selfTrack.isNotEmpty()) add(MapPerson(SELF, profile!!.name, profile!!.avatar, selfColor, selfTrack, true, self.heading, self.battery, self.stoppedSince, self.speed, meeting, place = self.place))
             for (p in remote) if (p.sharing && p.points.isNotEmpty()) add(MapPerson(p.deviceId, p.name, p.avatar, p.color, p.points.let { pts ->
                 val l = pts.last()
                 if (home != null && p.online && p.stoppedSince != null && hu.ourplace.app.domain.distanceMeters(LatLng(l.lat, l.lng), home) <= 15.0)
                     pts.dropLast(1) + l.copy(lat = home.lat, lng = home.lng) else pts
-            }, false, p.heading, p.battery?.toInt(), p.stoppedSince, p.speed, p.meeting && p.online, online = p.online,
+            }, false, p.heading, p.battery?.toInt(), p.stoppedSince, p.speed, p.meeting && p.online, online = p.online, place = p.place,
                 p.nav?.takeIf { p.online }?.line ?: emptyList(), p.measurementAt))
         }
     }
@@ -863,6 +863,12 @@ fun PersonBubble(person: MapPerson, people: List<MapPerson>, addressAllowed: Boo
             }
         }
         Txt(stopLabel(person.stoppedSince, clock, moving), size = 11f, color = pal.mutedForeground)
+        person.place?.takeIf { it.left == null || clock - it.left < 24 * 3_600_000L }?.let { v ->
+            val day = java.text.SimpleDateFormat("MM.dd", Locale.US)
+            val time = java.text.SimpleDateFormat("HH:mm", Locale.US)
+            fun at(t: Long) = (if (day.format(java.util.Date(t)) == day.format(java.util.Date(clock))) "" else day.format(java.util.Date(t)) + " ") + time.format(java.util.Date(t))
+            Txt(if (v.left == null) "${v.name}: ${at(v.since)} óta" else "${v.name}: ${at(v.since)} – ${at(v.left)}", size = 11f, weight = 600)
+        }
     }
 }
 

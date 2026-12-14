@@ -33,7 +33,7 @@ data class RemotePerson(
     val deviceId: String, val name: String = "Névtelen", val avatar: String? = null, val color: String = colorForDevice(deviceId),
     val points: List<TrackPoint> = emptyList(), val speed: Double? = null, val acc: Double? = null, val at: Long? = null,
     val heading: Double? = null, val battery: Double? = null, val since: Long? = null, val online: Boolean = true,
-    val sharing: Boolean = false, val transport: TransportMode? = null, val measurementAt: Long? = null, val stoppedSince: Long? = null,
+    val sharing: Boolean = false, val transport: TransportMode? = null, val measurementAt: Long? = null, val stoppedSince: Long? = null, val place: hu.ourplace.app.domain.PlaceVisit? = null,
     /** „Találjanak el hozzám” be van kapcsolva nála. */
     val meeting: Boolean = false,
     /** Épp navigál: úticél, várható érkezés, útvonal (null = nem navigál). */
@@ -317,16 +317,18 @@ class PeerManager(
     private fun applyLocation(dev: String, m: LocationMessage?) {
         _state.update { s ->
             val p = s.people[dev] ?: RemotePerson(dev)
-            val next: RemotePerson = if (m == null) p.copy(sharing = false, online = true, points = emptyList(), at = null, heading = null, since = null, measurementAt = null, meeting = false, nav = null)
+            val next: RemotePerson = if (m == null) p.copy(sharing = false, online = true, points = emptyList(), at = null, heading = null, since = null, measurementAt = null, meeting = false, nav = null, place = null)
             else {
                 val now = System.currentTimeMillis()
                 if (p.measurementAt != null && m.t < p.measurementAt) return@update s
-                if (!acceptMeasurement(p.measurementAt, m)) p.copy(online = true, heading = m.heading ?: p.heading, battery = m.battery ?: p.battery, transport = m.transport ?: p.transport, stoppedSince = m.stoppedSince ?: p.stoppedSince)
+                // A küldő órájáról a sajátunkra
+                val visit = m.place?.let { v -> v.copy(since = now - (m.t - v.since), left = v.left?.let { now - (m.t - it) }) }
+                if (!acceptMeasurement(p.measurementAt, m)) p.copy(online = true, heading = m.heading ?: p.heading, battery = m.battery ?: p.battery, transport = m.transport ?: p.transport, stoppedSince = m.stoppedSince ?: p.stoppedSince, place = visit ?: p.place)
                 else {
                     val age = maxOf(0L, now - m.t)
                     p.copy(sharing = true, online = true, points = appendTrackPoint(p.points, TrackPoint(m.lat, m.lng, now - age), now),
                         speed = m.speed, acc = m.acc, at = now - age, measurementAt = m.t, heading = m.heading, battery = m.battery ?: p.battery,
-                        since = if (m.since != null) now - (m.t - m.since) else p.since ?: now, transport = m.transport ?: p.transport, stoppedSince = m.stoppedSince)
+                        since = if (m.since != null) now - (m.t - m.since) else p.since ?: now, transport = m.transport ?: p.transport, stoppedSince = m.stoppedSince, place = visit)
                 }
             }
             s.copy(people = s.people + (dev to next))

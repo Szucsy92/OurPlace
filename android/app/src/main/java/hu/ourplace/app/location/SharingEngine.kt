@@ -30,7 +30,7 @@ import kotlinx.coroutines.flow.*
 // ───────── A felület állapota ─────────
 data class SelfState(
     val point: LatLng? = null, val rawPoint: LatLng? = null, val acc: Double? = null, val speed: Double? = null,
-    val heading: Double? = null, val at: Long? = null, val still: Boolean = false, val stoppedSince: Long? = null,
+    val heading: Double? = null, val at: Long? = null, val still: Boolean = false, val stoppedSince: Long? = null, val place: PlaceVisit? = null,
     val transport: TransportMode = TransportMode.WALK, val manualTransport: TransportMode? = null,
     val sharing: Boolean = false, val sharingSince: Long? = null, val battery: Int? = null,
     val tracking: Boolean = false, val error: String? = null, val gpsIntervalMs: Long = ACTIVE_GPS_MS,
@@ -99,6 +99,16 @@ class SharingEngine(
     private var lastSent = 0L; private var curInterval = ACTIVE_GPS_MS
     private var places: List<Place> = store.loadPlaces()
     private var anchorForWake: LatLng? = null
+    private var placeStay: PlaceStay? = store.loadPlaceStay()
+    private var placeStaySaved: PlaceStay? = placeStay
+    private fun trackPlace(p: LatLng, wifiPlaceId: String?, now: Long): PlaceVisit? {
+        placeStay = updatePlaceStay(placeStay, places, p, wifiPlaceId, now)
+        placeStay?.let { s ->
+            val old = placeStaySaved
+            if (old == null || old.since != s.since || old.left != s.left || s.lastInside - old.lastInside >= 60_000) { store.savePlaceStay(s); placeStaySaved = s }
+        }
+        return placeStay?.visit()
+    }
     private var physicallyStill = false; private var envWakeUntil = 0L
     private var stepsAllowed = false
     // ───────── Érzékelők és környezeti jelek ─────────
@@ -292,12 +302,13 @@ class SharingEngine(
             val paused = curInterval == PAUSED_GPS_MS
             if ((!paused && now - lastFixAt < 8000) || !physicallyStill || stepping || sensors.steps.active(now)) continue
             if ((s.acc ?: 99.0) > 60.0) continue
-            _state.update { it.copy(at = now, still = true) }
+            val visit = trackPlace(p, wifiMatcher.active(now)?.placeId, now)
+            _state.update { it.copy(at = now, still = true, place = visit) }
             // Szüneteltetett GPS mellett nem jön fix, ami a módot frissítené: a hosszú állás itt is leváltja az autós / biciklis módot
             transportState = updateTransport(transportState, 0.0, now, s.manualTransport, stillForMs = now - (s.stoppedSince ?: now))
             if (s.transport != transportState.mode) _state.update { it.copy(transport = transportState.mode) }
             if (s.sharing && now - lastSent >= publishEveryMs(precise(powerContext()), visible, true)) {
-                val m = LocationMessage(p.lat, p.lng, now, s.acc, 0.0, s.heading, s.battery?.toDouble(), s.sharingSince, s.stoppedSince ?: now, transportState.mode)
+                val m = LocationMessage(p.lat, p.lng, now, s.acc, 0.0, s.heading, s.battery?.toDouble(), s.sharingSince, s.stoppedSince ?: now, transportState.mode, visit)
                 lastSent = now; lastLive = m; powerStats.onSent()
                 peers().sendLocation(m)
             }
@@ -362,8 +373,9 @@ class SharingEngine(
             (savedAnchor == null || distanceMeters(savedAnchor!!, an) > 0.5 || now - savedAnchorAt > 5 * 60_000)) {
             savedAnchor = an; savedAnchorAt = now; store.saveAnchor(an, now)
         }
+        val visit = trackPlace(shown, if (snapped != null) wifiMatcher.active(now)?.placeId else null, now)
         val s = _state.value
-        val next = s.copy(point = shown, rawPoint = LatLng(f.lat, f.lng), acc = f.acc, speed = f.speed, heading = headingState.angle,
+        val next = s.copy(place = visit, point = shown, rawPoint = LatLng(f.lat, f.lng), acc = f.acc, speed = f.speed, heading = headingState.angle,
             at = at, still = still, stoppedSince = f.stoppedSince, transport = transportState.mode, placeShiftM = applied.shiftM, wifiSnapped = snapped != null, error = null)
         _track.value = appendTrackPoint(_track.value, TrackPoint(shown.lat, shown.lng, at), now)
         _state.value = next
@@ -379,7 +391,7 @@ class SharingEngine(
                                    else shouldPublishLocation(true, now, lastSent, publishEveryMs(isPrecise, visible, still)))
         if (due) {
             val m = LocationMessage(shown.lat, shown.lng, at, f.acc, f.speed, headingState.angle, next.battery?.toDouble(),
-                next.sharingSince, f.stoppedSince, transportState.mode)   // eredeti mérési idő: elavult mérést nem álcázunk frissnek
+                next.sharingSince, f.stoppedSince, transportState.mode, visit)   // eredeti mérési idő: elavult mérést nem álcázunk frissnek
             lastSent = now; lastLive = m; powerStats.onSent()
             pm.sendLocation(m)
         }

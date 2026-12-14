@@ -22,7 +22,7 @@ data class HelloMessage(val deviceId: String, val name: String, val avatar: Stri
 data class LocationMessage(
     val lat: Double, val lng: Double, val t: Long, val acc: Double?, val speed: Double?,
     val heading: Double? = null, val battery: Double? = null, val since: Long? = null,
-    val stoppedSince: Long? = null, val transport: TransportMode? = null,
+    val stoppedSince: Long? = null, val transport: TransportMode? = null, val place: PlaceVisit? = null,
 )
 
 /** Ok(null) = a küldő kikapcsolta a megosztást. */
@@ -63,7 +63,9 @@ fun parseLocation(d: Any?, now: Long = System.currentTimeMillis()): ParsedLoc {
     val battery = num(o, "battery")?.takeIf { it in 0.0..100.0 }
     val since = num(o, "since")?.toLong()?.takeIf { it in 0..t }
     val stopped = num(o, "stoppedSince")?.toLong()?.takeIf { it in 0..t }
-    return ParsedLoc.Ok(LocationMessage(lat, lng, t, acc, speed, heading, battery, since, stopped, TransportMode.fromWire(o.opt("transport"))))
+    val placeSince = num(o, "placeSince")?.toLong()?.takeIf { it in 0..t }
+    val place = (o.opt("placeName") as? String)?.take(60)?.let { name -> placeSince?.let { PlaceVisit(name, it, num(o, "placeLeft")?.toLong()?.takeIf { l -> l in it..t }) } }
+    return ParsedLoc.Ok(LocationMessage(lat, lng, t, acc, speed, heading, battery, since, stopped, TransportMode.fromWire(o.opt("transport")), place))
 }
 
 fun LocationMessage?.toJson(): Any = if (this == null) JSONObject.NULL else JSONObject().apply {
@@ -72,6 +74,7 @@ fun LocationMessage?.toJson(): Any = if (this == null) JSONObject.NULL else JSON
     put("heading", heading ?: JSONObject.NULL); put("battery", battery ?: JSONObject.NULL)
     put("since", since ?: JSONObject.NULL); put("stoppedSince", stoppedSince ?: JSONObject.NULL)
     transport?.let { put("transport", it.wire) }
+    place?.let { v -> put("placeName", v.name); put("placeSince", v.since); v.left?.let { put("placeLeft", it) } }
 }
 
 fun HelloMessage.toJson() = JSONObject().apply {

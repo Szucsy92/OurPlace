@@ -63,6 +63,7 @@ data class MapPerson(
     val navLine: List<LatLng> = emptyList(),   // navigációs útvonala: az előrejelzés ezen halad
     val measuredAt: Long? = null,              // mérés ideje a küldő óráján (a késés-ingadozás kiszűréséhez)
     val online: Boolean = true,
+    val place: hu.ourplace.app.domain.PlaceVisit? = null,
 )
 class FollowReq(val id: String, val request: Int)
 /** Egyszeri odaugrás egy személyre (követés nélkül): ugyanaz a lágy kameramozgás, mint a követésnél, de utána nem követ. */

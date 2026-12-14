@@ -19,7 +19,7 @@ permissions:
 
 # Az app verziószáma (Android versionName, kiadás címe, APK fájlnév). Új verzióhoz csak ezt kell átírni.
 env:
-  APP_VERSION: "3.8.3"
+  APP_VERSION: "3.9.0"
 
 jobs:
   stamp:
