@@ -293,6 +293,9 @@ class SharingEngine(
             if ((!paused && now - lastFixAt < 8000) || !physicallyStill || stepping || sensors.steps.active(now)) continue
             if ((s.acc ?: 99.0) > 60.0) continue
             _state.update { it.copy(at = now, still = true) }
+            // Szüneteltetett GPS mellett nem jön fix, ami a módot frissítené: a hosszú állás itt is leváltja az autós / biciklis módot
+            transportState = updateTransport(transportState, 0.0, now, s.manualTransport, stillForMs = now - (s.stoppedSince ?: now))
+            if (s.transport != transportState.mode) _state.update { it.copy(transport = transportState.mode) }
             if (s.sharing && now - lastSent >= publishEveryMs(precise(powerContext()), visible, true)) {
                 val m = LocationMessage(p.lat, p.lng, now, s.acc, 0.0, s.heading, s.battery?.toDouble(), s.sharingSince, s.stoppedSince ?: now, transportState.mode)
                 lastSent = now; lastLive = m; powerStats.onSent()
@@ -351,7 +354,7 @@ class SharingEngine(
         headingState = hybridHeading(headingState, f.speed, f.bearing, compass)
         if (headingState.source == HeadingSource.GPS && headingState.angle != null) liveHeading = headingState.angle
         transportState = updateTransport(transportState, f.speed, now, _state.value.manualTransport,
-            walking = if (sensors.hasStepDetector) sensors.steps.active(now) else null)
+            walking = if (sensors.hasStepDetector) sensors.steps.active(now) else null, stillForMs = f.stoppedSince?.let { now - it })
         anchorForWake = f.anchor
         // Horgony mentése: csak legalább 1 perce tartó állás után, és ha változott (vagy 5 percenként)
         val an = f.anchor
