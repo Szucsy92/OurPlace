@@ -128,6 +128,7 @@ class Navigator(
         val a = _active.value
         val heading = engine.travelCourse() ?: a?.let { n -> n.progress?.let { routeBearing(n.route, it.snap.seg) } }
         if (saveCameras(addCamera(_learnedCams.value, Camera(p, heading, System.currentTimeMillis())))) {
+            engine.logNote("Kamera tanítva itt: ${"%.5f".format(p.lat)}, ${"%.5f".format(p.lng)}")
             cameras.taught(p); toast("success", "Traffipax mentve (összesen ${_learnedCams.value.size}).")
         } else toast("error", "A mérőt nem sikerült menteni.")
     }
@@ -187,10 +188,13 @@ class Navigator(
         onFar = { d ->
             // Kb. 1 km-nél mindig kerek „1 km”; ha a mérő csak közelebbről derül ki (pl. újratervezés után), nem mondunk távolságot
             val km = d >= 800
+            engine.logNote("Kamera: távoli jelzés ${d.toInt()} m-nél (${if (km) "1 km" else "távolság nélkül"})"
+                + if (prefs.value.navVoice) "" else " · a bemondás ki van kapcsolva")
             cues.tryEmit(NavCue("camera", if (km) "1 km múlva sebességmérés várható" else "Sebességmérés várható"))
             say(if (km) "Egy kilométer múlva sebességmérés várható." else "Sebességmérés várható.")
         },
         onNear = {
+            engine.logNote("Kamera: közeli jelzés (≤ 200 m)")
             cues.tryEmit(NavCue("camera", "Sebességmérés"))
             if (prefs.value.navVoice) { playPlop(scope); scope.launch { delay(400); say("Sebességmérés.") } }
         })

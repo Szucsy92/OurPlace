@@ -160,6 +160,11 @@ class SharingEngine(
             wakeLockHeld(c, ds), c.navigating, _state.value.battery)
         if (now - powerSavedAt > 60_000) { powerSavedAt = now; store.savePowerDay(powerDay, powerStats.toMap()) }
     }
+    /** Egy sor a (másolható) napló végére: pl. a traffipax-jelzések időpontjai. */
+    fun logNote(text: String) {
+        filterLog.addLast("${java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date())} $text")
+        while (filterLog.size > 300) filterLog.removeFirst()
+    }
     /** Egy mélyalvás-ellenőrzés eredménye (a jelentéshez). */
     fun noteCheck(found: Boolean) { powerStats.onCheck(found) }
     /** A másolható energia-jelentés (a mai nap és az előző napok). */

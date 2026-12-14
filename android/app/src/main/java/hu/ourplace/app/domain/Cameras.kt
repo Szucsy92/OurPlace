@@ -17,6 +17,11 @@ val BUILTIN_CAMERAS: List<Camera> = listOf(
     // 2026-12-13, M5: a gombnyomás a mérő után történt, ezért a haladási iránnyal szemben 20 m-rel visszahelyezve
     Camera(LatLng(47.310759, 19.271565), 129.0, 1797156785651),
     Camera(LatLng(47.019260, 19.592339), 144.0, 1797157878333),
+    // 2026-12-14, a kimásolt tanított fájlból, változtatás nélkül (a jelölt hely a gombnyomás helye)
+    Camera(LatLng(47.018362, 19.593425), 328.0, 1797224621202),   // 06:03
+    Camera(LatLng(47.310189, 19.272775), 310.0, 1797225822895),   // 06:23
+    Camera(LatLng(47.246181, 18.648572), 251.0, 1797228813751),   // 07:13
+    Camera(LatLng(47.173194, 18.469176), 235.0, 1797229312649),   // 07:21
 )
 
 /** Ismeretlen irányú mérő ennyinél messzebb balra: a szembejövő pályához tartozik (jobbra tartó forgalom). */

@@ -9,6 +9,8 @@ import hu.ourplace.app.domain.*
 import kotlinx.coroutines.*
 import kotlin.math.*
 
+private const val MUTE_RADIUS_M = 150.0
+
 class CameraAlert(private val scope: CoroutineScope, private val learned: () -> List<Camera>, private val onFar: (Double) -> Unit, private val onNear: () -> Unit) {
     private var route: NavRoute? = null
     private var onRoute: List<RouteCamera> = emptyList()
@@ -18,15 +20,19 @@ class CameraAlert(private val scope: CoroutineScope, private val learned: () -> 
     private var retryAt = 0L
     private val far = HashSet<LatLng>(); private val near = HashSet<LatLng>()
 
-    /** Most tanított mérő: erre ne szóljon azonnal, a listát pedig számolja újra. */
-    fun taught(at: LatLng) { far.add(at); near.add(at); route = null }
+    /** A navigáció alatt tanított pontok: a 150 m-en belüli, már ismert mérők (pl. a térképről betöltött, kissé máshol álló) ne szóljanak rá. */
+    private val muted = ArrayList<LatLng>()
+    private fun isMuted(p: LatLng) = muted.any { it == p || distanceMeters(it, p) < MUTE_RADIUS_M }
 
-    fun reset() { job?.cancel(); route = null; onRoute = emptyList(); retryAt = 0; far.clear(); near.clear() }
+    /** Most tanított mérő: erre és a mellette (150 m-en belül) lévő ismert mérőkre ne szóljon azonnal, a listát pedig számolja újra. */
+    fun taught(at: LatLng) { far.add(at); near.add(at); muted.add(at); route = null }
+
+    fun reset() { job?.cancel(); route = null; onRoute = emptyList(); retryAt = 0; far.clear(); near.clear(); muted.clear() }
 
     fun update(r: NavRoute, along: Double) {
         if (r !== route) { job?.cancel(); route = r; onRoute = emptyList(); retryAt = 0; load(r) }
         else if (retryAt > 0 && System.currentTimeMillis() > retryAt) { retryAt = 0; load(r) }
-        val c = onRoute.firstOrNull { it.along - along > 0 } ?: return
+        val c = onRoute.firstOrNull { it.along - along > 0 && !isMuted(it.at) } ?: return
         val d = c.along - along
         if (d <= CAMERA_NEAR_M) { far.add(c.at); if (near.add(c.at)) onNear() }
         else if (d <= CAMERA_FAR_M && far.add(c.at)) onFar(d)
