@@ -78,9 +78,13 @@ suspend fun fetchRoutes(stops: List<LatLng>, o: RouteOptions, alternates: Int = 
     // Külön kérés rövidebb útvonal-jelöltre (a fő kérés után, hogy a nyilvános szervert ne terheljük párhuzamosan); hiba esetén marad a fő terv
     val short = runCatching { valhalla(stops, o, 0, heading, useDistance = SHORT_USE_DISTANCE) }.getOrDefault(emptyList())
     ensureActive()
+    // Semleges jelölt: az autópálya-előny (1.0) költségkedvezmény, nem valós időnyereség, ezért az M7-es kerülő néha olcsóbbnak
+    // látszik a tervezőnek, mint egy valóban gyorsabb főúti csatlakozás. Itt az idő dönt (0.5 = semleges súlyozás).
+    val neutral = runCatching { valhalla(stops, o, 0, heading, highwayPref = NEUTRAL_HIGHWAY) }.getOrDefault(emptyList())
+    ensureActive()
     // Csak azonos tervező idejét vetjük össze (az OSRM másképp becsül)
     val base = routes.first().takeIf { it.engine == "Valhalla" } ?: return@withContext routes
-    val pick = pickBetter(base, routes.drop(1).filter { it.engine == "Valhalla" } + short)
+    val pick = pickBetter(base, routes.drop(1).filter { it.engine == "Valhalla" } + short + neutral)
     if (pick == null) {
         // Nincs időben jobb: a lényegesen rövidebb (legfeljebb 15 %-kal lassabb) út választható alternatíva marad
         val alt = short.filter { alternates > 0 && base.lengthM - it.lengthM >= 3000 && it.timeS <= base.timeS * 1.15 }.minByOrNull { it.lengthM }
@@ -92,6 +96,7 @@ suspend fun fetchRoutes(stops: List<LatLng>, o: RouteOptions, alternates: Int = 
 }
 
 private const val SHORT_USE_DISTANCE = 0.5
+private const val NEUTRAL_HIGHWAY = 0.5
 
 /** Idő szerinti tervezés (fő tervező + második vélemény). */
 private suspend fun fastRoutes(stops: List<LatLng>, o: RouteOptions, alternates: Int, heading: Double?): List<NavRoute> = withContext(Dispatchers.IO) {
@@ -149,8 +154,8 @@ suspend fun fetchTrainedRoute(stops: List<LatLng>, o: RouteOptions, vias: List<h
 @Volatile var fallbackNote: String? = null
 
 private fun valhalla(stops: List<LatLng>, o: RouteOptions, alternates: Int, heading: Double?, vias: List<hu.ourplace.app.domain.ViaGroup> = emptyList(),
-                     useDistance: Double = 0.0): List<NavRoute> {
-    val body = valhallaRequest(stops, o, alternates, heading, vias, useDistance).toString().toByteArray()
+                     useDistance: Double = 0.0, highwayPref: Double? = null): List<NavRoute> {
+    val body = valhallaRequest(stops, o, alternates, heading, vias, useDistance, highwayPref).toString().toByteArray()
     val c = URL(VALHALLA).openConnection() as HttpURLConnection
     c.requestMethod = "POST"; c.doOutput = true
     c.setRequestProperty("User-Agent", USER_AGENT); c.setRequestProperty("Content-Type", "application/json")
