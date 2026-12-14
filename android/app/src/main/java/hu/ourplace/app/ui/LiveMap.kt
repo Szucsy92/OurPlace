@@ -62,6 +62,7 @@ data class MapPerson(
     val meeting: Boolean = false,   // „Találjanak el hozzám” be van kapcsolva nála
     val navLine: List<LatLng> = emptyList(),   // navigációs útvonala: az előrejelzés ezen halad
     val measuredAt: Long? = null,              // mérés ideje a küldő óráján (a késés-ingadozás kiszűréséhez)
+    val online: Boolean = true,
 )
 class FollowReq(val id: String, val request: Int)
 /** Egyszeri odaugrás egy személyre (követés nélkül): ugyanaz a lágy kameramozgás, mint a követésnél, de utána nem követ. */
@@ -856,7 +857,7 @@ fun LiveMap(
         } else if (ringFor != null) SideEffect { ringFor = null }
         val bp = bubblePos; val sel = selected
         val person = people.firstOrNull { it.id == sel }
-        if (bp != null && person != null) PersonBubbleHost(person, people.firstOrNull { it.isSelf }, bp, bubbleBelow, addressAllowed, onAllowAddress,
+        if (bp != null && person != null) PersonBubbleHost(person, people, bp, bubbleBelow, addressAllowed, onAllowAddress,
             route = route, roadBusy = roadBusy, roadFailed = roadFailed, onRoad = { roadWanted = person.id; roadFailed = false }, onNavigate = { onNavigateTo(person) })
         val rp = recBubblePos; val sr = selRec
         val recSel = recs.firstOrNull { it.id == sr?.first }

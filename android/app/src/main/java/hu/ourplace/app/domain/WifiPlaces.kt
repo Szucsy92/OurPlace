@@ -41,6 +41,10 @@ const val WIFI_MIN_COMMON = 3
 const val WIFI_RSSI_SIGMA = 10.0
 const val WIFI_ENTER_SCORE = 0.5
 const val WIFI_EXIT_SCORE = 0.3
+/** Egy-két gyenge felmérés még nem engedi el a pontot: csak ennyi egymás utáni után. */
+const val WIFI_EXIT_MISSES = 3
+/** Ez alatt a minta gyakorlatilag nem látszik: azonnal elengedjük. */
+const val WIFI_GONE_SCORE = 0.05
 /** Ennél régebbi felmérés nem számít (háttérben a rendszer ritkán mér). */
 const val WIFI_STALE_MS = 3 * 60_000L
 /** Ha a GPS ennél messzebb mutat a hely sugarán túl, nem a Wi-Fi-nek hiszünk (pl. elköltözött router, ugyanaz a lánc máshol). */
@@ -96,6 +100,7 @@ class WifiMatcher {
     /** A legjobb pontszám a legutóbbi felmérésben (akkor is, ha nem érte el a küszöböt) – a felületen és a naplóban látszik. */
     var bestScore = 0.0; private set
     private var scanAt = 0L
+    private var misses = 0
 
     fun update(places: List<Place>, scan: Map<String, Int>, at: Long): WifiHit? {
         scanAt = at
@@ -103,17 +108,20 @@ class WifiMatcher {
         val best = scored.maxByOrNull { it.score }
         bestScore = best?.score ?: 0.0
         val cur = hit?.let { h -> scored.firstOrNull { it.placeId == h.placeId && it.spotId == h.spotId } }
+        misses = if (cur != null && cur.score < WIFI_EXIT_SCORE) misses + 1 else 0
         hit = when {
             cur != null && cur.score >= WIFI_EXIT_SCORE ->
                 if (best != null && best !== cur && best.score >= WIFI_ENTER_SCORE && best.score >= cur.score + WIFI_SWITCH_MARGIN) best else cur
             best != null && best.score >= WIFI_ENTER_SCORE -> best
+            // Bent a minta magától is ingadozik: rövid gyengülésnél ne ugorjon vissza a GPS-pontra
+            cur != null && cur.score >= WIFI_GONE_SCORE && misses < WIFI_EXIT_MISSES -> cur
             else -> null
         }
         return hit
     }
 
     fun active(now: Long): WifiHit? = if (now - scanAt > WIFI_STALE_MS) null else hit
-    fun reset() { hit = null; bestScore = 0.0; scanAt = 0 }
+    fun reset() { hit = null; bestScore = 0.0; scanAt = 0; misses = 0 }
 }
 
 /**

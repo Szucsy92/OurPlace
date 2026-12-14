@@ -37,16 +37,16 @@ private val addrMutex = Mutex()          // egyszerre egy kérés, és legalább
 private var addrLastCall = 0L
 
 /** Gyorsítótárból (6 m-en belül, 10 percig) azonnal; nem hív hálózatot. A szomszéd telek ~15–25 m, ezért a régi 25 m-es sugár másik házszámot is visszaadott. */
-fun cachedAddress(lat: Double, lng: Double): AddressInfo? = synchronized(addrCache) {
+fun cachedAddress(lat: Double, lng: Double, radius: Double = CACHE_RADIUS_M): AddressInfo? = synchronized(addrCache) {
     val now = System.currentTimeMillis(); val p = LatLng(lat, lng)
-    addrCache.lastOrNull { now - it.time < 10 * 60_000L && distanceMeters(it.at, p) < CACHE_RADIUS_M }?.info
+    addrCache.lastOrNull { now - it.time < 10 * 60_000L && distanceMeters(it.at, p) < radius }?.info
 }
 
 /** Csak a felhasználó beleegyezése után hívjuk: a koordináta harmadik félnek (OSM Nominatim) kerül átadásra. Átmeneti hibánál háromszor próbálkozik. */
-suspend fun lookupAddress(lat: Double, lng: Double): AddressInfo {
-    cachedAddress(lat, lng)?.let { return it }
+suspend fun lookupAddress(lat: Double, lng: Double, radius: Double = CACHE_RADIUS_M): AddressInfo {
+    cachedAddress(lat, lng, radius)?.let { return it }
     return addrMutex.withLock {
-        cachedAddress(lat, lng)?.let { return@withLock it }   // közben más már lekérte
+        cachedAddress(lat, lng, radius)?.let { return@withLock it }   // közben más már lekérte
         var last: Exception? = null
         for (attempt in 0 until 3) {
             val wait = 1100 - (System.currentTimeMillis() - addrLastCall)

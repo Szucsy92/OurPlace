@@ -218,10 +218,16 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
         val coll = Collator.getInstance(Locale("hu"))
         net.people.values.map { p -> colors[p.deviceId]?.let { p.copy(color = it) } ?: p }.sortedWith(compareBy<RemotePerson>({ !it.online }).thenComparator { a, b -> coll.compare(a.name, b.name) })
     }
-    val mapPeople = remember(profile, selfTrack, remote, self.heading, self.battery, self.speed, selfColor, self.stoppedSince, meeting) {
+    val mapPeople = remember(profile, selfTrack, remote, self.heading, self.battery, self.speed, selfColor, self.stoppedSince, meeting, self.wifiSnapped, self.still, self.point) {
+        // Ha engem a Wi-Fi a mentett pontra rögzített, a mellettem álló társ jelölője is oda kerül (csak az én képernyőmön)
+        val home = self.point?.takeIf { self.wifiSnapped && self.still }
         buildList {
             if (profile != null && selfTrack.isNotEmpty()) add(MapPerson(SELF, profile!!.name, profile!!.avatar, selfColor, selfTrack, true, self.heading, self.battery, self.stoppedSince, self.speed, meeting))
-            for (p in remote) if (p.sharing && p.points.isNotEmpty()) add(MapPerson(p.deviceId, p.name, p.avatar, p.color, p.points, false, p.heading, p.battery?.toInt(), p.stoppedSince, p.speed, p.meeting && p.online,
+            for (p in remote) if (p.sharing && p.points.isNotEmpty()) add(MapPerson(p.deviceId, p.name, p.avatar, p.color, p.points.let { pts ->
+                val l = pts.last()
+                if (home != null && p.online && p.stoppedSince != null && hu.ourplace.app.domain.distanceMeters(LatLng(l.lat, l.lng), home) <= 15.0)
+                    pts.dropLast(1) + l.copy(lat = home.lat, lng = home.lng) else pts
+            }, false, p.heading, p.battery?.toInt(), p.stoppedSince, p.speed, p.meeting && p.online, online = p.online,
                 p.nav?.takeIf { p.online }?.line ?: emptyList(), p.measurementAt))
         }
     }
@@ -753,9 +759,9 @@ fun BoxScope.PickOverlay(onCancel: () -> Unit, text: String = "Told a térképet
 
 // ───────── Személy-buborék (PersonBubble) ─────────
 @Composable
-fun PersonBubbleHost(person: MapPerson, self: MapPerson?, at: IntOffset, below: Boolean, addressAllowed: Boolean, onAllow: () -> Unit,
+fun PersonBubbleHost(person: MapPerson, people: List<MapPerson>, at: IntOffset, below: Boolean, addressAllowed: Boolean, onAllow: () -> Unit,
                      route: RouteInfo? = null, roadBusy: Boolean = false, roadFailed: Boolean = false, onRoad: () -> Unit = {}, onNavigate: () -> Unit = {}) =
-    BubbleHost(person.id, at, below) { PersonBubble(person, self, addressAllowed, onAllow, route, roadBusy, roadFailed, onRoad, onNavigate) }
+    BubbleHost(person.id, at, below) { key(person.id) { PersonBubble(person, people, addressAllowed, onAllow, route, roadBusy, roadFailed, onRoad, onNavigate) } }
 
 /** Általános térképes felugró: a megadott képernyőpont fölött (vagy alatt) lebeg, a széleken (fent, lent, balra, jobbra) a térképen belül marad, akkor is, ha a jelölő kicsúszik a képből. */
 @Composable
@@ -782,30 +788,38 @@ fun BubbleHost(key: Any, at: IntOffset, below: Boolean, content: @Composable () 
 }
 
 @Composable
-fun PersonBubble(person: MapPerson, self: MapPerson?, addressAllowed: Boolean, onAllow: () -> Unit,
+fun PersonBubble(person: MapPerson, people: List<MapPerson>, addressAllowed: Boolean, onAllow: () -> Unit,
                  route: RouteInfo? = null, roadBusy: Boolean = false, roadFailed: Boolean = false, onRoad: () -> Unit = {}, onNavigate: () -> Unit = {}) {
     val clock by rememberClock()
+    val self = people.firstOrNull { it.isSelf }
+    // Egymás mellett álló készülékeknél a csoport közös pontját kérdezzük le, nem a személy saját GPS-pontját
+    val spot = hu.ourplace.app.domain.sharedAddressPoint(person.id, people.filter { it.online || it.id == person.id }.mapNotNull { m ->
+        m.points.lastOrNull()?.let { hu.ourplace.app.domain.AddressSpot(m.id, LatLng(it.lat, it.lng), m.stoppedSince != null) } })
+    val radius = if ((spot?.members?.size ?: 0) > 1) 1.0 else 6.0
     val last = person.points.lastOrNull(); val own = self?.points?.lastOrNull()
     // Gyorsítótárból azonnal: újranyitáskor / ugyanott nincs villanás és felesleges kérés
-    var address by remember { mutableStateOf(last?.let { hu.ourplace.app.data.cachedAddress(it.lat, it.lng) }) }
+    var address by remember { mutableStateOf(spot?.let { hu.ourplace.app.data.cachedAddress(it.at.lat, it.at.lng, radius) }) }
     var done by remember { mutableStateOf(address != null) }; var err by remember { mutableStateOf<String?>(null) }
-    var addrAt by remember { mutableStateOf<LatLng?>(last?.takeIf { address != null }?.let { LatLng(it.lat, it.lng) }) }
+    var addrAt by remember { mutableStateOf<LatLng?>(spot?.at?.takeIf { address != null }) }
     var lastQuery by remember { mutableStateOf<Triple<Double, Double, Long>?>(null) }
     var failed by remember { mutableStateOf(false) }
-    val lastNow by rememberUpdatedState(last)
+    val spotNow by rememberUpdatedState(spot)
+    val radiusNow by rememberUpdatedState(radius)
+    var queriedMembers by remember { mutableStateOf(spot?.members) }
     // Egyetlen, végig élő ciklus: a korábbi, másodpercenként újraindított effekt megszakította a futó lekérést, és a megszakítást hibaként
     // kezelte („Cím nem elérhető”), miközben a cím épp megérkezett volna.
     LaunchedEffect(addressAllowed) {
         if (!addressAllowed) return@LaunchedEffect
         while (true) {
-            val p = lastNow
-            if (p != null) {
+            val s = spotNow
+            if (s != null) {
+                val p = s.at
                 val q = lastQuery; val now = System.currentTimeMillis()
-                val moved = q == null || distanceMeters(LatLng(q.first, q.second), LatLng(p.lat, p.lng)) >= 8
+                val moved = q == null || distanceMeters(LatLng(q.first, q.second), LatLng(p.lat, p.lng)) >= 8 || s.members != queriedMembers
                 if ((moved || failed) && (q == null || now - q.third >= (if (failed) 5000 else 15000))) {
-                    lastQuery = Triple(p.lat, p.lng, now)
+                    lastQuery = Triple(p.lat, p.lng, now); queriedMembers = s.members
                     try {
-                        val a = hu.ourplace.app.data.lookupAddress(p.lat, p.lng)
+                        val a = hu.ourplace.app.data.lookupAddress(p.lat, p.lng, radiusNow)
                         failed = false; err = null; address = a; addrAt = LatLng(p.lat, p.lng); done = true
                     } catch (e: kotlinx.coroutines.CancellationException) { throw e
                     } catch (e: Exception) {
