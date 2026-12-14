@@ -95,6 +95,7 @@ class SharingEngine(
      */
     fun travelCourse(): Double? = headingState.angle?.takeIf { headingState.source == HeadingSource.GPS && (_state.value.speed ?: 0.0) >= 3.0 }
     private var transportState = TransportState(TransportMode.WALK, null, 0)
+    private var lastLive: LocationMessage? = null
     private var lastSent = 0L; private var curInterval = ACTIVE_GPS_MS
     private var places: List<Place> = store.loadPlaces()
     private var anchorForWake: LatLng? = null
@@ -293,8 +294,9 @@ class SharingEngine(
             if ((s.acc ?: 99.0) > 60.0) continue
             _state.update { it.copy(at = now, still = true) }
             if (s.sharing && now - lastSent >= publishEveryMs(precise(powerContext()), visible, true)) {
-                lastSent = now; powerStats.onSent()
-                peers().sendLocation(LocationMessage(p.lat, p.lng, now, s.acc, 0.0, s.heading, s.battery?.toDouble(), s.sharingSince, s.stoppedSince ?: now, transportState.mode))
+                val m = LocationMessage(p.lat, p.lng, now, s.acc, 0.0, s.heading, s.battery?.toDouble(), s.sharingSince, s.stoppedSince ?: now, transportState.mode)
+                lastSent = now; lastLive = m; powerStats.onSent()
+                peers().sendLocation(m)
             }
         }
     }
@@ -368,10 +370,14 @@ class SharingEngine(
         val calm = still && f.stoppedSince != null && now - f.stoppedSince >= CALM_AFTER_MS && !stepEvidence && now > envWakeUntil
         lastCalm = calm
         val ctxP = powerContext(); val isPrecise = precise(ctxP)
-        if (next.sharing && shouldPublishLocation(true, now, lastSent, publishEveryMs(isPrecise, visible, still))) {
-            lastSent = now; powerStats.onSent()
-            pm.sendLocation(LocationMessage(shown.lat, shown.lng, at, f.acc, f.speed, headingState.angle, next.battery?.toDouble(),
-                next.sharingSince, f.stoppedSince, transportState.mode))   // eredeti mérési idő: elavult mérést nem álcázunk frissnek
+        // Élő módban mozgás közben előrejelzéses küldés (DeadReckoning.kt): a fogadó ugyanazt jósolja, mi csak eltérésnél (vagy 5 mp-enként) küldünk
+        val due = next.sharing && (if (isPrecise && !still) shouldSendLive(now, lastSent, lastLive, shown.lat, shown.lng, f.speed, headingState.angle)
+                                   else shouldPublishLocation(true, now, lastSent, publishEveryMs(isPrecise, visible, still)))
+        if (due) {
+            val m = LocationMessage(shown.lat, shown.lng, at, f.acc, f.speed, headingState.angle, next.battery?.toDouble(),
+                next.sharingSince, f.stoppedSince, transportState.mode)   // eredeti mérési idő: elavult mérést nem álcázunk frissnek
+            lastSent = now; lastLive = m; powerStats.onSent()
+            pm.sendLocation(m)
         }
         // Energia (PowerMode.kt): pontos módban 1 mp (tartósan állva 3 mp); takarékosban mozgásban 10 mp, tartós állásnál a GPS szünetel.
         // Ritkítás / szüneteltetés csak akkor, ha a telefon fizikailag sem mozog, és nem jött friss mozgásjel.

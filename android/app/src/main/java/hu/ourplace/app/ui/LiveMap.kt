@@ -308,6 +308,10 @@ fun BlurredBackdrop(cam: SharedCamera, dark: Boolean, window: IntArray?, modifie
 // ───────── Jelölő-állapot és a térkép ─────────
 /** Egy jelölő állapota. A képernyő-koordináta és a forgatás Compose-állapot, de csak a layout/rajzolási fázisban olvassuk, ezért nem rekomponál. */
 internal class MState(var lat: Double, var lng: Double, var key: String, var animFrom: MLatLng? = null, var animTo: MLatLng? = null, var animStart: Long = 0, var animDur: Long = 0) {
+    // Mások jelölője: az utolsó csomag (hely, sebesség, irány, érkezés) alapján előrejelzéssel mozog (DeadReckoning.kt)
+    var pred = false; var settled = true
+    var fixLat = Double.NaN; var fixLng = 0.0; var fixT = Long.MIN_VALUE; var fixAt = 0L
+    var fixSpeed: Double? = null; var fixHeading: Double? = null
     var sx by mutableFloatStateOf(HIDDEN)
     var sy by mutableFloatStateOf(HIDDEN)
     var rot by mutableFloatStateOf(Float.NaN)
@@ -495,6 +499,14 @@ fun LiveMap(
                     s.animDur = animationDurationMs(prev?.t, last.t)
                 }
             }
+            // Mások: nem a régi „odaanimálás”, hanem előrejelzés az utolsó csomagból; új csomagnál csak a cél korrigálódik, a jelölő simul hozzá
+            if (!p.isSelf) markers[p.id]?.let { st ->
+                st.pred = true
+                if (st.fixT != last.t) { st.fixLat = last.lat; st.fixLng = last.lng; st.fixT = last.t; st.fixAt = System.nanoTime() / 1_000_000 }
+                st.fixSpeed = if (p.stoppedSince != null) null else p.speed
+                st.fixHeading = headings[p.id]
+                st.animTo = null; st.animFrom = null
+            }
         }
         val trailFeatures = if (showTrails || trailIds.isNotEmpty()) people.filter { (showTrails || it.id in trailIds) && it.points.size > 1 }.map { p ->
             JSONObject().put("type", "Feature").put("properties", JSONObject().put("color", p.color))
@@ -635,13 +647,23 @@ fun LiveMap(
         while (true) withFrameMillis { nowMs ->
             val style = m.style ?: return@withFrameMillis
             var animating = false
-            for (s in markers.values) if (s.animTo != null) { animating = true; break }
+            for (s in markers.values) if (s.animTo != null || (s.pred && !s.settled)) { animating = true; break }
             val idle = !animating && !camMoving && followNow == null && !flying && !(orientNow == "north" && abs(m.cameraPosition.bearing) > 0.05)
             if (idle && selectedNow == null && selRecNow == null && nowMs - lastStep < 66) return@withFrameMillis
             lastStep = nowMs
             val dt = if (lastFrame == 0L) 16.0 else (nowMs - lastFrame).coerceIn(1L, 100L).toDouble(); lastFrame = nowMs
             val tNow = System.nanoTime() / 1_000_000
             for (s in markers.values) {
+                if (s.pred && !s.fixLat.isNaN()) {
+                    val ageMs = tNow - s.fixAt
+                    val tgt = predictPosition(LatLng(s.fixLat, s.fixLng), s.fixSpeed, s.fixHeading, ageMs)
+                    val gap = distanceMeters(LatLng(s.lat, s.lng), tgt)
+                    if (gap > PREDICT_SNAP_M) { s.lat = tgt.lat; s.lng = tgt.lng }
+                    else { val k = 1 - Math.exp(-dt / PREDICT_EASE_MS); s.lat += (tgt.lat - s.lat) * k; s.lng += (tgt.lng - s.lng) * k }
+                    val active = (s.fixSpeed ?: 0.0) >= PREDICT_MIN_SPEED_MS && s.fixHeading != null && ageMs < PREDICT_MAX_AGE_MS
+                    s.settled = !active && gap < 0.3
+                    continue
+                }
                 val to = s.animTo ?: continue; val from = s.animFrom ?: continue
                 val k = ((tNow - s.animStart).toDouble() / s.animDur).coerceIn(0.0, 1.0)
                 val pos = lerpPoint(LatLng(from.latitude, from.longitude), LatLng(to.latitude, to.longitude), k)

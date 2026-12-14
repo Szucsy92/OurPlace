@@ -183,6 +183,10 @@ Bent a GPS 10–25 m-t téved, és a falak miatt egy irányba húz – gyakran a
 
 Navigáció közben (autó) a sebességhatár-táblára **hosszan nyomva** három ikon ugrik fel: **hangszóró** = szöveges jelzés („Túllépted a sebességhatárt.”, alap), **felkiáltójel** = csak hangjelzés, **áthúzott hangszóró** = ki. A jelzés akkor szól, ha a sebesség 3 km/h-nál is több a határnál, és ez legalább 3 mp-ig tart; egy túllépésre csak egyszer; újra csak akkor, ha közben a sebesség a határ alá ment. Ha a navigáció bemondása ki van kapcsolva, a szöveges mód hangjelzésre vált. Logika: `Navigator.checkSpeedWarn`, beállítás: `Prefs.speedWarn`.
 
+## Élő mód: előrejelzés (dead reckoning)
+
+Élő módban (valaki néz / navigáció / képernyő) a küldő mozgás közben nem másodpercenként, hanem **csak eltérésnél** küld (`shouldSendLive`): ha a valós hely 5 m-nél jobban eltér attól, amit a fogadó az utolsó csomagból (hely + sebesség + irány) jósol, az irány 15°-nál többet fordult, a sebesség 20%-nál (min. 1 m/s) többet változott, de legfeljebb 5 mp-enként és legalább 1 mp különbséggel. A fogadó jelölője két csomag között a jósolt úton halad tovább (`predictPosition`, legfeljebb 6 mp-ig, 1 m/s alatt nem), új csomagnál ~200 ms-os simítással korrigál; 150 m-nél nagyobb eltérésnél odaugrik. Egyenes úton ~5 mp-enként, kanyarban azonnal jön csomag. A saját jelölő animációja változatlan. Tesztek: `DeadReckoningTest`.
+
 ## Mélyalvás: könnyű ellenőrzés
 
 Mélyalvásban a telefon 2 percenként (ha az elmúlt fél órában néztek, percenként) kb. 9 mp-re ébred, és **csak a Nostr-reléken hallgatózik**: a szobában lévő társ, ha épp nézi az appot, 4 mp-enként „hi” jelzést küld. Ha hall ilyet (vagy már él kapcsolat), teljesen felébred (25 mp, P2P újraépül, élő mód); ha nem, azonnal vissza az alvásba. Az Energia-napló számolja az ellenőrzéseket és a találatokat (`PeerManager.lightCheck`, `WebRtcTransport.peek`, `deepSleepPulseMs`). Az Android mély Doze alatt a riasztásokat széthúzhatja; ilyenkor a Samsung „Korlátozás nélkül” akkumulátor-beállítás segít.
