@@ -21,8 +21,6 @@ import kotlin.math.sin
 const val PREDICT_MIN_SPEED_MS = 1.0
 /** Legfeljebb ennyi ideig jósol tovább egy csomag után (ha nem jön újabb, a jelölő megáll, nem fut el). */
 const val PREDICT_MAX_AGE_MS = 6000L
-/** A fogadó jelölő ennyi ms-os időállandóval simul a jósolt ponthoz (korrekció és elinduló/megálló mozgás). */
-const val PREDICT_EASE_MS = 200.0
 /** Ennyinél nagyobb eltérésnél a jelölő nem csúszik, hanem odaugrik (hosszú kimaradás után). */
 const val PREDICT_SNAP_M = 150.0
 
@@ -102,4 +100,40 @@ fun shouldSendLive(now: Long, lastSentAt: Long, last: LocationMessage?, lat: Dou
     if (!onLine && v0 >= PREDICT_MIN_SPEED_MS && v1 >= PREDICT_MIN_SPEED_MS && last.heading != null && heading != null &&
         headingDiff(heading, last.heading) > (if (turning) LIVE_TURN_HEADING_ERR_DEG else LIVE_HEADING_ERR_DEG)) return true
     return false
+}
+
+// ───────── Vizuális simítás a fogadónál (csomagot és GPS-t nem igényel) ─────────
+private const val BLEND_TAU_MS = 350.0        // a hiba kb. 1 mp alatt olvad be
+private const val BLEND_MAX_SLOWDOWN = 0.6    // túlfutásnál legfeljebb ennyit lassít: nem tolat vissza
+private const val LATE_MAX_MS = 3000L
+private const val OFFSET_RESET_MS = 5000L     // ekkora ugrás: a küldő órája változott, újrakezdjük
+
+/**
+ * Mennyit késett egy csomag a leggyorsabban érkezettekhez képest. A két telefon óraeltérése a minimumban kiesik.
+ * `rx`: érkezés a fogadó monoton óráján, `measured`: mérés a küldő óráján.
+ */
+class Lateness {
+    private var offset: Long? = null
+    fun of(rx: Long, measured: Long): Long {
+        val raw = rx - measured
+        val o = offset
+        val next = if (o == null || raw < o || raw - o > OFFSET_RESET_MS) raw else o + min(raw - o, 10L)   // lassú óracsúszás követése
+        offset = next
+        return (raw - next).coerceIn(0L, LATE_MAX_MS)
+    }
+}
+
+/**
+ * A jelölő és a jósolt pont különbsége (észak, kelet; méter) egy képkockányi `dtMs` után. A jelölő a jósolt sebességgel
+ * halad tovább, csak ez a maradék fogy el; ha előreszaladt, lassít, de nem megy hátra.
+ */
+fun fadeOffset(north: Double, east: Double, headingDeg: Double?, speedMs: Double?, dtMs: Double): Pair<Double, Double> {
+    val k = kotlin.math.exp(-dtMs / BLEND_TAU_MS)
+    if (headingDeg == null || speedMs == null || speedMs < PREDICT_MIN_SPEED_MS) return north * k to east * k
+    val c = cos(Math.toRadians(headingDeg)); val sn = sin(Math.toRadians(headingDeg))
+    val along = north * c + east * sn; val cross = -north * sn + east * c
+    var a = along * k
+    if (along > 0) a = max(a, along - BLEND_MAX_SLOWDOWN * speedMs * dtMs / 1000.0)
+    val x = cross * k
+    return (a * c - x * sn) to (a * sn + x * c)
 }

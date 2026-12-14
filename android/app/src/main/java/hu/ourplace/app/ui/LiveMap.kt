@@ -61,6 +61,7 @@ data class MapPerson(
     val heading: Double? = null, val battery: Int? = null, val stoppedSince: Long? = null, val speed: Double? = null,
     val meeting: Boolean = false,   // „Találjanak el hozzám” be van kapcsolva nála
     val navLine: List<LatLng> = emptyList(),   // navigációs útvonala: az előrejelzés ezen halad
+    val measuredAt: Long? = null,              // mérés ideje a küldő óráján (a késés-ingadozás kiszűréséhez)
 )
 class FollowReq(val id: String, val request: Int)
 /** Egyszeri odaugrás egy személyre (követés nélkül): ugyanaz a lágy kameramozgás, mint a követésnél, de utána nem követ. */
@@ -314,6 +315,9 @@ internal class MState(var lat: Double, var lng: Double, var key: String, var ani
     var fixLat = Double.NaN; var fixLng = 0.0; var fixT = Long.MIN_VALUE; var fixAt = 0L
     var fixSpeed: Double? = null; var fixHeading: Double? = null
     var navLine: List<LatLng> = emptyList()
+    val lateness = Lateness()
+    var newFix = true; var offN = 0.0; var offE = 0.0
+    var prevTgt: LatLng? = null; var moveHeading: Double? = null; var shownHeading: Double? = null
     var sx by mutableFloatStateOf(HIDDEN)
     var sy by mutableFloatStateOf(HIDDEN)
     var rot by mutableFloatStateOf(Float.NaN)
@@ -504,8 +508,15 @@ fun LiveMap(
             // Mások: nem a régi „odaanimálás”, hanem előrejelzés az utolsó csomagból; új csomagnál csak a cél korrigálódik, a jelölő simul hozzá
             if (!p.isSelf) markers[p.id]?.let { st ->
                 st.pred = true
-                if (st.fixT != last.t) { st.fixLat = last.lat; st.fixLng = last.lng; st.fixT = last.t; st.fixAt = System.nanoTime() / 1_000_000 }
-                st.fixSpeed = if (p.stoppedSince != null) null else p.speed
+                val speed = if (p.stoppedSince != null) null else p.speed
+                if (st.fixT != last.t) {
+                    val rx = System.nanoTime() / 1_000_000
+                    st.fixLat = last.lat; st.fixLng = last.lng; st.fixT = last.t
+                    st.fixAt = rx - (p.measuredAt?.let { st.lateness.of(rx, it) } ?: 0L)
+                    st.newFix = true; st.moveHeading = null; st.prevTgt = null
+                }
+                if (st.fixSpeed != speed || st.fixHeading != headings[p.id] || st.navLine != p.navLine) st.newFix = true
+                st.fixSpeed = speed
                 st.fixHeading = headings[p.id]
                 st.navLine = p.navLine
                 st.animTo = null; st.animFrom = null
@@ -660,11 +671,22 @@ fun LiveMap(
                 if (s.pred && !s.fixLat.isNaN()) {
                     val ageMs = tNow - s.fixAt
                     val tgt = predictPosition(LatLng(s.fixLat, s.fixLng), s.fixSpeed, s.fixHeading, ageMs, s.navLine)
-                    val gap = distanceMeters(LatLng(s.lat, s.lng), tgt)
-                    if (gap > PREDICT_SNAP_M) { s.lat = tgt.lat; s.lng = tgt.lng }
-                    else { val k = 1 - Math.exp(-dt / PREDICT_EASE_MS); s.lat += (tgt.lat - s.lat) * k; s.lng += (tgt.lng - s.lng) * k }
+                    val kLng = 111_320.0 * Math.cos(Math.toRadians(tgt.lat))
+                    if (s.newFix) {                 // új adat: a jelölő marad, ahol van, a különbség fokozatosan fogy el
+                        s.newFix = false
+                        s.offN = (s.lat - tgt.lat) * 111_320.0; s.offE = (s.lng - tgt.lng) * kLng
+                        if (kotlin.math.hypot(s.offN, s.offE) > PREDICT_SNAP_M) { s.offN = 0.0; s.offE = 0.0 }
+                    } else fadeOffset(s.offN, s.offE, s.moveHeading ?: s.fixHeading, s.fixSpeed, dt).let { (n, e) -> s.offN = n; s.offE = e }
+                    s.lat = tgt.lat + s.offN / 111_320.0; s.lng = tgt.lng + s.offE / kLng
                     val active = (s.fixSpeed ?: 0.0) >= PREDICT_MIN_SPEED_MS && s.fixHeading != null && ageMs < PREDICT_MAX_AGE_MS
-                    s.settled = !active && gap < 0.3
+                    // Útvonalon a nyíl a kanyarral együtt fordul: az irány a jósolt pont haladásából jön
+                    val prev = s.prevTgt
+                    if (prev == null) s.prevTgt = tgt
+                    else if (distanceMeters(prev, tgt) >= 1.5) {
+                        s.moveHeading = Math.toDegrees(Math.atan2((tgt.lng - prev.lng) * kLng, (tgt.lat - prev.lat) * 111_320.0))
+                        s.prevTgt = tgt
+                    }
+                    s.settled = !active && kotlin.math.hypot(s.offN, s.offE) < 0.3
                     continue
                 }
                 val to = s.animTo ?: continue; val from = s.animFrom ?: continue
@@ -680,7 +702,12 @@ fun LiveMap(
                 val pt = m.projection.toScreenLocation(MLatLng(s.lat, s.lng))
                 s.sx = pt.x; s.sy = pt.y
                 val h = headingOf(p.id, p.isSelf)
-                s.rot = if (orientNow == "heading" && h != null) (h - bearing).toFloat() else Float.NaN
+                // Mások nyila nem ugrik az új irányra, hanem átfordul
+                val shownH = if (s.pred && h != null) {
+                    val want = s.moveHeading ?: h
+                    smoothAngle(s.shownHeading ?: want, want, 1 - Math.exp(-dt / 300.0)).also { s.shownHeading = it }
+                } else h
+                s.rot = if (orientNow == "heading" && shownH != null) (shownH - bearing).toFloat() else Float.NaN
             }
             // Rögzített útvonalak végpont-buborékai
             for (r in recsNow) {

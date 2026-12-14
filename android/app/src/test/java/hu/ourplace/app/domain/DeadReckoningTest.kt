@@ -61,4 +61,13 @@ class DeadReckoningTest {
         assertFalse(shouldSendLive(2000, 0, msg(20.0, 90.0), p.lat, p.lng, 20.0, 0.0, line))   // a kanyar az útvonalon: nem küld
         assertTrue(shouldSendLive(2000, 0, msg(20.0, 90.0), p.lat, p.lng, 20.0, 0.0))          // útvonal nélkül küld
     }
+    @Test fun latenessIgnoresClockDifference() {
+        val l = Lateness()
+        assertEquals(0L, l.of(10_000, 500_000))             // a küldő órája máshol jár
+        assertEquals(390L, l.of(11_400, 501_000))           // 400 ms késés, ebből 10 ms-ot óracsúszásnak vesz
+    }
+    @Test fun overshootNeverRunsBackwards() {
+        val (n, e) = fadeOffset(0.0, 10.0, 90.0, 10.0, 100.0)   // 10 m-rel előrébb, 100 ms alatt 1 m a haladás
+        assertEquals(0.0, n, 1e-9); assertTrue(e >= 10.0 - 0.6 - 1e-9 && e < 10.0)
+    }
 }

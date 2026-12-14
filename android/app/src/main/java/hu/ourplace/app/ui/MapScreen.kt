@@ -221,7 +221,7 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
         buildList {
             if (profile != null && selfTrack.isNotEmpty()) add(MapPerson(SELF, profile!!.name, profile!!.avatar, selfColor, selfTrack, true, self.heading, self.battery, self.stoppedSince, self.speed, meeting))
             for (p in remote) if (p.sharing && p.points.isNotEmpty()) add(MapPerson(p.deviceId, p.name, p.avatar, p.color, p.points, false, p.heading, p.battery?.toInt(), p.stoppedSince, p.speed, p.meeting && p.online,
-                p.nav?.takeIf { p.online }?.line ?: emptyList()))
+                p.nav?.takeIf { p.online }?.line ?: emptyList(), p.measurementAt))
         }
     }
     fun hasPosition(id: String) = mapPeople.any { it.id == id }
