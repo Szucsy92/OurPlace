@@ -6,7 +6,7 @@
 //
 // Részei:
 //   • onStartCommand – értesítés, előtérbe lépés, wakelock
-//   • Mélyalvás – a wakelock elengedése álló, takarékos helyzetben, 5 percenkénti ébresztés (AlarmManager)
+//   • Mélyalvás – a wakelock elengedése álló, takarékos helyzetben, 1–2 percenkénti könnyű ellenőrzés (AlarmManager)
 //   • onDestroy
 // ══════════════════════════════════════════════════════════════════════════════
 
@@ -21,7 +21,8 @@ import android.os.IBinder
 import android.os.PowerManager
 import android.os.SystemClock
 import hu.ourplace.app.domain.DEEP_SLEEP_PULSE_AWAKE_MS
-import hu.ourplace.app.domain.DEEP_SLEEP_PULSE_MS
+import hu.ourplace.app.domain.DEEP_SLEEP_CHECK_MS
+import hu.ourplace.app.domain.deepSleepPulseMs
 import kotlinx.coroutines.*
 import androidx.core.app.NotificationCompat
 import hu.ourplace.app.OurPlaceApp
@@ -44,10 +45,10 @@ class SharingService : Service() {
     private fun letGo() { wake?.takeIf { it.isHeld }?.release() }
     private fun pulseIntent() = PendingIntent.getService(this, 3, Intent(this, SharingService::class.java).setAction(ACTION_PULSE),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-    private fun schedulePulse() {
+    private fun schedulePulse(graph: hu.ourplace.app.AppGraph) {
         val am = getSystemService(ALARM_SERVICE) as AlarmManager
-        // Pontatlan, de mélyalvásban (Doze) is lefutó ébresztés; külön engedély nem kell
-        am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + DEEP_SLEEP_PULSE_MS, pulseIntent())
+        // Pontatlan, de mélyalvásban (Doze) is lefutó ébresztés; külön engedély nem kell. Aki nemrég nézett, annál sűrűbb.
+        am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + deepSleepPulseMs(graph.peers.sinceViewerMs()), pulseIntent())
     }
     private fun cancelPulse() { (getSystemService(ALARM_SERVICE) as AlarmManager).cancel(pulseIntent()) }
     /** A motor mélyalvás-jelzése: igaz → a CPU elengedhető (+ ébresztő); hamis → vissza a wakelock és újracsatlakozás. */
@@ -56,7 +57,7 @@ class SharingService : Service() {
         sleepWatch = scope.launch {
             var was = false
             graph.engine.deepSleep.collect { sleep ->
-                if (sleep) { schedulePulse(); letGo() }
+                if (sleep) { schedulePulse(graph); letGo() }
                 else { cancelPulse(); hold(); if (was) graph.peers.wake() }
                 was = sleep
             }
@@ -74,10 +75,19 @@ class SharingService : Service() {
         val n = notification(this, graph.navigator.notifText.value, graph.engine.state.value.sharing, graph.navigator.navNotif.value)
         if (Build.VERSION.SDK_INT >= 29) startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION) else startForeground(NOTIF_ID, n)
         if (intent?.action == ACTION_PULSE) {
-            // Ébresztés mélyalvásból: rövid ideig ébren (P2P újraépül, „itt vagyok” kimegy, néző esetén pontos módra vált)
+            // Ébresztés mélyalvásból: először csak könnyű ellenőrzés (pár mp, csak a relén hallgatózik). Ha valaki keres, teljes ébredés
+            // (P2P újraépül, „itt vagyok” kimegy, néző esetén pontos módra vált); ha senki, vissza az alvásba.
             if (graph.engine.deepSleep.value) {
-                pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "OurPlace:pulse").acquire(DEEP_SLEEP_PULSE_AWAKE_MS)
-                graph.engine.pulse(); schedulePulse()
+                val check = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "OurPlace:check").apply { setReferenceCounted(false); acquire(DEEP_SLEEP_CHECK_MS + 3000) }
+                graph.peers.lightCheck(DEEP_SLEEP_CHECK_MS) { found ->
+                    graph.engine.noteCheck(found)
+                    if (found) {
+                        pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "OurPlace:pulse").acquire(DEEP_SLEEP_PULSE_AWAKE_MS)
+                        graph.engine.pulse()
+                    }
+                    if (check.isHeld) check.release()
+                    if (graph.engine.deepSleep.value) schedulePulse(graph)
+                }
             }
             return START_STICKY
         }

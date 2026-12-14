@@ -31,6 +31,10 @@ interface PeerRoom {
     fun leave()
 }
 
-interface PeerTransport { fun join(token: String, listener: RoomListener): PeerRoom }
+interface PeerTransport {
+    fun join(token: String, listener: RoomListener): PeerRoom
+    /** Könnyű hallgatózás: csak a jelzőcsatornán figyel, jelentkezett-e valaki a szobában (nem épít kapcsolatot). A visszatérő függvény leállítja. */
+    fun peek(token: String, onSeen: () -> Unit): () -> Unit = { }
+}
 
 fun frame(action: String, data: Any?): ByteArray = JSONObject().put("a", action).put("d", data ?: JSONObject.NULL).toString().toByteArray(Charsets.UTF_8)

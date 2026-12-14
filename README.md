@@ -183,6 +183,10 @@ Bent a GPS 10–25 m-t téved, és a falak miatt egy irányba húz – gyakran a
 
 Navigáció közben (autó) a sebességhatár-táblára **hosszan nyomva** három ikon ugrik fel: **hangszóró** = szöveges jelzés („Túllépted a sebességhatárt.”, alap), **felkiáltójel** = csak hangjelzés, **áthúzott hangszóró** = ki. A jelzés akkor szól, ha a sebesség 3 km/h-nál is több a határnál, és ez legalább 3 mp-ig tart; egy túllépésre csak egyszer; újra csak akkor, ha közben a sebesség a határ alá ment. Ha a navigáció bemondása ki van kapcsolva, a szöveges mód hangjelzésre vált. Logika: `Navigator.checkSpeedWarn`, beállítás: `Prefs.speedWarn`.
 
+## Mélyalvás: könnyű ellenőrzés
+
+Mélyalvásban a telefon 2 percenként (ha az elmúlt fél órában néztek, percenként) kb. 9 mp-re ébred, és **csak a Nostr-reléken hallgatózik**: a szobában lévő társ, ha épp nézi az appot, 4 mp-enként „hi” jelzést küld. Ha hall ilyet (vagy már él kapcsolat), teljesen felébred (25 mp, P2P újraépül, élő mód); ha nem, azonnal vissza az alvásba. Az Energia-napló számolja az ellenőrzéseket és a találatokat (`PeerManager.lightCheck`, `WebRtcTransport.peek`, `deepSleepPulseMs`). Az Android mély Doze alatt a riasztásokat széthúzhatja; ilyenkor a Samsung „Korlátozás nélkül” akkumulátor-beállítás segít.
+
 ## Energia-napló és forgatókönyv-tesztek
 
 Beállítások → **Energia-napló másolása**: naponta (7 napig) összegzi, mennyi időt töltött az app élő / takarékos / GPS-szünet / mélyalvás módban, mennyi volt a GPS és a (becsült) wake lock ideje, a navigáció, a küldött helyüzenetek száma és az akku változása (`PowerStats.kt`, 3 mp-es mintavétel; a „nem mért” idő az, amikor a folyamat nem futott). A CI az `android/app/src/test/.../PowerScenarioTest.kt` forgatókönyveit is lefuttatja (ki néz, mozgunk-e, képernyő, mélyalvás-szabályok); a teszt hibája nem állítja meg az APK-építést.

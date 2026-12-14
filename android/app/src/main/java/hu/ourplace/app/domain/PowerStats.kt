@@ -36,6 +36,8 @@ class PowerStats {
     var navMs = 0L; private set
     var gapMs = 0L; private set
     var sent = 0; private set
+    var checks = 0; private set
+    var hits = 0; private set
     var batteryFrom: Int? = null; private set
     var batteryTo: Int? = null; private set
     private var lastTick = 0L
@@ -57,17 +59,18 @@ class PowerStats {
     }
 
     fun onSent() { sent++ }
+    fun onCheck(found: Boolean) { checks++; if (found) hits++ }
 
     fun toMap(): Map<String, Long> = buildMap {
         PowerState.values().forEach { put("s${it.ordinal}", stateMs[it.ordinal]) }
-        put("gps", gpsMs); put("wake", wakeMs); put("nav", navMs); put("gap", gapMs); put("sent", sent.toLong())
+        put("gps", gpsMs); put("wake", wakeMs); put("nav", navMs); put("gap", gapMs); put("sent", sent.toLong()); put("chk", checks.toLong()); put("hit", hits.toLong())
         put("b0", (batteryFrom ?: -1).toLong()); put("b1", (batteryTo ?: -1).toLong())
     }
 
     fun restore(m: Map<String, Long>) {
         PowerState.values().forEach { stateMs[it.ordinal] = m["s${it.ordinal}"] ?: 0L }
         gpsMs = m["gps"] ?: 0L; wakeMs = m["wake"] ?: 0L; navMs = m["nav"] ?: 0L; gapMs = m["gap"] ?: 0L
-        sent = (m["sent"] ?: 0L).toInt()
+        sent = (m["sent"] ?: 0L).toInt(); checks = (m["chk"] ?: 0L).toInt(); hits = (m["hit"] ?: 0L).toInt()
         batteryFrom = m["b0"]?.toInt()?.takeIf { it >= 0 }; batteryTo = m["b1"]?.toInt()?.takeIf { it >= 0 }
         lastTick = 0L
     }
@@ -95,6 +98,8 @@ fun powerReportText(days: Map<String, Map<String, Long>>): String {
             }
             append("\n  GPS: ${fmtDur(m["gps"] ?: 0L)} · wake lock (becsült): ${fmtDur(m["wake"] ?: 0L)} · navigáció: ${fmtDur(m["nav"] ?: 0L)}")
             append("\n  Küldött helyüzenet: ${m["sent"] ?: 0L}")
+            val chk = m["chk"] ?: 0L; val hit = m["hit"] ?: 0L
+            if (chk > 0) append("\n  Mélyalvás-ellenőrzés: $chk (találat: $hit) · becsült ébrenlét: ${fmtDur(chk * DEEP_SLEEP_CHECK_MS + hit * DEEP_SLEEP_PULSE_AWAKE_MS)}")
             if (b0 != null && b1 != null) append("\n  Akku: $b0% → $b1%")
         }
     }

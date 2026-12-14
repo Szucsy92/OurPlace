@@ -531,7 +531,7 @@ private fun SettingsMain(selfColor: String, onRooms: () -> Unit, onNav: () -> Un
         Row(Modifier.fillMaxWidth().glassInset().padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(Modifier.weight(1f)) {
                 Txt("Mélyalvás álló helyzetben", size = 14f, weight = 600)
-                Txt("Ha 10 perce állsz és senki sem néz, a telefon teljesen elalszik; 5 percenként (mélyalvásban ritkábban) jelez, mozdulatra azonnal ébred. " +
+                Txt("Ha 10 perce állsz és senki sem néz, a telefon teljesen elalszik; 2 percenként (ha nemrég néztek, percenként) pár másodpercre körbenéz, és ha valaki keresi a helyedet, azonnal felébred. " +
                     "A társak addig a legutóbbi helyedet látják. 30% alatt töltés nélkül kikapcsolt állásban is működik.", size = 12f, color = pal.mutedForeground, lineHeight = 16f)
             }
             PPSwitch(prefs.deepSleep, { on -> g.updatePrefs { it.copy(deepSleep = on) } })

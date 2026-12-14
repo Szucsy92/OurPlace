@@ -160,6 +160,8 @@ class SharingEngine(
             wakeLockHeld(c, ds), c.navigating, _state.value.battery)
         if (now - powerSavedAt > 60_000) { powerSavedAt = now; store.savePowerDay(powerDay, powerStats.toMap()) }
     }
+    /** Egy mélyalvás-ellenőrzés eredménye (a jelentéshez). */
+    fun noteCheck(found: Boolean) { powerStats.onCheck(found) }
     /** A másolható energia-jelentés (a mai nap és az előző napok). */
     fun powerReport(): String { recordPower(System.currentTimeMillis()); store.savePowerDay(powerDay, powerStats.toMap()); return powerReportText(store.loadPowerDays()) }
 

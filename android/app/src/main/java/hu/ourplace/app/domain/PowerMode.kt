@@ -47,9 +47,15 @@ fun desiredGpsIntervalMs(ctx: PowerContext): Long = when {
 // ───────── Mélyalvás ─────────
 /** Ennyi szüneteltetett (álló) idő után engedjük el a CPU-t. */
 const val DEEP_SLEEP_AFTER_MS = 10 * 60_000L
-/** Mélyalvásban ilyen időközönként ébred (újracsatlakozás, „itt vagyok”, néző keresése). Az Android mélyalvásban széthúzhatja. */
-const val DEEP_SLEEP_PULSE_MS = 5 * 60_000L
-/** Ennyi ideig marad ébren egy ébresztéskor (a P2P-kapcsolat felépül, a helyzet kimegy). */
+/** Mélyalvásban ilyen időközönként ébred egy KÖNNYŰ ellenőrzésre (csak a relén hallgatózik, nézi-e valaki a szobát). Az Android mélyalvásban (Doze) széthúzhatja. */
+const val DEEP_SLEEP_PULSE_MS = 2 * 60_000L
+/** Ha az utolsó nézés óta még nincs fél óra, sűrűbben ellenőriz (aki egyszer ránézett, hamar újra ránéz). */
+const val DEEP_SLEEP_PULSE_RECENT_MS = 60_000L
+const val DEEP_SLEEP_RECENT_WINDOW_MS = 30 * 60_000L
+/** A könnyű ellenőrzés ablaka: a nézők 4 mp-enként jeleznek („hi”), plusz a relékhez kapcsolódás ideje. */
+const val DEEP_SLEEP_CHECK_MS = 9_000L
+fun deepSleepPulseMs(sinceViewerMs: Long): Long = if (sinceViewerMs in 0..DEEP_SLEEP_RECENT_WINDOW_MS) DEEP_SLEEP_PULSE_RECENT_MS else DEEP_SLEEP_PULSE_MS
+/** Ennyi ideig marad ébren, ha az ellenőrzés találatot hozott (a P2P-kapcsolat felépül, a helyzet kimegy). */
 const val DEEP_SLEEP_PULSE_AWAKE_MS = 25_000L
 const val LOW_BATTERY_PERCENT = 30
 

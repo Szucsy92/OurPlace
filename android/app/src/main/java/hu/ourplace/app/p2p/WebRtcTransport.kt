@@ -52,6 +52,12 @@ class WebRtcTransport(
 
     override fun join(token: String, listener: RoomListener): PeerRoom = Room(token, listener)
 
+    override fun peek(token: String, onSeen: () -> Unit): () -> Unit {
+        val sig = NostrSignaling(relays, RoomCrypto(token), http, { s -> if (s.optString("t") == "hi") onSeen() }, { })
+        sig.start()
+        return { sig.close() }
+    }
+
     // ───────── Társ-kapcsolat és szoba ─────────
     private inner class Link(val peerId: String, val pc: PeerConnection, val startedAt: Long = System.currentTimeMillis()) {
         @Volatile var channel: DataChannel? = null

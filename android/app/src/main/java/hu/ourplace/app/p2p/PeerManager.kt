@@ -99,6 +99,30 @@ class PeerManager(
         val now = System.currentTimeMillis()
         watchers.entries.removeAll { now - it.value > WATCH_TTL_MS }
         _watched.value = watchers.isNotEmpty()
+        if (watchers.isNotEmpty()) lastWatchedAt = now
+    }
+    /** Mikor nézte utoljára valaki a helyzetünket (0: még nem ebben a futásban). */
+    @Volatile var lastWatchedAt = 0L
+    fun sinceViewerMs(): Long = if (lastWatchedAt == 0L) -1L else System.currentTimeMillis() - lastWatchedAt
+
+    /**
+     * Könnyű ellenőrzés mélyalvásból: él-e már kapcsolat, vagy jelentkezik-e valaki a szobáinkban (windowMs-on belül)?
+     * Igaz → érdemes teljesen felébredni; hamis → vissza az alvásba. A hívó szálon (main) kapja meg az eredményt.
+     */
+    fun lightCheck(windowMs: Long, done: (Boolean) -> Unit) {
+        if (joined.values.any { it.peers.isNotEmpty() }) { done(true); return }
+        val tokens = joined.keys.toList()
+        if (tokens.isEmpty()) { done(false); return }
+        val closers = mutableListOf<() -> Unit>()
+        var finished = false
+        fun finish(found: Boolean) = main.post {
+            if (finished) return@post
+            finished = true
+            closers.forEach { runCatching { it() } }
+            done(found)
+        }
+        for (t in tokens) closers.add(transport.peek(t) { finish(true) })
+        main.postDelayed({ finish(false) }, windowMs)
     }
 
     private val heartbeat = object : Runnable {

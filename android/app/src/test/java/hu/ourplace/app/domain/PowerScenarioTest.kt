@@ -53,6 +53,17 @@ class PowerScenarioTest {
         assertFalse(deepSleepAllowed(10 * m, false, false, 30, true))     // töltés közben nem
         assertFalse(deepSleepAllowed(10 * m, true, true, 80, false))      // pontos módban soha
     }
+    @Test fun pulseIntervalAdaptsToRecentViewers() {
+        assertEquals(DEEP_SLEEP_PULSE_RECENT_MS, deepSleepPulseMs(5 * 60_000L))      // 5 perce néztek: sűrűn
+        assertEquals(DEEP_SLEEP_PULSE_MS, deepSleepPulseMs(45 * 60_000L))            // 45 perce: ritkábban
+        assertEquals(DEEP_SLEEP_PULSE_MS, deepSleepPulseMs(-1L))                     // még nem nézte senki
+    }
+    @Test fun lightCheckAwakeShareStaysBelowOldPulse() {
+        val oldShare = 25_000.0 / (5 * 60_000.0)                                       // régi: 25 mp / 5 perc
+        val idleShare = DEEP_SLEEP_CHECK_MS.toDouble() / DEEP_SLEEP_PULSE_MS
+        assertTrue(idleShare < oldShare)
+        assertTrue(DEEP_SLEEP_PULSE_MS < 5 * 60_000L)                                 // és gyorsabb is
+    }
     @Test fun wakeLockFollowsDeepSleep() {
         assertTrue(wakeLockHeld(ctx(), false)); assertFalse(wakeLockHeld(ctx(), true)); assertFalse(wakeLockHeld(ctx(sharing = false), false))
     }
