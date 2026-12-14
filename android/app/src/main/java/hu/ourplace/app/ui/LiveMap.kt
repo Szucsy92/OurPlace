@@ -500,9 +500,11 @@ fun LiveMap(
                 circleColor(Expression.switchCase(get("last"), Expression.literal(hex(palette.route)), Expression.literal("#FFFFFF"))),
                 circleStrokeColor(Expression.switchCase(get("last"), Expression.literal("#FFFFFF"), Expression.literal(hex(palette.route)))), circleStrokeWidth(3f)))
             // Fix sebességmérők az útvonalon: bekarikázott kamera-piktogram, minden fölött
+            // A körös alap (fehér korong, piros gyűrű) képfájl nélkül is kirajzolódik; erre kerül a fényképezőgép-ikon
+            style.addSource(GeoJsonSource("nav-cams"))
+            style.addLayer(CircleLayer("nav-cams-ring", "nav-cams").withProperties(circleRadius(14f), circleColor("#FFFFFF"), circleStrokeColor("#E5243B"), circleStrokeWidth(3f)))
             runCatching {
                 style.addImage("cam-icon", cameraIcon(ctx.resources.displayMetrics.density))
-                style.addSource(GeoJsonSource("nav-cams"))
                 style.addLayer(SymbolLayer("nav-cams", "nav-cams").withProperties(iconImage("cam-icon"), iconAllowOverlap(true), iconIgnorePlacement(true), iconSize(1f)))
             }
             runCatching { applyRoadTint(style, roadTint(palette.primary, dark)) }

@@ -242,6 +242,7 @@ class Navigator(
             if (veh != Vehicle.CAR && veh != Vehicle.TRUCK) null else a?.route ?: p.routes.getOrNull(p.selected)
         })
     val routeCameras: StateFlow<List<RouteCamera>> = routeCams.marks
+    init { scope.launch { routeCams.marks.drop(1).collect { engine.logNote("Kamera-jelölés az útvonalon: ${it.size} db") } } }
     /** A tervezőben választott jármű (csak erre a tervezésre); a kapott útvonalak újratervezése. */
     fun setVehicle(v: Vehicle) { _vehicle.value = v; replan() }
     /** A tervező megnyitása: üres tervezőnél (új tervezés) a jármű az alapértelmezettre (autó) áll vissza. Meglévő tervet nem bántunk:
