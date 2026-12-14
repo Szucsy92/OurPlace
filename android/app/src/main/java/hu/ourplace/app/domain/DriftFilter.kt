@@ -30,6 +30,8 @@ data class RawFix(
     val stepping: Boolean? = null,
     /** Lépések száma az utóbbi [STEP_BUDGET_MS]-ban (lépésérzékelővel); null = nincs lépésérzékelő. Gyalog ennél többet nem lehet haladni. */
     val steps: Int? = null,
+    /** A gyorsulásmérő szerint a telefon fizikailag mozdulatlan (asztalon, helyben): ilyenkor a GPS-elmozdulás nem lehet valódi. */
+    val physStill: Boolean? = null,
 )
 
 data class FilteredFix(
@@ -57,6 +59,15 @@ private const val STEP_MOVE_ACC_K = 0.4
 /** Lépésszámlálási ablak (SharingEngine) és a lépéshossz felső korlátja: ennél messzebbre lépések nélkül nem lehet elgyalogolni. */
 const val STEP_BUDGET_MS = 180_000L
 private const val STEP_LEN_MAX = 1.1
+/** Testmozgás-bizonyíték (járás-jelzés / hiteles Doppler-séta) másodpercenként legfeljebb ennyi métert ér (futás ≈ 3, gyors séta ≈ 1,8). */
+private const val WALK_MPS_MAX = 2.0
+/** Ennél nagyobb elmozdulás már nem magyarázható beltéri sodródással (autó, hosszú út): bizonyíték nélkül is elfogadjuk. */
+private const val FREE_JUMP_M = 150.0
+/** Ha a bizonyíték nélküli távoli klaszter ennyi ideig (ms) egyezik, mégis elfogadjuk – de ideiglenes horgonyként (gyorsan visszajavítható). */
+private const val ESCAPE_MS = 360_000L
+/** Visszatérési pont: legalább ennyi ideig tartó (bevált) állás horgonya, ahová a bizonyíték nélküli „elcsúszás” után visszatér. */
+private const val TETHER_MIN_STILL_MS = 180_000L
+private const val TETHER_MAX_MS = 600_000L
 private const val GO_FIXES = 2
 private const val ENTER_MS = 5000L
 private const val ENTER_FIXES = 4
@@ -181,7 +192,21 @@ class DriftFilter {
     private var dopDistrust = false
     private var provisionalUntil = 0L
     private var note: String? = null
+    // Testmozgás-főkönyv: a GPS-től független bizonyíték (járás-jelzés, hiteles Doppler-séta) összegzett ideje; ebből a megtehető út felső korlátja
+    private var bodySec = 0.0
+    private var bodyAt: Long? = null
+    private var bodyAtAnchor = 0.0
+    private var movedFast = false            // a mozgás közben gyors Doppler (autó / bicikli) is volt: a hosszú elmozdulás valódi
+    private data class Tether(val p: Vec, val rms2: Double, val since: Long, val leftAt: Long, val bodyAtLeave: Double)
+    private var tether: Tether? = null       // az utolsó bevált álló horgony, ahonnan a követés elindult (ide tér vissza bizonyíték nélküli elcsúszás után)
     private var stepBlock = false          // a lépés-költségvetés épp elutasít egy elmozdulást (a naplóba egyszer kerül)
+
+    private fun accrueBody(fix: RawFix, at: Long, walkDoppler: Boolean) {
+        val prev = bodyAt; bodyAt = at
+        if (prev == null) return
+        val dt = min(10.0, (at - prev) / 1000.0); if (dt <= 0.0) return
+        if (fix.stepping == true || walkDoppler) bodySec += dt
+    }
 
     private fun f1(x: Double) = String.format(Locale.US, "%.1f", x).replace('.', ',')
     private fun say(t: String) { note = if (note != null) "$note · $t" else t }
@@ -287,7 +312,7 @@ class DriftFilter {
         fastHist = ArrayList(); fastDopplerHist = ArrayList(); far = ArrayList(); pendingFar = ArrayList(); recent = ArrayList(); acq = ArrayList(); acqStepHits = 0; resetCand()
     }
     private fun toStill(pos: Vec, spread2: Double, since: Long) {
-        mode = Mode.STILL; stillSince = since; provisionalUntil = 0L
+        mode = Mode.STILL; stillSince = since; provisionalUntil = 0L; bodyAtAnchor = bodySec
         anchor = pos; shown = pos
         rms2 = max(spread2, 9.0)
         fastHist = ArrayList(); fastDopplerHist = ArrayList(); far = ArrayList(); pendingFar = ArrayList(); acq = ArrayList(); acqStepHits = 0; resetCand()
@@ -399,6 +424,7 @@ class DriftFilter {
             val rms = min(20.0, sqrt(rms2))
             recent.add(Rec(z, w, at, sp)); if (recent.size > 8) recent.removeAt(0)
             val dopStill = dopplerOk && sp!! < STILL_SPEED
+            accrueBody(fix, at, dopplerOk && sp!! >= 1.0 && !dopDistrust)
             if (dopStill || (dopplerOk && sp!! >= FAST_SPEED)) dopDistrust = false
 
             val previous = if (recent.size >= 2) recent[recent.size - 2] else null
@@ -457,11 +483,16 @@ class DriftFilter {
             // Lépés-költségvetés: lépésérzékelővel a gyalog megtett út legfeljebb lépésszám · 1,1 m (+ a GPS-bizonytalanság). Ha a GPS ennél
             // messzebbi elmozdulást mutat (és nincs gyors Doppler), az nem járás, hanem beltéri GPS-sodródás: a pont marad, nincs kilépés.
             val fastDop = dopplerOk && sp!! >= FAST_SPEED
-            val walkBudget = fix.steps?.let { it * STEP_LEN_MAX + max(10.0, fix.acc ?: 10.0) }
-            val impossibleJump = at >= provisionalUntil && walkBudget != null && d > walkBudget && !fastDop && (far.isEmpty() || at - far[0].at < 300_000L)
-            if (leave && walkBudget != null && d > walkBudget && !fastDop) {
+            val physStill = fix.physStill == true
+            // Bizonyíték-költségvetés (lépésérzékelő nélkül is): a horgony felvétele óta gyűjtött testmozgás-idő · 2 m/s; ha a telefon épp fizikailag
+            // mozdulatlan, a bizonyíték nulla. Bizonyíték nélküli, 150 m-nél kisebb elmozdulás beltéri sodródás: nem indulás, nem áthelyeződés.
+            val bodyM = if (physStill) 0.0 else if (fix.steps != null) fix.steps * STEP_LEN_MAX else max(0.0, bodySec - bodyAtAnchor) * WALK_MPS_MAX
+            val walkBudget = bodyM + max(10.0, fix.acc ?: 10.0)
+            val unsupported = d > walkBudget && !fastDop && (physStill || d < FREE_JUMP_M)
+            val impossibleJump = at >= provisionalUntil && unsupported && (far.isEmpty() || at - far[0].at < ESCAPE_MS)
+            if (leave && unsupported) {
                 leave = false
-                if (!stepBlock) { stepBlock = true; say("Sodródás: ${f1(d)} m-es elmozdulás, de csak ${fix.steps} lépés az utóbbi 3 percben: nem indulás") }
+                if (!stepBlock) { stepBlock = true; say("Sodródás: ${f1(d)} m-es elmozdulás, de csak ~${f1(bodyM)} m testmozgás-bizonyíték: nem indulás") }
             } else if (!impossibleJump) stepBlock = false
             val walkLeave = leave && !(dopplerOk && sp!! >= FAST_SPEED)
             var relocate: Vec? = null
@@ -479,7 +510,9 @@ class DriftFilter {
                     val allStill = far.all { it.dopStill }
                     val allNoDoppler = far.all { !it.dopplerKnown }
                     val afterGapPair = allNoDoppler && far[0].afterGap && far.size >= 2
-                    val noSpeedCluster = allNoDoppler && (afterGapPair || (far.size >= 3 && !impossibleJump))
+                    // Hosszú szünet utáni két távoli fix sem fogadható el bizonyíték nélkül, ha az elmozdulás beltéri sodródásnak is elmegy (a gyenge telefon
+                    // GPS-e 20+ s-ra kiesik, majd a szomszéd telekre ugrik); nagy (150 m+) vagy bizonyítékkal alátámasztott elmozdulás átmegy.
+                    val noSpeedCluster = allNoDoppler && !impossibleJump && (afterGapPair || far.size >= 3)
                     val farStillMs = if (at < provisionalUntil) PROV_FAR_MS else FAR_STILL_MS
                     val stillCount = if (at < provisionalUntil) max(3, min(15, ceil(farStillMs / 1000.0 / dtS).toInt())) else min(15, ceil(farStillMs / 1000.0 / dtS).toInt())
                     // Doppler-állásnál továbbra is 45 s védelem kell a tartós multipath ellen. Sebességadat hiányában három egyező
@@ -506,7 +539,7 @@ class DriftFilter {
                         val lateral = sqrt(lat.sumOf { it * it } / lat.size)
                         val persistent = proj.sorted()[1] >= 0.5 * thr
                         leave = persistent && proj[3] >= proj[0] + 1 && proj[3] >= thr && lateral <= 0.6 * dl
-                        if (leave && walkBudget != null && dl > walkBudget) leave = false   // lépés nélkül nem gyalogolt ennyit: sodródás
+                        if (leave && dl > walkBudget && !fastDop && (physStill || dl < FREE_JUMP_M)) leave = false   // bizonyíték nélkül nem gyalogolt ennyit: sodródás
                         if (leave) { relocate = c; why = "tartós, egyirányú elmozdulás ${f1(dl)} m (sebességadat nélkül)" }
                     }
                 }
@@ -575,7 +608,9 @@ class DriftFilter {
             say("Kilépés az állásból: $why")
             if (relocate != null && far.isNotEmpty() && far.all { it.dopStill || !it.dopplerKnown }) {
                 say("Áthelyeződés ${f1(hypot(relocate.x - anchor.x, relocate.y - anchor.y))} m-rel (a Doppler végig állást mondott)")
+                val relDist = hypot(relocate.x - anchor.x, relocate.y - anchor.y)
                 toStill(relocate, rms2, far[0].at)
+                if (relDist > walkBudget) provisionalUntil = at + PROV_MS   // bizonyíték nélküli áthelyezés: ideiglenes, gyorsan visszajavítható
                 lastAt = at
                 return emit(fix, toLL(shown), at, hasSpeed = true, speed = 0.0, hasBearing = true, bearing = lastBearing)
             }
@@ -588,6 +623,9 @@ class DriftFilter {
                 val cc = candCenter(); val cr = rmsAround(cand.map { it.p }, cc)
                 if (cr <= CAND_MAX_RMS) { start = cc; startVar = max(cr * cr, 9.0) }
             }
+            val ss = stillSince
+            if (ss != null && at - ss >= TETHER_MIN_STILL_MS && at >= provisionalUntil) tether = Tether(anchor, rms2, ss, at, bodySec)
+            movedFast = false
             toMoving(start, startVar)
             kx!!.v = v0.x; ky!!.v = v0.y
         }
@@ -595,6 +633,8 @@ class DriftFilter {
         /* ---------- MOZGÁS (Kalman) ---------- */
         // ───────── 4) Mozgás: Kalman-követés, állásba lépés ─────────
         if (prevAt != null && at - prevAt > GAP_RESET_MS) { say("Hosszú jelszünet után a követés újraindult"); toMoving(z, sigma * sigma) }
+        accrueBody(fix, at, dopplerOk && sp != null && sp >= 1.0 && !dopDistrust)
+        if (dopplerOk && sp != null && sp >= FAST_SPEED) movedFast = true
         val distrustBefore = dopDistrust; val sp0 = sp
         if (sp != null && sp < STILL_SPEED) dopDistrust = false
         else if (sp != null && sp >= FAST_SPEED) dopDistrust = false
@@ -669,7 +709,22 @@ class DriftFilter {
             val doppler = wnd.all { it.speed != null }
             if (slow && rms <= (if (doppler) 60 else 45) && (doppler || net <= 6 + 0.5 * rms)) {
                 say("Állásba lépett: ${wnd.size} fix, szórás ${f1(rms)} m, ${if (doppler) "Doppler-állás" else "sebességadat nélkül"}; horgony a nyers pontok mediánjára")
-                toStill(c, rms * rms, wnd[0].at)
+                var enter = c; var enterVar = rms * rms; var enterSince = wnd[0].at
+                val tt = tether
+                if (tt != null && at - tt.leftAt <= TETHER_MAX_MS && !movedFast) {
+                    // Visszatérés a bevált horgonyra: ha az új állóhely a testmozgás-bizonyítéknál messzebb van, az elcsúszás GPS-sodródás volt
+                    val dBack = hypot(c.x - tt.p.x, c.y - tt.p.y)
+                    val ev = max(0.0, bodySec - tt.bodyAtLeave) * WALK_MPS_MAX
+                    val slack = max(10.0, fix.acc ?: 10.0)
+                    if (dBack > ev + slack && dBack < FREE_JUMP_M) {
+                        val t = if (ev < 3.0) 0.0 else min(dBack, ev)
+                        enter = Vec(tt.p.x + (c.x - tt.p.x) / dBack * t, tt.p.y + (c.y - tt.p.y) / dBack * t)
+                        if (t == 0.0) { enterVar = tt.rms2; enterSince = tt.since }
+                        say("Az új állóhely ${f1(dBack)} m-re van a bevált horgonytól, de csak ~${f1(ev)} m testmozgás-bizonyíték volt: GPS-sodródás, vissza a bevált horgonyra (${f1(t)} m)")
+                    }
+                }
+                tether = null
+                toStill(enter, enterVar, enterSince)
                 lastAt = at
                 return emit(fix, toLL(shown), at, hasSpeed = true, speed = 0.0, hasBearing = true, bearing = lastBearing)
             }
