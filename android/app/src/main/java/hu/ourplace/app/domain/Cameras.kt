@@ -22,6 +22,11 @@ val BUILTIN_CAMERAS: List<Camera> = listOf(
     Camera(LatLng(47.310189, 19.272775), 310.0, 1797225822895),   // 06:23
     Camera(LatLng(47.246181, 18.648572), 251.0, 1797228813751),   // 07:13
     Camera(LatLng(47.173194, 18.469176), 235.0, 1797229312649),   // 07:21
+    // 2026-12-14, újabb kimásolt tanított fájl (a fentiek már benne voltak, csak az újak kerültek ide)
+    Camera(LatLng(47.030917, 18.269788), 51.0, 1797248084170),
+    Camera(LatLng(47.172452, 18.468045), 49.0, 1797248742021),
+    Camera(LatLng(47.245823, 18.647753), 72.0, 1797249170934),
+    Camera(LatLng(47.422826, 18.886569), 29.0, 1797249910314),
 )
 
 /** Ismeretlen irányú mérő ennyinél messzebb balra: a szembejövő pályához tartozik (jobbra tartó forgalom). */

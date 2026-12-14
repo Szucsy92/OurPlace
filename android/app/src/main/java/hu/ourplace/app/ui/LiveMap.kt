@@ -80,7 +80,27 @@ class NavMap(val routes: List<NavRoute> = emptyList(), val selected: Int = 0, va
              /** A betanítás alatt megtett út (a tanítás színével rajzolva). */
              val train: List<LatLng> = emptyList(),
              /** Manőver-zoom 0…1 (domain/Nav.kt maneuverZoomWeight): lineárisan nő a manőver pontjáig, utána lineárisan csökken. */
-             val maneuverZoom: Double = 0.0)
+             val maneuverZoom: Double = 0.0,
+             /** Fix sebességmérők az útvonalon (kamera-piktogram a térképen). */
+             val cams: List<RouteCamera> = emptyList())
+
+/** Bekarikázott kamera-piktogram (fehér korong, piros gyűrű, sötét fényképezőgép), a kijelző sűrűségéhez méretezve. */
+private fun cameraIcon(d: Float): android.graphics.Bitmap {
+    val s = (32 * d).toInt()
+    val bmp = android.graphics.Bitmap.createBitmap(s, s, android.graphics.Bitmap.Config.ARGB_8888)
+    bmp.density = (160 * d).toInt()
+    val c = android.graphics.Canvas(bmp); val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG); val r = s / 2f
+    val dark = 0xFF1A1A1A.toInt(); val white = 0xFFFFFFFF.toInt()
+    p.style = android.graphics.Paint.Style.FILL; p.color = white; c.drawCircle(r, r, r - 1f * d, p)
+    p.style = android.graphics.Paint.Style.STROKE; p.strokeWidth = 3f * d; p.color = 0xFFE5243B.toInt(); c.drawCircle(r, r, r - 2.5f * d, p)
+    p.style = android.graphics.Paint.Style.FILL; p.color = dark
+    val bw = s * 0.5f; val bh = s * 0.32f; val l = r - bw / 2; val t = r - bh / 2 + s * 0.03f
+    c.drawRoundRect(android.graphics.RectF(l, t, l + bw, t + bh), 2.5f * d, 2.5f * d, p)
+    c.drawRoundRect(android.graphics.RectF(l + bw * 0.14f, t - s * 0.07f, l + bw * 0.46f, t + 2f * d), 1.5f * d, 1.5f * d, p)
+    p.color = white; c.drawCircle(r, t + bh / 2, bh * 0.31f, p)
+    p.color = dark; c.drawCircle(r, t + bh / 2, bh * 0.16f, p)
+    return bmp
+}
 
 private fun hex(c: androidx.compose.ui.graphics.Color) = String.format("#%06X", 0xFFFFFF and c.toArgb())
 private fun line(pts: List<LatLng>) = JSONObject().put("type", "LineString").put("coordinates", JSONArray(pts.map { JSONArray(listOf(it.lng, it.lat)) }))
@@ -479,6 +499,12 @@ fun LiveMap(
                 circleRadius(Expression.switchCase(get("last"), Expression.literal(9f), Expression.literal(6.5f))),
                 circleColor(Expression.switchCase(get("last"), Expression.literal(hex(palette.route)), Expression.literal("#FFFFFF"))),
                 circleStrokeColor(Expression.switchCase(get("last"), Expression.literal("#FFFFFF"), Expression.literal(hex(palette.route)))), circleStrokeWidth(3f)))
+            // Fix sebességmérők az útvonalon: bekarikázott kamera-piktogram, minden fölött
+            runCatching {
+                style.addImage("cam-icon", cameraIcon(ctx.resources.displayMetrics.density))
+                style.addSource(GeoJsonSource("nav-cams"))
+                style.addLayer(SymbolLayer("nav-cams", "nav-cams").withProperties(iconImage("cam-icon"), iconAllowOverlap(true), iconIgnorePlacement(true), iconSize(1f)))
+            }
             runCatching { applyRoadTint(style, roadTint(palette.primary, dark)) }
             ready = true
         }
@@ -609,6 +635,15 @@ fun LiveMap(
         (style.getSource("nav-peer") as? GeoJsonSource)?.setGeoJson(fc(nav.peers.flatMap { (c, n) -> listOf(
             JSONObject().put("type", "Feature").put("properties", JSONObject().put("color", c)).put("geometry", line(n.line)),
             JSONObject().put("type", "Feature").put("properties", JSONObject().put("color", c)).put("geometry", pointGeom(n.lat, n.lng))) }))
+    }
+    // Mérők: aktív navigációnál csak a még előttünk lévők
+    LaunchedEffect(nav.cams, nav.active, nav.activeFrom, ready) {
+        if (!ready) return@LaunchedEffect
+        val style = map?.style ?: return@LaunchedEffect
+        val a = nav.active
+        val from = if (a != null) a.cum[nav.activeFrom.coerceIn(0, a.points.size - 1)] - 30.0 else Double.NEGATIVE_INFINITY
+        (style.getSource("nav-cams") as? GeoJsonSource)?.setGeoJson(fc(nav.cams.filter { it.along >= from }.map {
+            JSONObject().put("type", "Feature").put("properties", JSONObject()).put("geometry", pointGeom(it.at.lat, it.at.lng)) }))
     }
     LaunchedEffect(nav.train, ready) {
         if (!ready) return@LaunchedEffect

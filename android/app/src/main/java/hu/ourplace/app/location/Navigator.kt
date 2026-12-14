@@ -234,6 +234,14 @@ class Navigator(
     private val _vehicle = MutableStateFlow(Vehicle.of(prefs.value.vehicle))
     val planVehicle: StateFlow<Vehicle> = _vehicle.asStateFlow()
     fun options() = prefs.value.let { RouteOptions(_vehicle.value, it.avoidTolls, it.truck, avoidHighways = avoidMotorway) }
+
+    /** A térképen látszó (aktív vagy tervezett) útvonal fix mérői – kamera-piktogrammal jelölve (csak autóval / teherautóval). */
+    private val routeCams = RouteCameraMarks(scope, _learnedCams,
+        combine(_active, _plan, _vehicle) { a, p, v ->
+            val veh = a?.vehicle ?: v
+            if (veh != Vehicle.CAR && veh != Vehicle.TRUCK) null else a?.route ?: p.routes.getOrNull(p.selected)
+        })
+    val routeCameras: StateFlow<List<RouteCamera>> = routeCams.marks
     /** A tervezőben választott jármű (csak erre a tervezésre); a kapott útvonalak újratervezése. */
     fun setVehicle(v: Vehicle) { _vehicle.value = v; replan() }
     /** A tervező megnyitása: üres tervezőnél (új tervezés) a jármű az alapértelmezettre (autó) áll vissza. Meglévő tervet nem bántunk:

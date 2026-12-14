@@ -7,15 +7,57 @@ import android.media.AudioTrack
 import hu.ourplace.app.data.fetchSpeedCameras
 import hu.ourplace.app.domain.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.sync.withLock
 import kotlin.math.*
 
 private const val MUTE_RADIUS_M = 150.0
 
+/** Közös OSM-mérő gyorsítótár: a térképes jelölés és a figyelmeztetés ugyanazt a letöltést használja (nem kérdezünk kétszer). */
+internal object CameraNodes {
+    private val lock = kotlinx.coroutines.sync.Mutex()
+    private var area: DoubleArray? = null
+    private var nodes: List<LatLng> = emptyList()
+    suspend fun forBox(s: Double, w: Double, n: Double, e: Double): List<LatLng> = lock.withLock {
+        val a = area
+        if (a == null || s < a[0] || w < a[1] || n > a[2] || e > a[3]) { nodes = fetchSpeedCameras(s, w, n, e); area = doubleArrayOf(s, w, n, e) }
+        nodes
+    }
+}
+
+/** A megjelenített útvonal mérői a térképre: a beépített, a tanított és az OSM-ből letöltött mérők (az utóbbiak hálózat nélkül kimaradnak). */
+class RouteCameraMarks(scope: CoroutineScope, learned: kotlinx.coroutines.flow.StateFlow<List<Camera>>, route: kotlinx.coroutines.flow.Flow<NavRoute?>) {
+    private val _marks = kotlinx.coroutines.flow.MutableStateFlow<List<RouteCamera>>(emptyList())
+    val marks: kotlinx.coroutines.flow.StateFlow<List<RouteCamera>> = _marks
+    init {
+        scope.launch {
+            kotlinx.coroutines.flow.combine(route.distinctUntilChanged { a, b -> a === b }, learned) { r, l -> r to l }.collectLatest { (r, l) ->
+                if (r == null) { _marks.value = emptyList(); return@collectLatest }
+                val own = BUILTIN_CAMERAS + l
+                _marks.value = withContext(Dispatchers.Default) { camerasOnRoute(r, own) }
+                val s = r.points.minOf { it.lat } - .01; val w = r.points.minOf { it.lng } - .01
+                val n = r.points.maxOf { it.lat } + .01; val e = r.points.maxOf { it.lng } + .01
+                var tries = 0
+                while (true) {
+                    try {
+                        val nodes = CameraNodes.forBox(s, w, n, e)
+                        _marks.value = withContext(Dispatchers.Default) { camerasOnRoute(r, own + nodes.map { Camera(it) }) }
+                        break
+                    } catch (ex: Exception) {
+                        if (ex is CancellationException) throw ex
+                        if (++tries >= 3) break
+                        delay(30_000)
+                    }
+                }
+            }
+        }
+    }
+}
+
 class CameraAlert(private val scope: CoroutineScope, private val learned: () -> List<Camera>, private val onFar: (Double) -> Unit, private val onNear: () -> Unit) {
     private var route: NavRoute? = null
     private var onRoute: List<RouteCamera> = emptyList()
-    private var area: DoubleArray? = null                  // a letöltött terület: dél, nyugat, észak, kelet
-    private var nodes: List<LatLng> = emptyList()
     private var job: Job? = null
     private var retryAt = 0L
     private val far = HashSet<LatLng>(); private val near = HashSet<LatLng>()
@@ -46,10 +88,7 @@ class CameraAlert(private val scope: CoroutineScope, private val learned: () -> 
             val own = BUILTIN_CAMERAS + learned()
             onRoute = withContext(Dispatchers.Default) { camerasOnRoute(r, own) }
             try {
-                val a = area
-                if (a == null || s < a[0] || w < a[1] || n > a[2] || e > a[3]) {
-                    nodes = fetchSpeedCameras(s, w, n, e); area = doubleArrayOf(s, w, n, e)
-                }
+                val nodes = CameraNodes.forBox(s, w, n, e)
                 val found = withContext(Dispatchers.Default) { camerasOnRoute(r, own + nodes.map { Camera(it) }) }
                 onRoute = found
             } catch (ex: Exception) {

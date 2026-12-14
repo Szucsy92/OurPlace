@@ -163,6 +163,7 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
     val plan by g.navigator.plan.collectAsState(); val navActive by g.navigator.active.collectAsState()
     val training by g.navigator.training.collectAsState(); val returnOffer by g.navigator.returnOffer.collectAsState()
     val speedLimit by g.navigator.speedLimit.collectAsState()
+    val routeCams by g.navigator.routeCameras.collectAsState()
     var plannerOpen by remember { mutableStateOf(false) }
     var plannerCompact by remember { mutableStateOf(false) }
     var pickNav by remember { mutableStateOf(false) }
@@ -359,7 +360,8 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
                         navActive?.progress?.snap?.seg?.let { it / 5 * 5 } ?: 0, navActive?.legStops ?: if (plannerOpen || pickNav) plan.stops else emptyList(),
                         remote.mapNotNull { p -> p.nav?.takeIf { p.online && p.sharing }?.let { p.color to it } }, navFitN, if (!plannerOpen) 0f else if (plannerCompact) .18f else .5f,
                         navActive?.let { a -> a.progress?.snap?.seg?.let { routeBearing(a.route, it) } }, train = training?.points ?: emptyList(),
-                        maneuverZoom = navActive?.let { a -> if (a.arrived) 0.0 else maneuverZoomWeight(a.route, a.progress, self.speed ?: 0.0) } ?: 0.0),
+                        maneuverZoom = navActive?.let { a -> if (a.arrived) 0.0 else maneuverZoomWeight(a.route, a.progress, self.speed ?: 0.0) } ?: 0.0,
+                        cams = if (navActive != null || plannerOpen || pickNav) routeCams else emptyList()),
                     onPickRoute = { g.navigator.selectRoute(it) },
                     onNavigateTo = { p ->
                         val last = p.points.lastOrNull()
