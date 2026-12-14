@@ -60,6 +60,7 @@ data class MapPerson(
     val id: String, val name: String, val avatar: String?, val color: String, val points: List<TrackPoint>, val isSelf: Boolean = false,
     val heading: Double? = null, val battery: Int? = null, val stoppedSince: Long? = null, val speed: Double? = null,
     val meeting: Boolean = false,   // „Találjanak el hozzám” be van kapcsolva nála
+    val navLine: List<LatLng> = emptyList(),   // navigációs útvonala: az előrejelzés ezen halad
 )
 class FollowReq(val id: String, val request: Int)
 /** Egyszeri odaugrás egy személyre (követés nélkül): ugyanaz a lágy kameramozgás, mint a követésnél, de utána nem követ. */
@@ -312,6 +313,7 @@ internal class MState(var lat: Double, var lng: Double, var key: String, var ani
     var pred = false; var settled = true
     var fixLat = Double.NaN; var fixLng = 0.0; var fixT = Long.MIN_VALUE; var fixAt = 0L
     var fixSpeed: Double? = null; var fixHeading: Double? = null
+    var navLine: List<LatLng> = emptyList()
     var sx by mutableFloatStateOf(HIDDEN)
     var sy by mutableFloatStateOf(HIDDEN)
     var rot by mutableFloatStateOf(Float.NaN)
@@ -505,6 +507,7 @@ fun LiveMap(
                 if (st.fixT != last.t) { st.fixLat = last.lat; st.fixLng = last.lng; st.fixT = last.t; st.fixAt = System.nanoTime() / 1_000_000 }
                 st.fixSpeed = if (p.stoppedSince != null) null else p.speed
                 st.fixHeading = headings[p.id]
+                st.navLine = p.navLine
                 st.animTo = null; st.animFrom = null
             }
         }
@@ -656,7 +659,7 @@ fun LiveMap(
             for (s in markers.values) {
                 if (s.pred && !s.fixLat.isNaN()) {
                     val ageMs = tNow - s.fixAt
-                    val tgt = predictPosition(LatLng(s.fixLat, s.fixLng), s.fixSpeed, s.fixHeading, ageMs)
+                    val tgt = predictPosition(LatLng(s.fixLat, s.fixLng), s.fixSpeed, s.fixHeading, ageMs, s.navLine)
                     val gap = distanceMeters(LatLng(s.lat, s.lng), tgt)
                     if (gap > PREDICT_SNAP_M) { s.lat = tgt.lat; s.lng = tgt.lng }
                     else { val k = 1 - Math.exp(-dt / PREDICT_EASE_MS); s.lat += (tgt.lat - s.lat) * k; s.lng += (tgt.lng - s.lng) * k }

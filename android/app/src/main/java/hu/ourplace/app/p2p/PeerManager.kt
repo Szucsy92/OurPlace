@@ -74,6 +74,9 @@ class PeerManager(
     private var lastLoc: LocationMessage? = null
     private var meetingOn = false
     private var navOut: PeerNav? = null
+    /** Az útvonal pontosan úgy, ahogy a fogadó dekódolja: a küldő ugyanezen jósol (DeadReckoning.kt). */
+    @Volatile var sharedLine: List<LatLng> = emptyList()
+        private set
     private var beats = 0
     private val nullTimers = mutableListOf<Runnable>()
     /** A gazda épp törölte a szobát: a kilépést kicsit késleltetjük, hogy az aláírt „close” üzenet még kimenjen a tagoknak. */
@@ -398,8 +401,10 @@ class PeerManager(
     /** Navigáció: a szobatársak látják az úticélt, az érkezést és az útvonalat (csak bekapcsolt megosztás mellett). null = vége. */
     fun sendNav(n: PeerNav?) {
         val was = navOut; navOut = n
+        if (n == null) sharedLine = emptyList()
         if (n == null && was == null) return
         if (n != null && lastLoc == null) return          // megosztás nélkül a társak nem látják
+        if (n != null) sharedLine = decodePolyline(encodePolyline(n.line, 5), 5)
         for ((t, j) in joined) sendToViewers(t, j, "nav", n?.toJson() ?: JSONObject.NULL)
     }
 

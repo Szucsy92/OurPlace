@@ -371,7 +371,7 @@ class SharingEngine(
         lastCalm = calm
         val ctxP = powerContext(); val isPrecise = precise(ctxP)
         // Élő módban mozgás közben előrejelzéses küldés (DeadReckoning.kt): a fogadó ugyanazt jósolja, mi csak eltérésnél (vagy 5 mp-enként) küldünk
-        val due = next.sharing && (if (isPrecise && !still) shouldSendLive(now, lastSent, lastLive, shown.lat, shown.lng, f.speed, headingState.angle)
+        val due = next.sharing && (if (isPrecise && !still) shouldSendLive(now, lastSent, lastLive, shown.lat, shown.lng, f.speed, headingState.angle, pm.sharedLine)
                                    else shouldPublishLocation(true, now, lastSent, publishEveryMs(isPrecise, visible, still)))
         if (due) {
             val m = LocationMessage(shown.lat, shown.lng, at, f.acc, f.speed, headingState.angle, next.battery?.toDouble(),

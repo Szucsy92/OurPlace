@@ -681,7 +681,7 @@ class Navigator(
         val rest = a.route.points.drop(seg)
         val remS = a.progress?.remainingS ?: a.route.timeS
         val remM = a.progress?.remainingM ?: a.route.lengthM
-        peers().sendNav(PeerNav(dest.name, dest.lat, dest.lng, System.currentTimeMillis() + (remS * 1000).toLong(), remM, simplifyLine(rest, 300), a.vehicle.key))
+        peers().sendNav(PeerNav(dest.name, dest.lat, dest.lng, System.currentTimeMillis() + (remS * 1000).toLong(), remM, peerLine(rest), a.vehicle.key))
     }
 
     // ───────── Félbehagyott navigáció folytatása ─────────

@@ -93,12 +93,23 @@ fun encodePolyline(pts: List<LatLng>, precision: Int = 5): String {
 }
 
 /** Egyszerűsítés a társaknak küldött vonalhoz (Douglas–Peucker, legfeljebb `max` pont). */
-fun simplifyLine(pts: List<LatLng>, max: Int): List<LatLng> {
+fun simplifyLine(pts: List<LatLng>, max: Int, startTol: Double = 5.0): List<LatLng> {
     if (pts.size <= max) return pts
-    var tol = 5.0; var out = pts
+    var tol = startTol; var out = pts
     while (out.size > max && tol < 5000) { out = dp(pts, tol); tol *= 1.6 }
     return out
 }
+/**
+ * A társaknak küldött útvonal: az első `nearM` méter részletes (a fogadó ezen jósol, a kanyarokat követve),
+ * a többi csak a rajzhoz elég. Összesen továbbra is legfeljebb kb. 300 pont.
+ */
+fun peerLine(pts: List<LatLng>, nearM: Double = 15_000.0): List<LatLng> {
+    var i = 0; var run = 0.0
+    while (i < pts.size - 1 && run < nearM) { run += distanceMeters(pts[i], pts[i + 1]); i++ }
+    val near = simplifyLine(pts.subList(0, i + 1), 230, 2.0)
+    return if (i >= pts.size - 1) near else near + simplifyLine(pts.subList(i, pts.size), 70).drop(1)
+}
+
 private fun dp(pts: List<LatLng>, tol: Double): List<LatLng> {
     val keep = BooleanArray(pts.size); keep[0] = true; keep[pts.size - 1] = true
     val stack = ArrayDeque<Pair<Int, Int>>(); stack.add(0 to pts.size - 1)

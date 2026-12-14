@@ -52,4 +52,13 @@ class DeadReckoningTest {
         val last = msg(0.0, 90.0)
         assertTrue(shouldSendLive(1000, 0, last, start.lat, start.lng, 5.0, 90.0))
     }
+    @Test fun followsNavigationLineThroughCorner() {
+        val kx = 111_320.0 * Math.cos(Math.toRadians(start.lat))
+        val corner = LatLng(start.lat, start.lng + 20.0 / kx)                              // 20 m keletre, ott északra fordul
+        val line = listOf(start, corner, LatLng(start.lat + 200.0 / 111_320.0, corner.lng))
+        val p = predictPosition(start, 20.0, 90.0, 2000, line)                             // 40 m: 20 kelet + 20 észak
+        assertEquals(corner.lng, p.lng, 1e-5); assertEquals(start.lat + 20.0 / 111_320.0, p.lat, 2e-5)
+        assertFalse(shouldSendLive(2000, 0, msg(20.0, 90.0), p.lat, p.lng, 20.0, 0.0, line))   // a kanyar az útvonalon: nem küld
+        assertTrue(shouldSendLive(2000, 0, msg(20.0, 90.0), p.lat, p.lng, 20.0, 0.0))          // útvonal nélkül küld
+    }
 }

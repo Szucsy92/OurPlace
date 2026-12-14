@@ -5,11 +5,13 @@
 //   • a fogadó ennek megfelelően mozgatja tovább a jelölőt két csomag között, és érkezéskor simán korrigál;
 //   • a küldő csak akkor küld újat, ha a valóság eltér ettől (hely, irány, sebesség), vagy legfeljebb 5 mp-enként.
 // Egyenes úton, állandó sebességnél így kb. 5 mp-enként elég egy csomag; kanyarban, fékezésnél azonnal jön.
+// Navigáció közben mindkét fél a megosztott útvonalon (PeerNav.line) jósol, így a kanyar sem igényel külön csomagot.
 // ══════════════════════════════════════════════════════════════════════════════
 
 package hu.ourplace.app.domain
 
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
@@ -24,17 +26,53 @@ const val PREDICT_EASE_MS = 200.0
 /** Ennyinél nagyobb eltérésnél a jelölő nem csúszik, hanem odaugrik (hosszú kimaradás után). */
 const val PREDICT_SNAP_M = 150.0
 
-const val LIVE_SEND_MIN_MS = 1000L
+const val LIVE_SEND_MIN_MS = 800L          // 1 mp-es GPS mellett a kis időzítési ingadozás se hagyjon ki fixet
 const val LIVE_SEND_MAX_MS = 5000L
 const val LIVE_POS_ERR_M = 5.0
 const val LIVE_HEADING_ERR_DEG = 15.0
+/** Szabad vezetésnél (TURN_MIN_SPEED_MS felett) érzékenyebb küszöbök, hogy a kanyart ne vágja le. */
+const val LIVE_TURN_POS_ERR_M = 3.0
+const val LIVE_TURN_HEADING_ERR_DEG = 7.0
+const val TURN_MIN_SPEED_MS = 3.0            // ez alatt a GPS-irány zajos
+/** Útvonal-követő előrejelzés: ennyin belül, legfeljebb ennyi irányeltéréssel tekintjük az útvonalon haladónak. */
+private const val LINE_OFF_M = 25.0
+private const val LINE_HEADING_DEG = 60.0
 const val LIVE_SPEED_ERR = 0.2
 
+/**
+ * Előrejelzés a navigációs útvonalon: a `from` pont vetületétől `dist` méterrel előre, a kanyarokat követve
+ * (a GPS oldaleltérése megmarad). null, ha a pont nincs az útvonalon vagy nem arra halad.
+ */
+private fun alongLine(line: List<LatLng>, from: LatLng, heading: Double, dist: Double): LatLng? {
+    var best = -1; var bestOff = LINE_OFF_M; var bestT = 0.0
+    val kx = 111_320.0 * max(0.01, cos(Math.toRadians(from.lat)))
+    for (i in 0 until line.size - 1) {
+        val (off, t) = segDist(from, line[i], line[i + 1])
+        if (off > bestOff) continue
+        val bearing = Math.toDegrees(atan2((line[i + 1].lng - line[i].lng) * kx, (line[i + 1].lat - line[i].lat) * 111_320.0))
+        if (headingDiff(bearing, heading) > LINE_HEADING_DEG) continue
+        best = i; bestOff = off; bestT = t
+    }
+    if (best < 0) return null
+    fun at(i: Int, t: Double) = LatLng(line[i].lat + (line[i + 1].lat - line[i].lat) * t, line[i].lng + (line[i + 1].lng - line[i].lng) * t)
+    val start = at(best, bestT)
+    var i = best; var t = bestT; var left = dist
+    while (true) {
+        val len = distanceMeters(line[i], line[i + 1])
+        val rest = len * (1 - t)
+        if (left <= rest || i == line.size - 2) { t = if (len > 0) min(1.0, t + left / len) else 1.0; break }
+        left -= rest; i++; t = 0.0
+    }
+    val end = at(i, t)
+    return LatLng(from.lat + end.lat - start.lat, from.lng + end.lng - start.lng)
+}
+
 /** A `from` helyről `speedMs` sebességgel, `headingDeg` irányban (északtól, órajárás szerint) `ageMs` idő alatt elért hely. */
-fun predictPosition(from: LatLng, speedMs: Double?, headingDeg: Double?, ageMs: Long): LatLng {
+fun predictPosition(from: LatLng, speedMs: Double?, headingDeg: Double?, ageMs: Long, line: List<LatLng> = emptyList()): LatLng {
     if (speedMs == null || headingDeg == null || !speedMs.isFinite() || !headingDeg.isFinite() ||
         speedMs < PREDICT_MIN_SPEED_MS || ageMs <= 0) return from
     val dist = speedMs * min(ageMs, PREDICT_MAX_AGE_MS) / 1000.0
+    alongLine(line, from, headingDeg, dist)?.let { return it }
     val br = Math.toRadians(headingDeg)
     val dLat = dist * cos(br) / 111_320.0
     val dLng = dist * sin(br) / (111_320.0 * max(0.01, cos(Math.toRadians(from.lat))))
@@ -43,19 +81,25 @@ fun predictPosition(from: LatLng, speedMs: Double?, headingDeg: Double?, ageMs: 
 
 /**
  * Élő módban (pontos, mozgás közben) kell-e most helyzetet küldeni? Az utolsó elküldött üzenetből a fogadó ugyanazt jósolja, mint mi;
- * küldünk, ha a valóság 5 m-nél jobban eltér, az irány 15°-nál többet fordult, a sebesség 20%-nál (min. 1 m/s) többet változott,
- * vagy 5 mp óta nem küldtünk. Gyakrabban, mint 1 mp-enként soha.
+ * küldünk, ha a valóság 3–5 m-nél jobban eltér, az irány (útvonalon kívül) 7–15°-nál többet fordult, a sebesség 20%-nál (min. 1 m/s) többet változott,
+ * vagy 5 mp óta nem küldtünk. Gyakrabban, mint 0,8 mp-enként soha.
  */
-fun shouldSendLive(now: Long, lastSentAt: Long, last: LocationMessage?, lat: Double, lng: Double, speed: Double?, heading: Double?): Boolean {
+fun shouldSendLive(now: Long, lastSentAt: Long, last: LocationMessage?, lat: Double, lng: Double, speed: Double?, heading: Double?,
+                   line: List<LatLng> = emptyList()): Boolean {
     if (last == null) return true
     val since = now - lastSentAt
     if (since >= LIVE_SEND_MAX_MS) return true
     if (since < LIVE_SEND_MIN_MS) return false
-    val predicted = predictPosition(LatLng(last.lat, last.lng), last.speed, last.heading, since)
-    if (distanceMeters(predicted, LatLng(lat, lng)) > LIVE_POS_ERR_M) return true
+    val from = LatLng(last.lat, last.lng)
+    // Útvonalon haladva a fogadó a kanyart is követi: csak a helyeltérés számít, az irányváltás önmagában nem
+    val onLine = last.speed != null && last.heading != null && last.speed >= PREDICT_MIN_SPEED_MS &&
+        alongLine(line, from, last.heading, 0.0) != null
+    val turning = !onLine && (last.speed ?: 0.0) >= TURN_MIN_SPEED_MS
+    val predicted = predictPosition(from, last.speed, last.heading, since, line)
+    if (distanceMeters(predicted, LatLng(lat, lng)) > (if (turning) LIVE_TURN_POS_ERR_M else LIVE_POS_ERR_M)) return true
     val v0 = last.speed ?: 0.0; val v1 = speed ?: 0.0
     if (abs(v1 - v0) > max(1.0, LIVE_SPEED_ERR * v0)) return true
-    if (v0 >= PREDICT_MIN_SPEED_MS && v1 >= PREDICT_MIN_SPEED_MS && last.heading != null && heading != null &&
-        headingDiff(heading, last.heading) > LIVE_HEADING_ERR_DEG) return true
+    if (!onLine && v0 >= PREDICT_MIN_SPEED_MS && v1 >= PREDICT_MIN_SPEED_MS && last.heading != null && heading != null &&
+        headingDiff(heading, last.heading) > (if (turning) LIVE_TURN_HEADING_ERR_DEG else LIVE_HEADING_ERR_DEG)) return true
     return false
 }

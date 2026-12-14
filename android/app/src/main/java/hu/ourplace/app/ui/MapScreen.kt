@@ -220,7 +220,8 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
     val mapPeople = remember(profile, selfTrack, remote, self.heading, self.battery, self.speed, selfColor, self.stoppedSince, meeting) {
         buildList {
             if (profile != null && selfTrack.isNotEmpty()) add(MapPerson(SELF, profile!!.name, profile!!.avatar, selfColor, selfTrack, true, self.heading, self.battery, self.stoppedSince, self.speed, meeting))
-            for (p in remote) if (p.sharing && p.points.isNotEmpty()) add(MapPerson(p.deviceId, p.name, p.avatar, p.color, p.points, false, p.heading, p.battery?.toInt(), p.stoppedSince, p.speed, p.meeting && p.online))
+            for (p in remote) if (p.sharing && p.points.isNotEmpty()) add(MapPerson(p.deviceId, p.name, p.avatar, p.color, p.points, false, p.heading, p.battery?.toInt(), p.stoppedSince, p.speed, p.meeting && p.online,
+                p.nav?.takeIf { p.online }?.line ?: emptyList()))
         }
     }
     fun hasPosition(id: String) = mapPeople.any { it.id == id }
