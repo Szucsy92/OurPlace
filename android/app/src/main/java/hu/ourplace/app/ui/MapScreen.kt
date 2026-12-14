@@ -227,8 +227,8 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
                 val l = pts.last()
                 if (home != null && p.online && p.stoppedSince != null && hu.ourplace.app.domain.distanceMeters(LatLng(l.lat, l.lng), home) <= 15.0)
                     pts.dropLast(1) + l.copy(lat = home.lat, lng = home.lng) else pts
-            }, false, p.heading, p.battery?.toInt(), p.stoppedSince, p.speed, p.meeting && p.online, online = p.online, place = p.place,
-                p.nav?.takeIf { p.online }?.line ?: emptyList(), p.measurementAt))
+            }, false, p.heading, p.battery?.toInt(), p.stoppedSince, p.speed, p.meeting && p.online, 
+                p.nav?.takeIf { p.online }?.line ?: emptyList(), p.measurementAt, online = p.online, place = p.place))
         }
     }
     fun hasPosition(id: String) = mapPeople.any { it.id == id }
