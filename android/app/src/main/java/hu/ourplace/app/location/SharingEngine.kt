@@ -350,7 +350,8 @@ class SharingEngine(
         }
         headingState = hybridHeading(headingState, f.speed, f.bearing, compass)
         if (headingState.source == HeadingSource.GPS && headingState.angle != null) liveHeading = headingState.angle
-        transportState = updateTransport(transportState, f.speed, now, _state.value.manualTransport)
+        transportState = updateTransport(transportState, f.speed, now, _state.value.manualTransport,
+            walking = if (sensors.hasStepDetector) sensors.steps.active(now) else null)
         anchorForWake = f.anchor
         // Horgony mentése: csak legalább 1 perce tartó állás után, és ha változott (vagy 5 percenként)
         val an = f.anchor

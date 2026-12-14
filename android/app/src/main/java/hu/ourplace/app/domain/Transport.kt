@@ -1,7 +1,7 @@
 // ══════════════════════════════════════════════════════════════════════════════
 // Transport.kt — Közlekedési mód becslése
 //
-// Gyalog / bicikli / autó a sebességből, hiszterézissel (az autós szakasz megálláskor sem vált biciklire).
+// Gyalog / bicikli / autó a sebességből, hiszterézissel (az autós mód megállás és araszolás után is megmarad).
 //
 // Részei:
 //   • TransportMode / TransportState
@@ -14,24 +14,30 @@ enum class TransportMode(val wire: String) {
     WALK("walk"), BIKE("bike"), CAR("car");
     companion object { fun fromWire(v: Any?): TransportMode? = values().firstOrNull { it.wire == v } }
 }
-// carAt: az utolsó autós mozgás ideje (az autós szakasz ebből láncolódik, lásd updateTransport)
-data class TransportState(val mode: TransportMode, val candidate: TransportMode?, val candidateAt: Long, val carAt: Long = 0)
-const val CAR_STICKY_MS = 2 * 60 * 1000L   // autós sebességről ennyi megállással / lassulással sem váltunk biciklire
+data class TransportState(val mode: TransportMode, val candidate: TransportMode?, val candidateAt: Long)
 const val TRANSPORT_HOLD_MS = 7000L
+/** Autóból gyalogosra csak tartós gyalogtempó vált: ennyi sebesség alatt, ennyi ideig. */
+private const val CAR_EXIT_KMH = 8.0
+private const val CAR_EXIT_HOLD_MS = 15_000L
+private const val CAR_EXIT_NO_SENSOR_MS = 60_000L   // lépésérzékelő nélkül hosszabb türelem
 
-/** speed: m/s. Becslés, nem járműazonosítás. */
-fun updateTransport(previous: TransportState, speed: Double?, now: Long, manual: TransportMode? = null): TransportState {
+/**
+ * speed: m/s. Becslés, nem járműazonosítás. `walking`: a lépésérzékelő szerint épp lépkedünk-e (null = nincs érzékelő).
+ * Az autós mód megmarad megállás és lassú haladás után is; csak kiszállás (gyalogtempó, lépésekkel) váltja le, biciklire soha.
+ */
+fun updateTransport(previous: TransportState, speed: Double?, now: Long, manual: TransportMode? = null, walking: Boolean? = null): TransportState {
     if (manual != null) return TransportState(manual, null, now)
     if (speed == null || !speed.isFinite() || speed < 0.8) return previous.copy(candidate = null, candidateAt = now)
     val kmh = speed * 3.6
-    // Az autós szakasz láncolódik: ≥ 28 km/h, vagy autó módban ≥ 14 km/h, ha az előző autós mozgás óta nem telt el CAR_STICKY_MS (a megállás nem szakítja meg)
-    val carChain = kmh >= 28 || (previous.mode == TransportMode.CAR && kmh >= 14 && now - previous.carAt <= CAR_STICKY_MS)
-    val p = if (carChain) previous.copy(carAt = now) else previous
-    var target = if (kmh >= 28) TransportMode.CAR else if (kmh >= 14) TransportMode.BIKE else TransportMode.WALK
-    // Autóból (lassuló / induló forgalomban) nem lesz bicikli; gyalog viszont igen (kiszállás)
-    if (target == TransportMode.BIKE && p.mode == TransportMode.CAR && now - p.carAt <= CAR_STICKY_MS) target = TransportMode.CAR
-    if (target == p.mode) return p.copy(candidate = null, candidateAt = now)
-    if (target != p.candidate) return p.copy(candidate = target, candidateAt = now)
-    if (now - p.candidateAt >= TRANSPORT_HOLD_MS) return TransportState(target, null, now, p.carAt)
-    return p
+    val car = previous.mode == TransportMode.CAR
+    val target = when {
+        kmh >= 28 -> TransportMode.CAR
+        car -> if (kmh < CAR_EXIT_KMH && walking != false) TransportMode.WALK else TransportMode.CAR
+        kmh >= 14 -> TransportMode.BIKE
+        else -> TransportMode.WALK
+    }
+    if (target == previous.mode) return previous.copy(candidate = null, candidateAt = now)
+    if (target != previous.candidate) return previous.copy(candidate = target, candidateAt = now)
+    val hold = if (!car) TRANSPORT_HOLD_MS else if (walking == null) CAR_EXIT_NO_SENSOR_MS else CAR_EXIT_HOLD_MS
+    return if (now - previous.candidateAt >= hold) TransportState(target, null, now) else previous
 }
