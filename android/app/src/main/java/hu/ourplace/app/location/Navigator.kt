@@ -199,6 +199,12 @@ class Navigator(
             if (prefs.value.navVoice) { playPlop(scope); scope.launch { delay(400); say("Sebességmérés.") } }
         })
 
+    private val rails = RailAlert(scope) {
+        engine.logNote("Vasúti átjáró: közeli jelzés (≤ 200 m)")
+        cues.tryEmit(NavCue("circle-alert", "Vasúti átjáró következik"))
+        if (prefs.value.navVoice) { playPlop(scope); scope.launch { delay(400); say("Vasúti átjáró következik.") } }
+    }
+
     // ───────── Kedvenc helyek, parkoló, előzmények ─────────
     private val _favs = MutableStateFlow(store.loadFavorites())
     val favorites: StateFlow<List<Favorite>> = _favs.asStateFlow()
@@ -440,7 +446,7 @@ class Navigator(
         hint = null; speechFor = -1; spoken.clear(); preset = -1; lastRoadSaid = null; offSince = 0; lastReroute = 0; lastPeerSend = 0; lastNotifKey = ""
         paceActual = 0.0; paceSim = 0.0; lastRaw = null; lastRawRoute = null
         resetOffer()
-        cameras.reset()
+        cameras.reset(); rails.reset()
         resetLimit()
         engine.setNavigating(true)
         if (prefs.value.navVoice) voice.warm()
@@ -492,7 +498,7 @@ class Navigator(
             if (snap.off > 150) return
         } else offSince = 0
         val pr = calibrate(r, progressOn(r, snap), now)
-        if (snap.off <= limit && (a.vehicle == Vehicle.CAR || a.vehicle == Vehicle.TRUCK)) cameras.update(r, snap.along)
+        if (snap.off <= limit && (a.vehicle == Vehicle.CAR || a.vehicle == Vehicle.TRUCK)) { cameras.update(r, snap.along); rails.update(r, snap.along) }
         if (snap.off <= limit) maybeOfferMotorway(a, p, now)
         // ── Megérkezés megállóhoz / úticélhoz ──
         // A még hátralévő megállók az útvonal utolsó szakaszai: az aktuális szakasz indexe ebből adódik

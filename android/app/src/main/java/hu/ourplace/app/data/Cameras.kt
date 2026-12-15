@@ -11,8 +11,15 @@ import java.net.URLEncoder
 import java.util.Locale
 
 /** A téglalapba eső mérők (highway=speed_camera). Hiba esetén kivételt dob. */
-suspend fun fetchSpeedCameras(south: Double, west: Double, north: Double, east: Double): List<LatLng> = withContext(Dispatchers.IO) {
-    val ql = String.format(Locale.US, "[out:json][timeout:20];node[\"highway\"=\"speed_camera\"](%.4f,%.4f,%.4f,%.4f);out;", south, west, north, east)
+suspend fun fetchSpeedCameras(south: Double, west: Double, north: Double, east: Double): List<LatLng> =
+    fetchOsmNodes("\"highway\"=\"speed_camera\"", south, west, north, east)
+
+/** A téglalapba eső szintbeli vasúti átjárók (railway=level_crossing). Hiba esetén kivételt dob. */
+suspend fun fetchRailCrossings(south: Double, west: Double, north: Double, east: Double): List<LatLng> =
+    fetchOsmNodes("\"railway\"=\"level_crossing\"", south, west, north, east)
+
+private suspend fun fetchOsmNodes(tag: String, south: Double, west: Double, north: Double, east: Double): List<LatLng> = withContext(Dispatchers.IO) {
+    val ql = String.format(Locale.US, "[out:json][timeout:20];node[%s](%.4f,%.4f,%.4f,%.4f);out;", tag, south, west, north, east)
     var last: Exception = java.io.IOException("Overpass")
     for (server in OVERPASS) {
         try {
