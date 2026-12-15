@@ -159,6 +159,12 @@ class SharingEngine(
     private val _deepSleep = MutableStateFlow(false)
     /** Igaz: a CPU elengedhető, a P2P-kapcsolat ilyenkor megszakadhat; mozgásra vagy 5 percenkénti ébresztéskor áll helyre. */
     val deepSleep: StateFlow<Boolean> = _deepSleep.asStateFlow()
+    private val _awake = MutableStateFlow(false)
+    /**
+     * Igaz: a szolgáltatás tartsa ébren a CPU-t (pontos mód: látható app, navigáció vagy néző). Hamis: a CPU alhat – a helyzet-
+     * frissítés, a bejövő jelzés és a mozgásérzékelő ébreszti, a relékapcsolatot 4 percenkénti ébresztő tartja frissen.
+     */
+    val awake: StateFlow<Boolean> = _awake.asStateFlow()
     // ───────── Energia-napló (PowerStats.kt) ─────────
     private val powerStats = PowerStats()
     private var powerDay = ""; private var powerSavedAt = 0L
@@ -199,6 +205,8 @@ class SharingEngine(
         sensors.setLowPower(!p)
         env.economy = !p
         peers().economy = c.sharing && !p
+        peers().relaxed = !p
+        _awake.value = p
     }
     /** A kívánt GPS-ütem most, fix nélkül (láthatóság, megosztás, néző, navigáció változásakor). */
     private fun desiredNow(): Long {
@@ -281,7 +289,9 @@ class SharingEngine(
             // Az őrkutya (újrafeliratkozás, gyors fix) navigáció közben háttérben is fut
             launch { holdWhileStill() }
             if (interval == PAUSED_GPS_MS) return@launch          // takarékos állás: GPS ki, a mozgásérzékelők ébresztenek
-            location.fixes(interval) { visible || navigating }.catch { e -> _state.update { s -> s.copy(error = if (e is SecurityException) "denied" else "error") } }
+            // Takarékos módban (senki sem néz) a pontok kötegelve jönnek: a CPU a köteg között alhat
+            val batch = if (interval >= ECO_GPS_MS && !precise(powerContext())) ECO_BATCH_MS else 0L
+            location.fixes(interval, batch) { visible || navigating }.catch { e -> _state.update { s -> s.copy(error = if (e is SecurityException) "denied" else "error") } }
                 .collect { onFix(it) }
         }
     }

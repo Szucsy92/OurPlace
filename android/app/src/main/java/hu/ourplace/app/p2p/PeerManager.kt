@@ -91,6 +91,11 @@ class PeerManager(
     val watched: StateFlow<Boolean> = _watched.asStateFlow()
     /** Takarékos módban a szívverés ritkábban küldi újra a helyzetet (a mobilrádió ne ébredjen 5 mp-enként). */
     @Volatile var economy = false
+    /** Háttér (senki sem néz, nincs navigáció): ritkuló jelentkezés a reléken, a CPU alhat (WebRtcTransport). */
+    var relaxed = false
+        set(v) { if (field != v) { field = v; transport.setRelaxed(v) } }
+    /** Ébresztőből (a szolgáltatás 4 percenként hívja, ha a CPU alhat): relékapcsolatok frissítése, jelentkezés. */
+    fun keepAlive() = transport.keepAlive()
 
     /** Az app előtérbe került / háttérbe ment: a társak ebből tudják, hogy érdemes-e valós időben küldeniük. */
     fun setWatching(on: Boolean) {
@@ -258,9 +263,11 @@ class PeerManager(
                 val known = peerDevice[peerId] == h.deviceId
                 peerDevice[peerId] = h.deviceId
                 updateRoster { upsertMember(it, token, h.deviceId, h.name, System.currentTimeMillis(), deviceId) }
-                if (_state.value.roster[token]?.any { it.deviceId == h.deviceId } == true) updateAvatars { setAvatar(it, h.deviceId, h.avatar) }
+                // Reléken átjött hello: a profilkép a méretkorlát miatt nem fért bele – a korábbi marad
+                val noAvatar = (data as? JSONObject)?.optBoolean("noav") == true
+                if (!noAvatar && _state.value.roster[token]?.any { it.deviceId == h.deviceId } == true) updateAvatars { setAvatar(it, h.deviceId, h.avatar) }
                 roomDevices.getOrPut(token) { mutableSetOf() }.add(h.deviceId)
-                _state.update { s -> val p = s.people[h.deviceId] ?: RemotePerson(h.deviceId); s.copy(people = s.people + (h.deviceId to p.copy(name = h.name, avatar = h.avatar, online = true))) }
+                _state.update { s -> val p = s.people[h.deviceId] ?: RemotePerson(h.deviceId); s.copy(people = s.people + (h.deviceId to p.copy(name = h.name, avatar = if (noAvatar) p.avatar ?: s.avatars[h.deviceId] else h.avatar, online = true))) }
                 refreshCounts()
                 if (h.want) hello?.let { j.room.send("hello", it.toJson(), listOf(peerId)) }
                 if (!known) introduce(j, peerId)

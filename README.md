@@ -20,6 +20,7 @@ Saját protokoll, Android és iOS egymással azonos (a régi Capacitor/trystero 
 - jelzés: nyilvános **Nostr-relék** (`wss://relay.damus.io`, `nos.lol`, `relay.primal.net` – `-PnostrRelays=…`-szal cserélhető), ephemeral esemény `kind 29333`, címke `["x", topicHash]`, BIP‑340 aláírással;
 - `topicHash = SHA‑256("ourplace/v1/topic/" + token)`, titkosítás: AES‑256‑GCM, kulcs `SHA‑256("ourplace/v1/key/" + token)`, tartalom `base64url(nonce‖ct‖tag)` – a relék csak ezt látják;
 - kapcsolat: WebRTC adatcsatorna (`"pp"`), STUN Cloudflare/Nextcloud (nem Google), opcionális TURN (`-PturnUrls=…` Androidon, `Info.plist` `TURN_*` iOS-en); a kisebb azonosítójú fél ajánlatot tesz;
+- **tartalék út (Android)**: ha 20 mp alatt nem jön létre közvetlen kapcsolat (pl. mobilneten, szolgáltatói NAT mögött), az üzenetek a reléken mennek át (`t: "msg"`, ugyanazzal a szobakulccsal titkosítva): helyzet legfeljebb 10 mp-enként, ismétlődő jelzések 15 mp-enként, a profilkép a méretkorlát miatt nem; a közvetlen kapcsolatot 2 percenként újrapróbálja;
 - üzenetek: `{"a":"hello|loc|ctrl|ask|meet","d":…}`, a beérkező adatot a `PeerMessages.kt` / `Messages.swift` validálja;
 - helyzet csak azonosított (hello-t küldött), nem kizárt társnak megy; kizáráskor a kapcsolat bomlik.
 
@@ -67,11 +68,13 @@ Beállítások → Fejlesztői (OpenStreetMap). A saját OSM-fiókkal (OAuth2 + 
 | Helyzet | GPS | Küldés | Érzékelők |
 |---|---|---|---|
 | **Pontos** – az app látható, VAGY navigáció fut, VAGY megosztás közben egy társ épp nézi (az ő appja előtérben van) | 1 mp (tartósan állva, nézőnél 3 mp) | 1–2 mp (állva 4 mp) | teljes (iránytű, gyorsulásmérő 50 Hz) |
-| **Takarékos, mozgásban** – háttér, megosztás, senki sem néz | 10 mp | 10 mp | iránytű ki, gyorsulásmérő ~16 Hz, Wi-Fi/BT-felmérés 2 percenként |
+| **Takarékos, mozgásban** – háttér, megosztás, senki sem néz | 10 mp (25 mp-es kötegekben) | 10 mp | iránytű ki, gyorsulásmérő ~16 Hz, Wi-Fi/BT-felmérés 2 percenként |
 | **Takarékos, áll** – 1 perce áll, a telefon fizikailag sem mozdul | **kikapcsolva** | percenként „itt vagyok” | lépés, járás, jelentős mozgás, cella-/Wi-Fi-váltás ébreszt |
 | Nincs megosztás, nincs navigáció, háttér | nincs helymeghatározás | – | – |
 
 A „nézem” jelzés (`watch`) P2P-üzenet: az előtérben lévő app 5 mp-enként küldi a szobáiba, háttérbe lépéskor `false`-t; a megosztó 20 mp-ig tekinti nézőnek a társat. Így ha valaki megnyitja az appot, nálad azonnal valós idejű lesz a helyzet és a navigáció; ha bezárja, visszaáll a takarékos mód. Navigáció és zsebmód mindig pontos.
+
+**A CPU csak pontos módban marad ébren** (látható app, navigáció, néző). Takarékos módban a szolgáltatás nem tartja ébren: a helyzetfrissítés (a műholdas pontok 25 mp-es kötegekben jönnek), a bejövő jelzés a relén és a mozgásérzékelő ébreszti, ilyenkor pár másodpercre ébren marad a feldolgozásig. Egy 4 percenkénti ébresztő frissíti a relékapcsolatokat, hogy egy néző megjelenése alvás közben is eljusson. Háttérben a „hi” jelentkezés ritkul (4 → 8 → 16 → 32 → 60 mp), előtérben marad 4 mp. Relénként egyetlen kapcsolat él az összes szobára.
 
 **Mélyalvás álló helyzetben** (Beállítások, alapból ki): ha 10 perce szünetel a GPS (állsz, senki sem néz, nincs navigáció), a szolgáltatás elengedi a wakelockot, és a telefon teljesen elalszik; a P2P-kapcsolat ilyenkor megszakadhat. 5 percenként `AlarmManager`-ébresztés (Doze alatt az Android 9–15 percre is széthúzhatja): kb. 25 mp ébrenlét, újracsatlakozás, „itt vagyok”, és ha valaki néz, vissza pontos módba. Mozdulatra, lépésre, cellaváltásra azonnal ébred. **30% alatt, töltés nélkül** kikapcsolt kapcsolóval is működik.
 | **Helyszolgáltató** | Fused (GPS + Wi-Fi + cella); **Google Play szolgáltatások nélkül** a platform GPS/hálózati szolgáltatójára vált; szimulált fixek eldobása; Doppler nélküli 0 sebesség = ismeretlen; forrásonkénti időbélyeg; 10 mp-es fix-hiánynál újrapróbálkozás | helyengedély |

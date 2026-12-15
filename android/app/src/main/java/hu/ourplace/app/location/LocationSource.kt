@@ -58,7 +58,11 @@ class LocationSource(context: Context) {
     }
 
     @SuppressLint("MissingPermission")
-    fun fixes(intervalMs: Long, isVisible: () -> Boolean = { true }): Flow<RawFix> = callbackFlow {
+    /** @param maxDelayMs >0: a pontok kötegelve is érkezhetnek (a lapka gyűjti, a CPU közben alhat) */
+    fun fixes(intervalMs: Long, maxDelayMs: Long = 0L, isVisible: () -> Boolean = { true }): Flow<RawFix> = callbackFlow {
+        // Ritka (takarékos) mérésnél a feldolgozásig (szűrés, küldés) ébren tartjuk a CPU-t: a szolgáltatás ilyenkor nem tartja
+        val brief = if (intervalMs >= 5000L) (app.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager)
+            .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "OurPlace:fix").apply { setReferenceCounted(false) } else null
         var latestGpsAt = 0L; var latestNetAt = 0L; var latestAt = 0L
         fun report(l: Location, src: String) {
             if (l.isSimulated() || !l.latitude.isFinite() || !l.longitude.isFinite() || Math.abs(l.latitude) > 90 || Math.abs(l.longitude) > 180) return
@@ -67,6 +71,7 @@ class LocationSource(context: Context) {
             if (src == "network") { if (at < latestNetAt || at < latestGpsAt) return; latestNetAt = at }
             else { if (at < latestGpsAt) return; latestGpsAt = at }
             latestAt = maxOf(latestAt, at)
+            brief?.acquire(3000)
             trySend(l.toFix(src))
         }
 
@@ -74,7 +79,8 @@ class LocationSource(context: Context) {
         if (hasPlayServices) {
             val req = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, intervalMs)
                 .setMinUpdateIntervalMillis(intervalMs / 2).setMinUpdateDistanceMeters(0f)
-                .setGranularity(Granularity.GRANULARITY_FINE).setWaitForAccurateLocation(false).build()
+                .setGranularity(Granularity.GRANULARITY_FINE).setWaitForAccurateLocation(false)
+                .apply { if (maxDelayMs > intervalMs) setMaxUpdateDelayMillis(maxDelayMs) }.build()
             val cb = object : LocationCallback() {
                 override fun onLocationResult(r: LocationResult) { for (l in r.locations) report(l, "gps") }
             }
@@ -117,6 +123,6 @@ class LocationSource(context: Context) {
             }
             cleanup = { lm.removeUpdates(gps); lm.removeUpdates(net) }
         }
-        awaitClose { cleanup() }
+        awaitClose { cleanup(); runCatching { if (brief?.isHeld == true) brief.release() } }
     }
 }

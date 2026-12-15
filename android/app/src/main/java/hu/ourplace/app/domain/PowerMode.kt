@@ -25,6 +25,13 @@ const val ECO_GPS_MS = 10_000L
 const val PAUSED_GPS_MS = Long.MAX_VALUE
 const val CALM_AFTER_MS = 60_000L
 const val MOVING_SPEED = 0.55
+/**
+ * Takarékos módban (senki sem néz) a műholdas pontok kötegelve érkeznek: a GPS-lapka gyűjti őket, a CPU közben alhat.
+ * 25 mp: így a köteg legrégebbi pontja is 30 mp-en belüli (a régebbit a szűrő eldobná).
+ */
+const val ECO_BATCH_MS = 25_000L
+/** A CPU alhat (nem pontos módban): ilyen időközönként egy rövid ébresztés frissíti a relékapcsolatokat. */
+const val KEEPALIVE_MS = 4 * 60_000L
 /** Ennyi ideig számít „nézőnek” a társ az utolsó jelzése után. */
 const val WATCH_TTL_MS = 20_000L
 

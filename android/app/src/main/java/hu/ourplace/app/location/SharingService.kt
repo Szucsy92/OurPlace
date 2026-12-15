@@ -23,6 +23,7 @@ import android.os.SystemClock
 import hu.ourplace.app.domain.DEEP_SLEEP_PULSE_AWAKE_MS
 import hu.ourplace.app.domain.DEEP_SLEEP_CHECK_MS
 import hu.ourplace.app.domain.deepSleepPulseMs
+import hu.ourplace.app.domain.KEEPALIVE_MS
 import kotlinx.coroutines.*
 import androidx.core.app.NotificationCompat
 import hu.ourplace.app.OurPlaceApp
@@ -51,15 +52,30 @@ class SharingService : Service() {
         am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + deepSleepPulseMs(graph.peers.sinceViewerMs()), pulseIntent())
     }
     private fun cancelPulse() { (getSystemService(ALARM_SERVICE) as AlarmManager).cancel(pulseIntent()) }
-    /** A motor mélyalvás-jelzése: igaz → a CPU elengedhető (+ ébresztő); hamis → vissza a wakelock és újracsatlakozás. */
+    // Takarékos mód (senki sem néz, nincs navigáció): a CPU alhat; 4 percenként rövid ébresztés frissíti a relékapcsolatokat,
+    // hogy egy néző megjelenése (a „hi” a relén) alvás közben is eljusson hozzánk.
+    private fun keepAliveIntent() = PendingIntent.getService(this, 4, Intent(this, SharingService::class.java).setAction(ACTION_KEEPALIVE),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    private fun scheduleKeepAlive() {
+        (getSystemService(ALARM_SERVICE) as AlarmManager).setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + KEEPALIVE_MS, keepAliveIntent())
+    }
+    private fun cancelKeepAlive() { (getSystemService(ALARM_SERVICE) as AlarmManager).cancel(keepAliveIntent()) }
+    /**
+     * A CPU ébren tartása csak pontos módban (látható app, navigáció, néző). Takarékos módban elengedjük (a helyzetfrissítés,
+     * a bejövő jelzés és a mozgásérzékelő ébreszt + 4 perces ébresztő); mélyalvásban a ritkább ellenőrző ébresztés fut.
+     */
     private fun watchSleep(graph: hu.ourplace.app.AppGraph) {
         if (sleepWatch != null) return
         sleepWatch = scope.launch {
-            var was = false
-            graph.engine.deepSleep.collect { sleep ->
-                if (sleep) { schedulePulse(graph); letGo() }
-                else { cancelPulse(); hold(); if (was) graph.peers.wake() }
-                was = sleep
+            var wasSleeping = false
+            kotlinx.coroutines.flow.combine(graph.engine.deepSleep, graph.engine.awake) { s, a -> s to a }.collect { (sleep, awake) ->
+                when {
+                    sleep -> { cancelKeepAlive(); schedulePulse(graph); letGo() }
+                    awake -> { cancelPulse(); cancelKeepAlive(); hold() }
+                    else -> { cancelPulse(); letGo(); scheduleKeepAlive() }
+                }
+                if (wasSleeping && !sleep) graph.peers.wake()
+                wasSleeping = sleep
             }
         }
     }
@@ -91,16 +107,24 @@ class SharingService : Service() {
             }
             return START_STICKY
         }
-        if (!graph.engine.deepSleep.value) hold()
+        if (intent?.action == ACTION_KEEPALIVE) {
+            if (!graph.engine.deepSleep.value && !graph.engine.awake.value) {
+                pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "OurPlace:keepalive").apply { setReferenceCounted(false) }.acquire(8_000)
+                graph.peers.keepAlive()
+                scheduleKeepAlive()
+            }
+            return START_STICKY
+        }
+        if (!graph.engine.deepSleep.value && graph.engine.awake.value) hold()
         watchSleep(graph)
         graph.engine.setPermissionGranted(true)
         return START_STICKY
     }
 
-    override fun onDestroy() { cancelPulse(); scope.cancel(); letGo(); wake = null; super.onDestroy() }
+    override fun onDestroy() { cancelPulse(); cancelKeepAlive(); scope.cancel(); letGo(); wake = null; super.onDestroy() }
 
     companion object {
-        const val CHANNEL = "sharing"; const val NOTIF_ID = 7; const val ACTION_STOP = "hu.ourplace.STOP"; const val EXTRA_EXIT = "exit"; const val ACTION_PULSE = "hu.ourplace.PULSE"
+        const val CHANNEL = "sharing"; const val NOTIF_ID = 7; const val ACTION_STOP = "hu.ourplace.STOP"; const val EXTRA_EXIT = "exit"; const val ACTION_PULSE = "hu.ourplace.PULSE"; const val ACTION_KEEPALIVE = "hu.ourplace.KEEPALIVE"
 
         /** Az állandó értesítés: navigáció közben a következő manőver (távolság + utasítás), különben a megosztás ténye. */
         const val CHANNEL_TURN = "nav_turn"

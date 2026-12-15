@@ -55,7 +55,7 @@ domain/  tiszta, platformfüggetlen logika (nincs benne Android-/iOS-API)
 | `SharingService.kt` | Előtér-szolgáltatás a megosztás alatt |
 | **p2p/** | |
 | `PeerManager.kt` | Szobák, társak, bejövő/kimenő üzenetek |
-| `WebRtcTransport.kt` / `NostrSignaling.kt` | Adatcsatorna; jelzés Nostr-reléken |
+| `WebRtcTransport.kt` / `NostrSignaling.kt` | Adatcsatorna; jelzés Nostr-reléken (relénként egy közös kapcsolat: `RelayPool`); tartalék út a reléken, ha nincs közvetlen kapcsolat; háttérben ritkuló jelentkezés |
 | `RoomCrypto.kt` / `Schnorr.kt` / `PeerTransport.kt` | Jelzés-titkosítás; Nostr-aláírás; interfészek |
 | **ui/** | |
 | `MainActivity.kt` | Engedélyek, meghívó-linkek, láthatóság |

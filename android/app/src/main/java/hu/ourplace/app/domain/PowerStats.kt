@@ -27,7 +27,8 @@ fun powerStateOf(c: PowerContext, intervalMs: Long, deepSleep: Boolean): PowerSt
 }
 
 /** A szolgáltatás wake lockja: megosztás közben tart, kivéve mélyalvásban (SharingService). */
-fun wakeLockHeld(c: PowerContext, deepSleep: Boolean) = c.sharing && !deepSleep
+/** A szolgáltatás csak pontos módban (látható / navigáció / néző) tartja ébren a CPU-t; takarékos módban alhat. */
+fun wakeLockHeld(c: PowerContext, deepSleep: Boolean) = (c.sharing || c.navigating) && precise(c) && !deepSleep
 
 class PowerStats {
     private val stateMs = LongArray(PowerState.values().size)
