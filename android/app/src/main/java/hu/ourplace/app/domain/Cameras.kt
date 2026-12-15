@@ -26,8 +26,17 @@ val BUILTIN_CAMERAS: List<Camera> = listOf(
     Camera(LatLng(47.030917, 18.269788), 51.0, 1797248084170),
     Camera(LatLng(47.172452, 18.468045), 49.0, 1797248742021),
     Camera(LatLng(47.245823, 18.647753), 72.0, 1797249170934),
-    Camera(LatLng(47.422826, 18.886569), 29.0, 1797249910314),
+    // 2026-12-15, újabb kimásolt tanított fájl; a két előző a mérő után 150 m-rel történt gombnyomás,
+    // ezért a haladási iránnyal szemben 150 m-rel visszahelyezve (az irány marad), az utolsó a gombnyomás helyén
+    Camera(LatLng(47.421647, 18.885604), 29.0, 1797249910314),   // korábban 47.422826, 18.886569
+    Camera(LatLng(47.418139, 18.951727), 316.0, 1797313360012),
+    Camera(LatLng(47.342717, 18.790429), 218.0, 1797313933475),
 )
+
+/** Beépített + tanított mérők; a beépített 200 m-en belüli, azonos irányú tanítottat felülírja (ne legyen kettős jelzés). */
+fun allCameras(learned: List<Camera>): List<Camera> = BUILTIN_CAMERAS + learned.filterNot { l ->
+    BUILTIN_CAMERAS.any { b -> distanceMeters(b.at, l.at) < 200 && (b.heading == null || l.heading == null || headingDiff(b.heading, l.heading) < 60) }
+}
 
 /** Ismeretlen irányú mérő ennyinél messzebb balra: a szembejövő pályához tartozik (jobbra tartó forgalom). */
 private const val CAMERA_LEFT_M = 9.0

@@ -34,7 +34,7 @@ class RouteCameraMarks(scope: CoroutineScope, learned: kotlinx.coroutines.flow.S
         scope.launch {
             kotlinx.coroutines.flow.combine(route.distinctUntilChanged { a, b -> a === b }, learned) { r, l -> r to l }.collectLatest { (r, l) ->
                 if (r == null) { _marks.value = emptyList(); return@collectLatest }
-                val own = BUILTIN_CAMERAS + l
+                val own = allCameras(l)
                 _marks.value = withContext(Dispatchers.Default) { camerasOnRoute(r, own) }
                 val s = r.points.minOf { it.lat } - .01; val w = r.points.minOf { it.lng } - .01
                 val n = r.points.maxOf { it.lat } + .01; val e = r.points.maxOf { it.lng } + .01
@@ -85,7 +85,7 @@ class CameraAlert(private val scope: CoroutineScope, private val learned: () -> 
         val n = r.points.maxOf { it.lat } + .01; val e = r.points.maxOf { it.lng } + .01
         job = scope.launch {
             // A tanított és beépített mérők hálózat nélkül is azonnal élnek
-            val own = BUILTIN_CAMERAS + learned()
+            val own = allCameras(learned())
             onRoute = withContext(Dispatchers.Default) { camerasOnRoute(r, own) }
             try {
                 val nodes = CameraNodes.forBox(s, w, n, e)
