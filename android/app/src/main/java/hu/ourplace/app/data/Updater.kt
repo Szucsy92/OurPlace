@@ -47,12 +47,23 @@ class Updater(private val ctx: Context) {
         if (!validRepository(repo)) return@withContext null
         val c = URL("https://api.github.com/repos/$repo/releases/latest").openConnection() as HttpURLConnection
         c.setRequestProperty("Accept", "application/vnd.github+json"); c.setRequestProperty("User-Agent", USER_AGENT)
+        // Feltételes kérés: ha nincs új kiadás, a GitHub 304-et ad, ami nem számít bele az óránkénti 60-as korlátba
+        // (két telefon egy Wi-Fin, gyakori előtérbe vétel mellett is mindig működik az ellenőrzés)
+        if (etagRepo == repo) etag?.let { c.setRequestProperty("If-None-Match", it) }
         c.useCaches = false; c.connectTimeout = 10_000; c.readTimeout = 10_000
         try {
-            if (c.responseCode != 200) throw java.io.IOException("status ${c.responseCode}")
-            pickRelease(JSONObject(c.inputStream.bufferedReader().readText()))
+            when (c.responseCode) {
+                304 -> cachedRelease
+                200 -> pickRelease(JSONObject(c.inputStream.bufferedReader().readText())).also {
+                    etag = c.getHeaderField("ETag"); etagRepo = repo; cachedRelease = it
+                }
+                else -> throw java.io.IOException("status ${c.responseCode}")
+            }
         } finally { c.disconnect() }
     }
+    @Volatile private var etag: String? = null
+    @Volatile private var etagRepo: String? = null
+    @Volatile private var cachedRelease: AppRelease? = null
 
     // ───────── A letöltött csomag megmarad, amíg telepítésre nem kerül ─────────
     // Nem a gyorsítótárban van (azt a rendszer bármikor ürítheti): filesDir/updates. Csak a már telepített (vagy régebbi)
