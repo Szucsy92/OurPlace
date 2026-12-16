@@ -32,6 +32,8 @@ data class RawFix(
     val steps: Int? = null,
     /** A gyorsulásmérő szerint a telefon fizikailag mozdulatlan (asztalon, helyben): ilyenkor a GPS-elmozdulás nem lehet valódi. */
     val physStill: Boolean? = null,
+    /** Autóban ül (a közlekedési mód autó, még nem állt vissza gyalogosra): megállva szorosan rögzít, induláskor azonnal enged. */
+    val vehicle: Boolean? = null,
 )
 
 data class FilteredFix(
@@ -123,6 +125,17 @@ private const val FAST_ACC_MAX = 5.0
 private const val FAST_MIN_MS = 12000L
 private const val FAST_MIN_FIXES = 8
 
+// Jármű (autó): a beltéri sodródás elleni védelmek (holtzóna, testmozgás-bizonyíték, horgony-áthelyezés) itt nem kellenek,
+// a kocsiban a GPS jó. Megállva (lámpa, dugó) a pont ott marad, nem ugrál; induláskor nem kell 18 m-t várni.
+/** Ennyi Doppler-sebesség két egymást követő fixen már indulás (≈ 3,6 km/h). */
+private const val VEH_GO_SPEED = 1.0
+/** Sebességadat nélkül: ennyi (vagy a pontosság) távolodás a horgonytól, két egymást követő fixen. */
+private const val VEH_POS_GO_M = 8.0
+/** Induláskor ennyin belül a horgonyról indul a követés (nincs ugrás), messzebbről az aktuális pozícióról. */
+private const val VEH_KEEP_START_M = 15.0
+/** Ennyi egymást követő Doppler-állás után megállt (≈ 2 mp). */
+private const val VEH_STOP_FIXES = 2
+
 // Ideiglenes horgony: a gyenge (pontatlan / szétszórt) vagy „fagyott” (azonos koordinátát ismételgető) indítási klaszterre felvett
 // horgony nem megbízható, ezért egy ideig gyorsabban korrigálható / áthelyezhető, mint a bevált horgony.
 private const val PROV_MS = 90000L
@@ -196,6 +209,8 @@ class DriftFilter {
     private var bodySec = 0.0
     private var bodyAt: Long? = null
     private var bodyAtAnchor = 0.0
+    private var vehGo = ArrayList<Boolean>()
+    private var vehStop = 0
     private var movedFast = false            // a mozgás közben gyors Doppler (autó / bicikli) is volt: a hosszú elmozdulás valódi
     private data class Tether(val p: Vec, val rms2: Double, val since: Long, val leftAt: Long, val bodyAtLeave: Double)
     private var tether: Tether? = null       // az utolsó bevált álló horgony, ahonnan a követés elindult (ide tér vissza bizonyíték nélküli elcsúszás után)
@@ -312,7 +327,7 @@ class DriftFilter {
         fastHist = ArrayList(); fastDopplerHist = ArrayList(); far = ArrayList(); pendingFar = ArrayList(); recent = ArrayList(); acq = ArrayList(); acqStepHits = 0; resetCand()
     }
     private fun toStill(pos: Vec, spread2: Double, since: Long) {
-        mode = Mode.STILL; stillSince = since; provisionalUntil = 0L; bodyAtAnchor = bodySec
+        mode = Mode.STILL; stillSince = since; provisionalUntil = 0L; bodyAtAnchor = bodySec; vehGo = ArrayList(); vehStop = 0
         anchor = pos; shown = pos
         rms2 = max(spread2, 9.0)
         fastHist = ArrayList(); fastDopplerHist = ArrayList(); far = ArrayList(); pendingFar = ArrayList(); acq = ArrayList(); acqStepHits = 0; resetCand()
@@ -341,7 +356,11 @@ class DriftFilter {
         val w = 1 / (sigma * sigma)
         val dt = if (lastAt == null) 1.0 else min(30.0, max(0.2, (at - lastAt!!) / 1000.0))
         var sp: Double? = if (fix.speed != null && fix.speed.isFinite() && fix.src != "network") fix.speed else null
-        if (sp != null && fix.speedAcc != null && fix.speedAcc > 1) sp = null
+        if (sp != null && fix.speedAcc != null && fix.speedAcc > 1) {
+            // Gyalogos sebességnél a bizonytalan Doppler gyakran hamis; autóban és nagy sebességnél a relatív pontosság számít
+            val keep = (fix.vehicle == true && fix.speedAcc <= max(2.5, 0.5 * sp)) || (sp >= 5.0 && fix.speedAcc <= 0.4 * sp)
+            if (!keep) sp = null
+        }
         val dopplerOk = sp != null && (fix.acc == null || fix.acc <= ROUGH_ACC)
         if (fix.bearing != null && fix.bearing.isFinite() && (sp == null || sp > 1)) lastBearing = fix.bearing
         val prevAt = lastAt
@@ -418,6 +437,33 @@ class DriftFilter {
         }
 
         /* ---------- ÁLLÁS ---------- */
+        // ───────── 3a) Állás járműben: szoros rögzítés, azonnali indulás ─────────
+        if (mode == Mode.STILL && fix.vehicle == true) {
+            val d = hypot(z.x - anchor.x, z.y - anchor.y)
+            val acc = fix.acc ?: 99.0
+            val prev = recent.lastOrNull()
+            recent.add(Rec(z, w, at, sp)); if (recent.size > 8) recent.removeAt(0)
+            accrueBody(fix, at, false)
+            val fast = dopplerOk && sp!! >= FAST_SPEED && acc <= 20.0
+            val dopGo = dopplerOk && sp!! >= VEH_GO_SPEED && acc <= 25.0
+            // Sebességadat nélkül: tartós távolodás a horgonytól (két egymást követő fixen), és a két fix között is haladás
+            val need = max(VEH_POS_GO_M, acc)
+            val posGo = !dopplerOk && d >= need && prev != null && hypot(prev.p.x - anchor.x, prev.p.y - anchor.y) >= 0.5 * need &&
+                hypot(z.x - prev.p.x, z.y - prev.p.y) >= 1.0
+            vehGo.add(dopGo || posGo); if (vehGo.size > 2) vehGo.removeAt(0)
+            if (!fast && !(vehGo.size == 2 && vehGo.all { it })) {
+                shown = anchor
+                lastAt = at
+                return emit(fix, toLL(anchor), at, hasSpeed = true, speed = 0.0, hasBearing = true, bearing = lastBearing)
+            }
+            say(if (fast) "Jármű: indulás (${f1(sp!! * 3.6)} km/h)" else "Jármű: indulás (${if (dopGo) "Doppler ${f1(sp!! * 3.6)} km/h" else "${f1(d)} m elmozdulás"})")
+            val v0 = if (sp != null && fix.bearing != null && sp >= VEH_GO_SPEED)
+                Vec(sp * sin(Math.toRadians(fix.bearing)), sp * cos(Math.toRadians(fix.bearing))) else Vec(0.0, 0.0)
+            tether = null; movedFast = fast
+            toMoving(if (d <= VEH_KEEP_START_M) anchor else z, max(rms2, 9.0))
+            kx!!.v = v0.x; ky!!.v = v0.y
+        }
+
         // ───────── 3) Állás: horgony tartása, korrekció, kilépés bizonyítékkal ─────────
         if (mode == Mode.STILL) {
             val d = hypot(z.x - anchor.x, z.y - anchor.y)
@@ -697,6 +743,17 @@ class DriftFilter {
         }
 
         recent.add(Rec(z, w, at, sp)); if (recent.size > 24) recent.removeAt(0)
+        // Járműben a megállás azonnal rögzít (lámpa): két Doppler-állás után a pont ott marad, nem csúszkál a következő 5 mp-ben
+        if (fix.vehicle == true) {
+            if (dopplerOk && sp!! < STILL_SPEED && (fix.acc ?: 99.0) <= 25.0) vehStop++ else vehStop = 0
+            if (vehStop >= VEH_STOP_FIXES) {
+                say("Jármű: megállt, a pont rögzítve")
+                tether = null
+                toStill(Vec(kxx.p, kyy.p), max(sigma * sigma, 9.0), at)
+                lastAt = at
+                return emit(fix, toLL(shown), at, hasSpeed = true, speed = 0.0, hasBearing = true, bearing = lastBearing)
+            }
+        }
         val longWin = max(if (recent.any { it.speed == null }) NO_SPEED_ENTER_MS.toDouble() else ENTER_MS.toDouble(), 4 * dtS * 1000)
         val wnd = recent.filter { at - it.at <= longWin }
         if (wnd.size >= ENTER_FIXES && at - wnd[0].at >= longWin * 0.8) {
@@ -749,7 +806,8 @@ class DriftFilter {
                 val margin = max(2.5, 0.6 * (fix.acc ?: 15.0))
                 if (disp >= margin && disp / el >= SPEED_NOISE_FLOOR) est = min(spd, disp / el)
             }
-            displaySpeed = if (est >= SPEED_NOISE_FLOOR) est else 0.0
+            // Járműben az indulás első fixeinél (még nincs 4 pont a becsléshez) a Kalman-sebesség látszik, nem 0 km/h
+            displaySpeed = if (est >= SPEED_NOISE_FLOOR) est else if (fix.vehicle == true && win.size < 4 && spd >= SPEED_NOISE_FLOOR) spd else 0.0
         }
         val bearing = if (displaySpeed >= 0.8) (Math.toDegrees(atan2(kxx.v, kyy.v)) + 360) % 360 else fix.bearing ?: lastBearing
         return emit(fix, pos, at, hasSpeed = true, speed = displaySpeed, hasBearing = true, bearing = bearing)

@@ -81,6 +81,8 @@ A „nézem” jelzés (`watch`) P2P-üzenet: az előtérben lévő app 5 mp-enk
 
 A drift-szűrő (`DriftFilter.kt` / `DriftFilter.swift`) a két platformon szinkronban van (haladó járás-ablak, Doppler nélküli távoli klaszter, 1,4 m/s hamis Doppler elleni védelem).
 
+**Autóban** (a közlekedési mód autó, még nem állt vissza gyalogosra) a szűrő másképp dolgozik (Android): megállva (lámpa, dugó) két Doppler-állás után a pont rögzül, és nem ugrál; induláskor két egymást követő ≥ 3,6 km/h-s (vagy egy ≥ 9 km/h-s) Doppler-mérés azonnal elindítja, a holtzóna és a testmozgás-bizonyíték nélkül, és az első fixektől van sebesség (nincs „0 km/h-val ugráló” pont). A jelölő az útra kerül: a térkép megjelenített úthálózatából a legközelebbi, ≤ 25 m-re lévő gépjárműút, mozgás közben a haladási irányhoz illő (saját és a társak jelölője is). Navigációs megérkezéskor vagy 3 perc állás után ez megszűnik; a kézzel választott autós mód marad.
+
 Az új engedélyek az Engedélyek panelen külön sorként jelennek meg („Mozgásérzékelés”, „Közeli eszközök”); egyik sem kötelező, hiányukban az app a korábbi módon működik.
 
 **iOS:** a hálózatváltás (`NWPathMonitor`) be van kötve; a CoreMotion (lépésszámláló/aktivitás) még hátravan.

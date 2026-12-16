@@ -222,13 +222,15 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
         // Ha engem a Wi-Fi a mentett pontra rögzített, a mellettem álló társ jelölője is oda kerül (csak az én képernyőmön)
         val home = self.point?.takeIf { self.wifiSnapped && self.still }
         buildList {
-            if (profile != null && selfTrack.isNotEmpty()) add(MapPerson(SELF, profile!!.name, profile!!.avatar, selfColor, selfTrack, true, self.heading, self.battery, self.stoppedSince, self.speed, meeting, place = self.place))
+            if (profile != null && selfTrack.isNotEmpty()) add(MapPerson(SELF, profile!!.name, profile!!.avatar, selfColor, selfTrack, true, self.heading, self.battery, self.stoppedSince, self.speed, meeting, place = self.place,
+                car = self.transport == hu.ourplace.app.domain.TransportMode.CAR))
             for (p in remote) if (p.sharing && p.points.isNotEmpty()) add(MapPerson(p.deviceId, p.name, p.avatar, p.color, p.points.let { pts ->
                 val l = pts.last()
                 if (home != null && p.online && p.stoppedSince != null && hu.ourplace.app.domain.distanceMeters(LatLng(l.lat, l.lng), home) <= 15.0)
                     pts.dropLast(1) + l.copy(lat = home.lat, lng = home.lng) else pts
             }, false, p.heading, p.battery?.toInt(), p.stoppedSince, p.speed, p.meeting && p.online, 
-                p.nav?.takeIf { p.online }?.line ?: emptyList(), p.measurementAt, online = p.online, place = p.place))
+                p.nav?.takeIf { p.online }?.line ?: emptyList(), p.measurementAt, online = p.online, place = p.place,
+                car = p.online && p.transport == hu.ourplace.app.domain.TransportMode.CAR))
         }
     }
     fun hasPosition(id: String) = mapPeople.any { it.id == id }

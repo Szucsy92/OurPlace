@@ -64,6 +64,8 @@ data class MapPerson(
     val measuredAt: Long? = null,              // mérés ideje a küldő óráján (a késés-ingadozás kiszűréséhez)
     val online: Boolean = true,
     val place: hu.ourplace.app.domain.PlaceVisit? = null,
+    /** Autóban ül (még nem állt vissza gyalogosra, nem érkezett meg): a jelölő az útra kerül. */
+    val car: Boolean = false,
 )
 class FollowReq(val id: String, val request: Int)
 /** Egyszeri odaugrás egy személyre (követés nélkül): ugyanaz a lágy kameramozgás, mint a követésnél, de utána nem követ. */
@@ -243,6 +245,56 @@ fun addHighwayLayers(style: Style, dark: Boolean) {
         .withProperties(lineColor(mw), lineWidth(w(4f to 1.4f, 6f to 2.2f, 8f to 3f, 12f to 6f, 16f to 13f)), lineCap("round"), lineJoin("round")).apply { minZoom = 4f })
 }
 
+// ───────── Útra illesztés (autóban) ─────────
+const val SNAP_LAYER = "snap-roads"
+/** Legfeljebb ennyire lévő útra illeszt (messzebb: parkoló, magánterület – marad a mért pont). */
+private const val SNAP_MAX_M = 25.0
+
+/** Láthatatlan réteg a gépjárművel járható utakból: ebből keresi az útra illesztés a legközelebbi utat (a megjelenített térképadatból, hálózat nélkül). */
+fun addSnapLayer(style: Style) {
+    if (style.getSource("openmaptiles") == null || style.getLayer(SNAP_LAYER) != null) return
+    val isLine = Expression.any(Expression.eq(Expression.geometryType(), Expression.literal("LineString")), Expression.eq(Expression.geometryType(), Expression.literal("MultiLineString")))
+    val car = Expression.any(*listOf("motorway", "trunk", "primary", "secondary", "tertiary", "minor", "service").map { Expression.eq(get("class"), Expression.literal(it)) }.toTypedArray())
+    style.addLayer(LineLayer(SNAP_LAYER, "openmaptiles").withSourceLayer("transportation").withFilter(Expression.all(isLine, car))
+        .withProperties(lineColor("#000000"), lineOpacity(0.01f), lineWidth(1f)).apply { minZoom = 12f })
+}
+
+/**
+ * Autóban: a legközelebbi (≤ 25 m) útra illesztett pont, a megjelenített úthálózatból. Mozgás közben a haladási irányhoz illő út
+ * előnyben (kereszteződésnél nem a keresztutcára ugrik). Null: nincs elég részletes térkép, nincs közeli út, vagy a pont nem látszik.
+ */
+private fun snapToRoad(m: MapLibreMap, lat: Double, lng: Double, heading: Double?, moving: Boolean): LatLng? {
+    if (m.style?.getLayer(SNAP_LAYER) == null) return null
+    val pt = m.projection.toScreenLocation(MLatLng(lat, lng))
+    val mpp = m.projection.getMetersPerPixelAtLatitude(lat)
+    if (mpp <= 0 || mpp > 8) return null
+    val r = (SNAP_MAX_M / mpp).toFloat()
+    val feats = runCatching { m.queryRenderedFeatures(RectF(pt.x - r, pt.y - r, pt.x + r, pt.y + r), SNAP_LAYER) }.getOrNull() ?: return null
+    val kx = 111_320.0 * Math.cos(Math.toRadians(lat)); val ky = 111_320.0
+    var best: LatLng? = null; var bestCost = Double.MAX_VALUE
+    for (f in feats) {
+        val g = runCatching { JSONObject(f.toJson()).getJSONObject("geometry") }.getOrNull() ?: continue
+        val c = g.optJSONArray("coordinates") ?: continue
+        val lines = when (g.optString("type")) { "LineString" -> listOf(c); "MultiLineString" -> (0 until c.length()).map { c.getJSONArray(it) }; else -> continue }
+        for (line in lines) for (i in 0 until line.length() - 1) {
+            val a = line.getJSONArray(i); val b = line.getJSONArray(i + 1)
+            val ax = (a.getDouble(0) - lng) * kx; val ay = (a.getDouble(1) - lat) * ky
+            val dx = (b.getDouble(0) - lng) * kx - ax; val dy = (b.getDouble(1) - lat) * ky - ay
+            val l2 = dx * dx + dy * dy; if (l2 < 1e-6) continue
+            val t = (-(ax * dx + ay * dy) / l2).coerceIn(0.0, 1.0)
+            val px = ax + t * dx; val py = ay + t * dy
+            val dist = Math.hypot(px, py); if (dist > SNAP_MAX_M) continue
+            var cost = dist
+            if (moving && heading != null) {
+                val diff = abs(angleDelta(heading, Math.toDegrees(Math.atan2(dx, dy))))
+                if (minOf(diff, 180 - diff) > 50) cost += 15.0          // keresztben álló út: csak ha nincs jobb
+            }
+            if (cost < bestCost) { bestCost = cost; best = LatLng(lat + py / ky, lng + px / kx) }
+        }
+    }
+    return best
+}
+
 /** Útszám-táblák az autópályákon / gyorsforgalmi utakon: a legfelső rétegbe (a tervezett út vonala se takarja). */
 fun addHighwayShields(style: Style, dark: Boolean) {
     if (style.getSource("openmaptiles") == null || style.getLayer("hw-ref") != null) return
@@ -316,7 +368,7 @@ fun BlurredBackdrop(cam: SharedCamera, dark: Boolean, window: IntArray?, modifie
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
     LaunchedEffect(Unit) { view.getMapAsync { m -> m.uiSettings.setAllGesturesEnabled(false); m.uiSettings.isAttributionEnabled = false; map = m } }
     LaunchedEffect(map, tint) { map?.style?.takeIf { it.isFullyLoaded }?.let { runCatching { applyRoadTint(it, roadTint(tint, dark)) } } }
-    LaunchedEffect(map, dark) { map?.setStyle(Style.Builder().fromUri(MAP_STYLE_URL)) { applyMapContrast(it, dark); runCatching { addHighwayLayers(it, dark); addHighwayShields(it, dark); applyRoadTint(it, roadTint(tint, dark)) } } }
+    LaunchedEffect(map, dark) { map?.setStyle(Style.Builder().fromUri(MAP_STYLE_URL)) { applyMapContrast(it, dark); runCatching { addHighwayLayers(it, dark); addHighwayShields(it, dark); applyRoadTint(it, roadTint(tint, dark)) }; runCatching { addSnapLayer(it) } } }
     LaunchedEffect(map, window) { val w = window; if (map != null && w != null) map!!.setPadding(w[0], w[1], w[2], w[3]) }
     // A kamera állapotát snapshotFlow-n át olvassuk: így a háttér nem rekomponálódik és a korutin nem indul újra minden képkockán,
     // a mozgás pedig ugyanabban a ritmusban követi a térképablakot (zoomnál nincs kései, "ugráló" háttér).
@@ -339,6 +391,8 @@ internal class MState(var lat: Double, var lng: Double, var key: String, var ani
     var navLine: List<LatLng> = emptyList()
     val lateness = Lateness()
     var newFix = true; var offN = 0.0; var offE = 0.0
+    /** Az utolsó (útra illesztés előtti) mért pont: ehhez képest dől el, jött-e új adat. */
+    var rawLat = Double.NaN; var rawLng = Double.NaN
     var prevTgt: LatLng? = null; var moveHeading: Double? = null; var shownHeading: Double? = null
     var sx by mutableFloatStateOf(HIDDEN)
     var sy by mutableFloatStateOf(HIDDEN)
@@ -452,6 +506,7 @@ fun LiveMap(
         m.setStyle(Style.Builder().fromUri(MAP_STYLE_URL)) { style ->
             applyMapContrast(style, dark)
             runCatching { addHighwayLayers(style, dark) }
+            runCatching { addSnapLayer(style) }
             style.addSource(GeoJsonSource("trails"))
             style.addLayer(LineLayer("trails-glow", "trails").withProperties(lineColor(get("color")), lineWidth(13f), lineOpacity(0.28f), lineBlur(5f), lineCap("round"), lineJoin("round")))
             style.addLayer(LineLayer("trails", "trails").withProperties(lineColor(get("color")), lineWidth(4f), lineOpacity(0.96f), lineBlur(0.15f), lineCap("round"), lineJoin("round")))
@@ -528,10 +583,12 @@ fun LiveMap(
             if (s == null) markers[p.id] = MState(last.lat, last.lng, key)
             else {
                 s.key = key
-                val target = s.animTo ?: MLatLng(s.lat, s.lng)
-                if (abs(target.latitude - last.lat) > 1e-9 || abs(target.longitude - last.lng) > 1e-9) {
+                if (!(abs(s.rawLat - last.lat) <= 1e-9 && abs(s.rawLng - last.lng) <= 1e-9)) {
+                    s.rawLat = last.lat; s.rawLng = last.lng
                     val prev = p.points.getOrNull(p.points.size - 2)
-                    s.animFrom = MLatLng(s.lat, s.lng); s.animTo = MLatLng(last.lat, last.lng); s.animStart = System.nanoTime() / 1_000_000
+                    // Autóban a saját jelölő az útra kerül
+                    val sn = if (p.isSelf && p.car) snapToRoad(m, last.lat, last.lng, headings[p.id], (p.speed ?: 0.0) >= 2.0) else null
+                    s.animFrom = MLatLng(s.lat, s.lng); s.animTo = MLatLng(sn?.lat ?: last.lat, sn?.lng ?: last.lng); s.animStart = System.nanoTime() / 1_000_000
                     s.animDur = animationDurationMs(prev?.t, last.t)
                 }
             }
@@ -541,7 +598,9 @@ fun LiveMap(
                 val speed = if (p.stoppedSince != null) null else p.speed
                 if (st.fixT != last.t) {
                     val rx = System.nanoTime() / 1_000_000
-                    st.fixLat = last.lat; st.fixLng = last.lng; st.fixT = last.t
+                    // Autóban ülő társ: a pont az útra kerül (nem a házak között / az út mellett jelenik meg)
+                    val sn = if (p.car) snapToRoad(m, last.lat, last.lng, headings[p.id], (p.speed ?: 0.0) >= 2.0) else null
+                    st.fixLat = sn?.lat ?: last.lat; st.fixLng = sn?.lng ?: last.lng; st.fixT = last.t
                     st.fixAt = rx - (p.measuredAt?.let { st.lateness.of(rx, it) } ?: 0L)
                     st.newFix = true; st.moveHeading = null; st.prevTgt = null
                 }

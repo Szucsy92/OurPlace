@@ -514,6 +514,7 @@ class Navigator(
             if (a.legStops.size <= 1) {
                 finishTraining()
                 _active.value = a.copy(progress = pr, arrived = true, offRoute = false, training = false)
+                engine.arrived()
                 val side = arrivalSide(r, leg?.at)
                 val sideText: String? = when (side) { 1 -> "jobb oldalon"; -1 -> "bal oldalon"; else -> null }
                 val msg = "Megérkeztél" + (leg?.let { ": ${it.name}" } ?: "") + (sideText?.let { " ($it)" } ?: "")

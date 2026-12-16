@@ -245,6 +245,12 @@ class SharingEngine(
     fun setVisible(v: Boolean) { visible = v; evaluate() }
     /** Az app előtérben látszik-e (az értesítés ilyenkor nem jelez külön). */
     val isVisible get() = visible
+    /** Navigáció: megérkezett a címre – innen nem autós (nem rögzít az útra, megállva a szokásos gyalogos szűrés); kézi autós mód marad. */
+    fun arrived() {
+        if (_state.value.manualTransport != null || transportState.mode != TransportMode.CAR) return
+        transportState = TransportState(TransportMode.WALK, null, System.currentTimeMillis())
+        _state.update { it.copy(transport = transportState.mode) }
+    }
     fun setManualTransport(m: TransportMode?) {
         transportState = updateTransport(transportState, _state.value.speed, System.currentTimeMillis(), m)
         _state.update { it.copy(manualTransport = m, transport = transportState.mode) }
@@ -351,7 +357,8 @@ class SharingEngine(
         if (now - at > 30_000 || at > now + 60_000 || !raw.lat.isFinite() || !raw.lng.isFinite()) return
         // Járás-jelzés: gyorsulásmérős járásminta VAGY friss lépésesemény (a lépésérzékelő független, alacsony fogyasztású bizonyíték)
         val stepEvidence = stepping || sensors.steps.active(now)
-        val input = raw.copy(stepping = stepEvidence, steps = if (sensors.hasStepDetector) sensors.steps.countSince(now, STEP_BUDGET_MS) else null, physStill = physicallyStill)
+        val input = raw.copy(stepping = stepEvidence, steps = if (sensors.hasStepDetector) sensors.steps.countSince(now, STEP_BUDGET_MS) else null, physStill = physicallyStill,
+            vehicle = transportState.mode == TransportMode.CAR)
         val f = filter.filter(input)
         // A mérésbe az eldobott fix is bekerül: a szűrő állapotát az is alakíthatja (pl. hosszú szünet utáni durva fixek).
         measure.onFix(now, input, physicallyStill, stepping, compass, curInterval, f, null)
