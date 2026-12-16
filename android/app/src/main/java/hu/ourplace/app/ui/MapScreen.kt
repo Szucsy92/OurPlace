@@ -221,9 +221,13 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
     LaunchedEffect(askAddress) { if (askAddress) { delay(30000); addressAskHidden = true } }
 
     // ───────── Térkép-adatok, nyitási ugrás, megosztás-állapot ─────────
-    val remote = remember(net.people, colors) {
+    val remote = remember(net.people, colors, net.roster, rooms) {
         val coll = Collator.getInstance(Locale("hu"))
-        net.people.values.map { p -> colors[p.deviceId]?.let { p.copy(color = it) } ?: p }.sortedWith(compareBy<RemotePerson>({ !it.online }).thenComparator { a, b -> coll.compare(a.name, b.name) })
+        // A szobák ismert tagjai akkor is látszanak, ha a telefonjuk épp nem érhető el (alszik, vagy az appunk újraindult):
+        // a kapszulájukra koppintva a kérés így is elmegy (a jelentkezésünkben utazik, és az alvó telefont felébreszti)
+        val offline = rooms.flatMap { r -> net.roster[r.token].orEmpty() }.filter { it.deviceId != g.deviceId && it.deviceId !in net.people }
+            .distinctBy { it.deviceId }.map { e -> RemotePerson(e.deviceId, e.name, avatar = net.avatars[e.deviceId], online = false) }
+        (net.people.values + offline).map { p -> colors[p.deviceId]?.let { p.copy(color = it) } ?: p }.sortedWith(compareBy<RemotePerson>({ !it.online }).thenComparator { a, b -> coll.compare(a.name, b.name) })
     }
     val mapPeople = remember(profile, selfTrack, remote, self.heading, self.battery, self.speed, selfColor, self.stoppedSince, meeting, self.wifiSnapped, self.still, self.point, self.place) {
         // Ha engem a Wi-Fi a mentett pontra rögzített, a mellettem álló társ jelölője is oda kerül (csak az én képernyőmön)
