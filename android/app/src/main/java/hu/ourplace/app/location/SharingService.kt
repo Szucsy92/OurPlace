@@ -89,7 +89,12 @@ class SharingService : Service() {
             stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(); return START_NOT_STICKY
         }
         val n = notification(this, graph.navigator.notifText.value, graph.engine.state.value.sharing, graph.navigator.navNotif.value, idle = graph.idleText())
-        if (Build.VERSION.SDK_INT >= 29) startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION) else startForeground(NOTIF_ID, n)
+        // Háttérből (újraindítás, frissítés után) a rendszer megtagadhatja a helyes előtérszolgáltatást (pl. nincs „Mindig”
+        // helyengedély): ilyenkor nem omlik össze, hanem szól, hogy egy megnyitás kell a folytatáshoz
+        val ok = runCatching {
+            if (Build.VERSION.SDK_INT >= 29) startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION) else startForeground(NOTIF_ID, n)
+        }.isSuccess
+        if (!ok) { notifyNeedsOpen(this); stopSelf(); return START_NOT_STICKY }
         if (intent?.action == ACTION_PULSE) {
             // Ébresztés mélyalvásból: először csak könnyű ellenőrzés (pár mp, csak a relén hallgatózik). Ha valaki keres, teljes ébredés
             // (P2P újraépül, „itt vagyok” kimegy, néző esetén pontos módra vált); ha senki, vissza az alvásba.
@@ -163,6 +168,15 @@ class SharingService : Service() {
          * látszik. [alert]: manőver-bemondás – ilyenkor (ha az app nincs előtérben) a „Navigáció – manőverek” csatornán, hang és
          * rezgés nélkül jelez, így a zárképernyő / Always On Display felvillan vele. Android 16+: „élő értesítésként” kiemelést kér.
          */
+        /** A szolgáltatás nem indulhatott el a háttérből: egy koppintás (az app megnyitása) elindítja. */
+        fun notifyNeedsOpen(ctx: Context) {
+            val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.createNotificationChannel(android.app.NotificationChannel("resume", "Folytatás", NotificationManager.IMPORTANCE_DEFAULT))
+            val open = PendingIntent.getActivity(ctx, 0, Intent(ctx, hu.ourplace.app.ui.MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+            runCatching { nm.notify(9, androidx.core.app.NotificationCompat.Builder(ctx, "resume").setSmallIcon(hu.ourplace.app.R.drawable.ic_stat)
+                .setContentTitle("OurPlace: koppints a folytatáshoz").setContentText("A megosztás / lekérhetőség a telefon újraindítása után megnyitásra vár.")
+                .setContentIntent(open).setAutoCancel(true).build()) }
+        }
         fun notification(ctx: Context, nav: String?, sharing: Boolean, nn: hu.ourplace.app.location.NavNotif? = null, alert: Boolean = false, idle: String? = null): android.app.Notification {
             val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             nm.createNotificationChannel(NotificationChannel(CHANNEL, "Helymegosztás és navigáció", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) })

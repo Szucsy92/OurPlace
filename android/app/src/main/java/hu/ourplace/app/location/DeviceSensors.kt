@@ -83,8 +83,10 @@ class DeviceSensors(private val ctx: Context, private val out: SensorListenerOut
                 }
                 Sensor.TYPE_ACCELEROMETER -> {
                     val v = e.values
-                    walking.onSample(now, v[0].toDouble(), v[1].toDouble(), v[2].toDouble())
-                    still.onSample(now, v[0].toDouble(), v[1].toDouble(), v[2].toDouble())
+                    // A minta valódi ideje (kötegelt érkezésnél a fogadás ideje torzítaná a járás / mozdulatlanság ütemét)
+                    val at = now - ((android.os.SystemClock.elapsedRealtimeNanos() - e.timestamp) / 1_000_000L).coerceIn(0L, 60_000L)
+                    walking.onSample(at, v[0].toDouble(), v[1].toDouble(), v[2].toDouble())
+                    still.onSample(at, v[0].toDouble(), v[1].toDouble(), v[2].toDouble())
                     if (!hasRotationVector && !lowPower) { gravity = lowPass(gravity, v); fallbackHeading(now) }
                 }
                 Sensor.TYPE_MAGNETIC_FIELD -> if (!hasRotationVector) { magnet = lowPass(magnet, e.values); fallbackHeading(now) }
@@ -141,7 +143,10 @@ class DeviceSensors(private val ctx: Context, private val out: SensorListenerOut
             else sm.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD)?.let { sm.registerListener(listener, it, SensorManager.SENSOR_DELAY_UI) }
         }
         sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let {
-            sm.registerListener(listener, it, if (lowPower) SensorManager.SENSOR_DELAY_UI else SensorManager.SENSOR_DELAY_GAME)
+            // Takarékos módban az érzékelő kötegelve adja a mintákat (legfeljebb 10 mp-enként): a processzor közben alhat, a minták
+            // nem vesznek el (a mérési idejük szerint dolgozzuk fel). Pontos módban azonnal.
+            if (lowPower) sm.registerListener(listener, it, SensorManager.SENSOR_DELAY_UI, ACC_BATCH_US)
+            else sm.registerListener(listener, it, SensorManager.SENSOR_DELAY_GAME)
         }
     }
 
@@ -153,3 +158,6 @@ class DeviceSensors(private val ctx: Context, private val out: SensorListenerOut
         gravity = null; magnet = null
     }
 }
+
+/** Takarékos módban a gyorsulásmérő kötegelése (mikroszekundum): ennyi ideig gyűjthet a lapka, mielőtt átadja. */
+private const val ACC_BATCH_US = 10_000_000

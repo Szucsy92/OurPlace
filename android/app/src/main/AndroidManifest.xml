@@ -18,6 +18,8 @@
     <!-- Android 16+: a navigációs értesítés „élő értesítésként” (állapotsor-chip, zárképernyő teteje) -->
     <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS"/>
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
+    <!-- Újraindítás / frissítés után a megosztás és a lekérhetőség magától folytatódik (az app megnyitása nélkül) -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <uses-permission android:name="android.permission.CAMERA"/>
     <uses-permission android:name="android.permission.VIBRATE"/>
     <!-- Testmozgás: lépésérzékelő (Android 10+: futásidejű engedély) -->
@@ -219,5 +221,11 @@
         </provider>
 
         <service android:name=".location.SharingService" android:exported="false" android:foregroundServiceType="location"/>
+        <receiver android:name=".location.BootReceiver" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED"/>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>
