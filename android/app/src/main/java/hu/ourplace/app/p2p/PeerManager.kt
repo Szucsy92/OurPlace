@@ -98,13 +98,27 @@ class PeerManager(
     fun keepAlive() = transport.keepAlive()
 
     /** Az app előtérbe került / háttérbe ment: a társak ebből tudják, hogy érdemes-e valós időben küldeniük. */
-    fun setWatching(on: Boolean) {
+    /**
+     * @param background igaz: az app háttérbe került (nem csak a képernyő aludt ki) – ilyenkor a helyzetkérések véglegesen
+     * megszűnnek. Kikapcsolt képernyőnél (az app előtérben maradt) csak szünetelnek: a „nézem” leáll (a társnál a lekérés is,
+     * GPS-szel együtt), és a képernyő bekapcsolásakor a kérés magától újra kimegy.
+     */
+    fun setWatching(on: Boolean, background: Boolean = !on) {
+        if (background && (pendingAsks.isNotEmpty() || askedAt.isNotEmpty() || sessionAsks.isNotEmpty() || pausedAsks.isNotEmpty())) {
+            pendingAsks.clear(); askedAt.clear(); sessionAsks.clear(); pausedAsks.clear(); transport.setAsks(emptySet())
+        }
         if (watchingOut == on) return
         watchingOut = on
         transport.setLooking(on)
-        // Háttérbe tett app / kikapcsolt képernyő: a függő helyzetkérések is megszűnnek (csak nyitott appal lehet lekérni)
-        if (!on && (pendingAsks.isNotEmpty() || askedAt.isNotEmpty())) { pendingAsks.clear(); askedAt.clear(); transport.setAsks(emptySet()) }
+        if (!on) {
+            pendingAsks.clear(); askedAt.clear(); transport.setAsks(emptySet())
+            // Akiket épp lekérve láttunk (a lekérés most nála leáll): a képernyő bekapcsolásakor újra kérjük – másokat nem zavarunk
+            pausedAsks.clear()
+            if (!background) sessionAsks.filterTo(pausedAsks) { _state.value.people[it]?.sharing == true }
+        }
         sendWatch()
+        // Újra bekapcsolt képernyő (az app végig előtérben volt): a szünetelt lekérések folytatódnak
+        if (on) { for (d in pausedAsks) if (_state.value.people[d]?.sharing != true) requestShare(d); pausedAsks.clear() }
     }
     /** Kiket nézünk valójában (a térképen látszanak / követjük / nyitva a buborékuk); null: mindenkit (nincs térkép). */
     private var focus: Set<String>? = null
@@ -508,7 +522,7 @@ class PeerManager(
      * így az alvó telefon is felébred rá, és a kapcsolat felépülésekor megkapja. Igaz: elküldve vagy úton van.
      */
     fun requestShare(dev: String): Boolean {
-        askedAt[dev] = System.currentTimeMillis()
+        askedAt[dev] = System.currentTimeMillis(); sessionAsks.add(dev)
         var sent = false
         for ((token, j) in joined) {
             val targets = j.peers.filter { peerDevice[it] == dev && !isKicked(token, dev) }
@@ -520,6 +534,9 @@ class PeerManager(
     }
     private val pendingAsks = HashMap<String, Long>()
     private val askedAt = HashMap<String, Long>()
+    /** Ebben az előtér-ülésben lekért társak: kikapcsolt-bekapcsolt képernyő után újra kérjük őket; háttérbe tételkor törlődik. */
+    private val sessionAsks = LinkedHashSet<String>()
+    private val pausedAsks = LinkedHashSet<String>()
     fun clearTrail(dev: String) = _state.update { s -> s.people[dev]?.let { s.copy(people = s.people + (dev to it.copy(points = clearTrackHistory(it.points)))) } ?: s }
 
     fun shutdown() { main.removeCallbacks(heartbeat); main.removeCallbacks(watchdog); for (t in joined.keys.toList()) leaveRoom(t, true) }

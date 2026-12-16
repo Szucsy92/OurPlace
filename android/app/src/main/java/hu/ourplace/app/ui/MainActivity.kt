@@ -78,7 +78,7 @@ class MainActivity : ComponentActivity() {
      */
     private fun syncVisible() {
         val on = started && (getSystemService(POWER_SERVICE) as android.os.PowerManager).isInteractive
-        graph.engine.setVisible(on); graph.peers.setWatching(on)
+        graph.engine.setVisible(on); graph.peers.setWatching(on, background = !started)
     }
 
     private fun refreshPerms() { graph.engine.setPermissionGranted(Perms.anyLocation(this)); graph.engine.setStepsAllowed(Perms.motion(this)); permTick.intValue++ }
