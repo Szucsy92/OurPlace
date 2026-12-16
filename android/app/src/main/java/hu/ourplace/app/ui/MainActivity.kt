@@ -77,8 +77,11 @@ class MainActivity : ComponentActivity() {
      * „néztük” a társakat (náluk és nálunk is pontos mód, 1 mp-es GPS).
      */
     private fun syncVisible() {
-        val on = started && (getSystemService(POWER_SERVICE) as android.os.PowerManager).isInteractive
-        graph.engine.setVisible(on); graph.peers.setWatching(on, background = !started)
+        val interactive = (getSystemService(POWER_SERVICE) as android.os.PowerManager).isInteractive
+        val on = started && interactive
+        // Lezáráskor az Android az activityt is leállítja (onStop) – ez nem „háttérbe tétel”: a lekérés csak szünetel, és feloldás után
+        // folytatódik. Háttérbe tétel az, ha bekapcsolt képernyő mellett megy el az app (Kezdőképernyő, Előzmények, másik app).
+        graph.engine.setVisible(on); graph.peers.setWatching(on, background = !started && interactive)
     }
 
     private fun refreshPerms() { graph.engine.setPermissionGranted(Perms.anyLocation(this)); graph.engine.setStepsAllowed(Perms.motion(this)); permTick.intValue++ }

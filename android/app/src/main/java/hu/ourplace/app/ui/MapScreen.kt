@@ -122,10 +122,14 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
     var focusReq by remember { mutableStateOf<FocusReq?>(null) }
     // Nyitáskor (minden előtérbe lépésnél): 1 = pontos fixre vár, 2 = hozzávetőlegesen odaugrott, a pontosabbra vár, 0 = kész
     var openJump by remember { mutableIntStateOf(1) }
+    /** Előtérbe kerülés számlálója (zárképernyő / háttér után): a követett, korábban lekért társ lekérése ilyenkor folytatódik. */
+    var resumeTick by remember { mutableIntStateOf(0) }
+    /** Akiknek a lekérése ebben a munkamenetben sikerült (megjött a helyzetük): visszatéréskor csak őket kérjük újra (mást nem zavarunk). */
+    val pulledOk = remember { mutableSetOf<String>() }
     var openAt by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val lifeOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
     DisposableEffect(lifeOwner) {
-        val obs = androidx.lifecycle.LifecycleEventObserver { _, e -> if (e == androidx.lifecycle.Lifecycle.Event.ON_START) { openJump = 1; openAt = System.currentTimeMillis() } }
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e -> if (e == androidx.lifecycle.Lifecycle.Event.ON_START) { openJump = 1; openAt = System.currentTimeMillis(); resumeTick++ } }
         lifeOwner.lifecycle.addObserver(obs)
         onDispose { lifeOwner.lifecycle.removeObserver(obs) }
     }
@@ -240,9 +244,20 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
     val askArrived = askFollow?.let { d -> mapPeople.any { it.id == d } } == true
     LaunchedEffect(askFollow, askArrived) {
         val d = askFollow ?: return@LaunchedEffect
-        if (askArrived) { follow = FollowReq(d, (follow?.request ?: 0) + 1); askFollow = null }
+        if (askArrived) { pulledOk.add(d); follow = FollowReq(d, (follow?.request ?: 0) + 1); askFollow = null }
         else { kotlinx.coroutines.delay(60_000); askFollow = null }
     }
+    // Visszatérés (feloldott zárképernyő / háttérből elővett app): ha még mindig őt követjük, és korábban sikerült lekérni,
+    // a lekérés magától újra kimegy, és amint megjön a helyzete, a térkép rá áll (nem kell le- és visszakapcsolni a követést)
+    LaunchedEffect(resumeTick) {
+        if (resumeTick == 0) return@LaunchedEffect
+        kotlinx.coroutines.delay(800)                       // a „nézem” állapot előbb álljon be (bekapcsolt képernyő)
+        val f = follow ?: return@LaunchedEffect
+        if (f.id != SELF && f.id in pulledOk && net.people[f.id]?.sharing != true) { askFollow = f.id; g.peers.requestShare(f.id) }
+    }
+    // A követett társ helyzete (újra) megjött – pl. lekérés után: a kamera azonnal rá áll
+    val followedHasPos = follow?.let { it.id != SELF && hasPosition(it.id) } == true
+    LaunchedEffect(followedHasPos) { val f = follow; if (followedHasPos && f != null) follow = FollowReq(f.id, f.request + 1) }
     // Újraindítás után folytatott navigáció: a kamera a saját jelölőt követi
     // Áttekintés vége: 5 mp érintés nélkül (vagy bezárásra azonnal) a lista eltűnik, és a kamera visszaugrik a saját buborékra
     LaunchedEffect(stepsTick) {
@@ -305,7 +320,8 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
     }
     fun toggleFollow(id: String) {
         openJump = 0   // a felhasználó maga választott: a nyitási ugrás már nem írhatja felül
-        if (follow?.id == id) { follow = null; return }
+        // Követjük, de nincs helyzete (a lekérés háttérbe tételkor leállt): a koppintás újra lekér, nem a követést kapcsolja ki
+        if (follow?.id == id && (id == SELF || hasPosition(id))) { follow = null; return }
         if (!hasPosition(id)) {
             if (id == SELF) {
                 if (self.error == "denied") dialog = DialogKind.PERMISSIONS
