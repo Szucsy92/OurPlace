@@ -4,8 +4,9 @@
 // Egy személy jelölője: profilkép vagy monogram, haladási irány, mögötte „folyékony” buborék.
 //
 // Részei:
-//   • Folyékony buborék – LiquidBlob: alig hullámzó perem, ritkán kiváló és összemenő csepp (a keret színével);
-//     dropScript: a cseppek véletlen, jelölőnként eltérő forgatókönyve
+//   • Folyékony buborék – LiquidBlob: körben kilógó, fodrozódó perem; ~2,7 mp-enként kiváló, kiúszó és összemenő
+//     csepp (a keret színével); dropScript: a cseppek jelölőnként eltérő forgatókönyve; gooRadius: a csepp rajzolt
+//     mérete az elmosás + küszöb után is látható legyen
 //   • Jelölő – MapMarker: kör alakú profilkép, keret, irányjelző nyíl
 //   • Színválasztó – ColorRing: hosszú nyomásra a jelölőből körbe kiugró színek (koppintásra alkalmaz, majd visszaugrik)
 // ══════════════════════════════════════════════════════════════════════════════
@@ -54,23 +55,41 @@ import androidx.compose.ui.input.pointer.pointerInput
 /** A buborék időtengelye: ennyi másodpercenként kezdődik elölről (a cseppek forgatókönyve is erre szól). */
 private const val BLOB_CYCLE_S = 600f
 
+/** A buborék alapsugara (dp): a 24 dp sugarú jelölő mögül körben ~5–7 dp-s, hullámzó perem látszik ki. */
+private const val BLOB_R0_DP = 29.5f
+
+/** Az elmosás sugara (dp) a metaball-hatáshoz (Android 12+). */
+private const val BLOB_BLUR_DP = 4f
+
+/** A csepp élettartamának ez a pontja a kiválás: innen indul a peremen két irányba egy-egy fodor. */
+private const val DETACH_AT = .38
+
+/** Perem-hullám körfrekvenciája úgy, hogy a ciklus végén pontosan körbeérjen (nincs ugrás 10 percenként). */
+private fun cyc(k: Int) = 2 * Math.PI * k / BLOB_CYCLE_S
+
+/** A perem három hulláma (rad/mp): lassú, közepes és apró fodor. */
+private val W3 = cyc(105); private val W5 = cyc(76); private val W8 = cyc(162)
+
 /**
  * Egy csepp a forgatókönyvben: mikor indul és meddig tart (mp), merre (radián), milyen messzire jut a peremen túl (dp),
- * mekkora (dp), és visz-e magával egy apró kísérő cseppet.
+ * mekkora a látható sugara (dp), és visz-e magával egy apró kísérő cseppet.
  */
 private class Drop(val start: Float, val dur: Float, val ang: Float, val reach: Float, val size: Float, val twin: Boolean)
 
 /**
- * A cseppek forgatókönyve egy ciklusra: ritkán (4–10 mp-enként) egyetlen csepp, véletlen irányba, eltérő mérettel és
- * távolsággal; minden harmadik körül egy apró kísérővel. Jelölőnként más (a seed a személyből jön), így nem egyszerre cseppennek.
+ * A cseppek forgatókönyve egy ciklusra: átlag ~2,7 mp-enként (1,3–4,1 mp) egy csepp, mindig máshová (az előzőtől
+ * legalább 60°-ra), eltérő mérettel és távolsággal; minden harmadik körül egy apró kísérővel. Néha kettő is úton van
+ * egyszerre. Jelölőnként más (a seed a személyből jön), így nem egyszerre cseppennek.
  */
 private fun dropScript(seed: Int): List<Drop> {
     val r = java.util.Random(seed.toLong())
     val out = ArrayList<Drop>()
-    var t = 1.5f + r.nextFloat() * 4f
-    while (t < BLOB_CYCLE_S - 4f) {
-        out += Drop(t, 2.0f + r.nextFloat() * .8f, (r.nextFloat() * 2 * Math.PI).toFloat(), 6f + r.nextFloat() * 4f, 2.8f + r.nextFloat() * 1.6f, r.nextFloat() < .3f)
-        t += 4f + r.nextFloat() * 6f
+    var t = .4f + r.nextFloat() * 1.5f
+    var ang = r.nextFloat() * 2 * Math.PI.toFloat()
+    while (t < BLOB_CYCLE_S - 5f) {
+        out += Drop(t, 2.4f + r.nextFloat() * .9f, ang, 6f + r.nextFloat() * 5f, 2.8f + r.nextFloat() * 1.3f, r.nextFloat() < .3f)
+        ang = ((ang + Math.PI / 3 + r.nextFloat() * 4 * Math.PI / 3) % (2 * Math.PI)).toFloat()
+        t += 1.3f + r.nextFloat() * 2.8f
     }
     return out
 }
@@ -78,60 +97,112 @@ private fun dropScript(seed: Int): List<Drop> {
 /** Két irány különbsége (radián, -π..π). */
 private fun angDiff(a: Double, b: Double): Double { var d = (a - b) % (2 * Math.PI); if (d > Math.PI) d -= 2 * Math.PI; if (d < -Math.PI) d += 2 * Math.PI; return d }
 
+/** A perem kidudorodása a csepp irányában (p = a csepp életének aránya): nő, a kiváláskor visszacsapódik, kicsit be is horpad, majd kisimul. */
+private fun bulge(p: Double): Double = when {
+    p < .25 -> Math.sin(p / .25 * Math.PI / 2)
+    p < .45 -> 1 - (p - .25) / .2 * 1.25
+    p < .75 -> -.25 * (1 - (p - .45) / .3)
+    else -> 0.0
+}
+
+/** Smoothstep (0..1): lassan indul, középen gyors, lassan áll meg. */
+private fun smooth(u: Double): Double { val x = u.coerceIn(0.0, 1.0); return x * x * (3 - 2 * x) }
+
+/** Látható sugár → rajzolt sugár táblázata (az elmosás szigmájában), az elmosás + átlátszóság-küszöb mért viselkedéséből. */
+private val GOO_V = floatArrayOf(0f, .25f, .5f, .75f, 1f, 1.25f, 1.5f, 2f, 2.5f, 3f, 4f)
+private val GOO_R = floatArrayOf(1.05f, 1.08f, 1.129f, 1.215f, 1.336f, 1.49f, 1.67f, 2.082f, 2.53f, 2.995f, 3.95f)
+
+/**
+ * Mekkora kört kell rajzolni, hogy az elmosás és a küszöb után [v] sugarú csepp látsszon ([sigma] az elmosás szigmája,
+ * ugyanabban a mértékegységben). A kis köröket a küszöb különben teljesen elnyelné, és összemenéskor „kipukkannának”.
+ */
+private fun gooRadius(v: Float, sigma: Float): Float {
+    if (v <= 0f) return 0f
+    if (sigma <= 0f) return v
+    val x = v / sigma
+    if (x >= 4f) return (x - .05f) * sigma
+    var i = 1
+    while (x > GOO_V[i]) i++
+    val f = (x - GOO_V[i - 1]) / (GOO_V[i] - GOO_V[i - 1])
+    return (GOO_R[i - 1] + (GOO_R[i] - GOO_R[i - 1]) * f) * sigma
+}
+
 /**
  * Folyékony buborék a jelölő mögött, a jelölő keretének színével (nem halványabb nála).
- *  • A perem alig hullámzik (±1–2%), lassan, folyamatosan.
- *  • Néha (4–10 mp-enként, átlag ~7 mp) egy csepp: előbb a perem kidudorodik arra, aztán a csepp kinő, kiválik, kicsit
- *    (6–10 dp) kifelé úszik, megáll és összemegy, eltűnik – nem kering, nem tér vissza. Minden harmadik körül egy apró
- *    kísérő csepp is kiszakad mellette.
- *  • Android 12+: elmosás + átlátszóság-küszöb (metaball) – a kiváláskor a csepp „nyúlik”, mint a folyadék; régebbin egyszerű folt.
+ *  • Fodrozódás: a jelölő mögül körben kilógó perem folyamatosan hullámzik (három, eltérő sebességgel körbefutó hullám,
+ *    együtt legfeljebb ~±1,7 dp) – jól látszik, de nem leng ki nagyot.
+ *  • Csepegés: átlag ~2,7 mp-enként egy csepp. Előbb a perem kidudorodik arra, a csepp kitüremkedik, nyakat húz és
+ *    leválik; ekkor a perem visszacsapódik, és a leválás helyéről két apró fodor fut szét a peremen. A csepp 6–11 dp-re
+ *    kiúszik, megáll, és simán összemegy, eltűnik – nem kering, nem tér vissza. Minden harmadik mellől egy apró
+ *    kísérő is kiszakad.
+ *  • Android 12+: elmosás + átlátszóság-küszöb (metaball) – a kiváláskor a csepp „nyúlik”, mint a folyadék; régebbin egyszerű foltok.
  */
 @Composable
 private fun LiquidBlob(color: androidx.compose.ui.graphics.Color, seed: Int, modifier: Modifier) {
     val t = rememberInfiniteTransition(label = "blob")
     val time by t.animateFloat(0f, BLOB_CYCLE_S, infiniteRepeatable(tween((BLOB_CYCLE_S * 1000).toInt(), easing = LinearEasing), RepeatMode.Restart), label = "time")
     val script = remember(seed) { dropScript(seed) }
+    // Jelölőnként más hullámfázis, hogy két egymás melletti buborék ne mozogjon együtt
+    val phase = remember(seed) { (seed.toLong() and 0xffff).toDouble() / 0xffff * 2 * Math.PI }
+    val path = remember { Path() }
+    val active = remember { ArrayList<Drop>(4) }
+    val goo = android.os.Build.VERSION.SDK_INT >= 31
     // Átlátszóság-küszöb az elmosás után: ahol a foltok összeérnek, egybeolvadnak (metaball)
     val gooMatrix = remember { android.graphics.ColorMatrix(floatArrayOf(1f, 0f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 22f, -9f * 255f)) }
-    Box(modifier.wrapContentSize(unbounded = true).requiredSize(100.dp).graphicsLayer {
-        if (android.os.Build.VERSION.SDK_INT >= 31) {
-            val blur = android.graphics.RenderEffect.createBlurEffect(4.dp.toPx(), 4.dp.toPx(), android.graphics.Shader.TileMode.DECAL)
+    Box(modifier.wrapContentSize(unbounded = true).requiredSize(120.dp).graphicsLayer {
+        if (goo) {
+            val blur = android.graphics.RenderEffect.createBlurEffect(BLOB_BLUR_DP.dp.toPx(), BLOB_BLUR_DP.dp.toPx(), android.graphics.Shader.TileMode.DECAL)
             renderEffect = android.graphics.RenderEffect.createChainEffect(
                 android.graphics.RenderEffect.createColorFilterEffect(android.graphics.ColorMatrixColorFilter(gooMatrix)), blur).asComposeRenderEffect()
         }
     }.drawBehind {
-        val c = center; val r0 = 26.dp.toPx()
-        val drop = script.firstOrNull { time >= it.start && time < it.start + it.dur }
-        val p = drop?.let { ((time - it.start) / it.dur).toDouble() } ?: 0.0
-        // A perem kidudorodása a csepp irányában: a csepp indulásakor nő, a kiváláskor visszahúzódik
-        val swell = if (drop == null) 0.0 else if (p < .25) Math.sin(p / .25 * Math.PI / 2) else maxOf(0.0, 1 - (p - .25) / .2)
-        // Perem: kicsi, lassú, folyamatos hullámzás (eltérő sebességű szinuszok) + a kidudorodás
-        val path = Path()
-        val n = 64
-        for (i in 0..n) {
-            val a = (i % n) * (2 * Math.PI / n)
-            var k = 1 + .016 * Math.sin(3 * a + .6 * time) + .011 * Math.sin(5 * a - .45 * time) + .007 * Math.sin(2 * a + .9 * time)
-            if (drop != null) { val d = angDiff(a, drop.ang.toDouble()); k += .075 * swell * Math.exp(-(d * d) / (.28 * .28)) }
+        val c = center; val dpPx = 1.dp.toPx(); val r0 = BLOB_R0_DP * dpPx
+        val tm = time.toDouble()
+        // Az elmosás szigmája px-ben, ahogy az Android a sugárból számolja (0,57735·r + 0,5)
+        val sigma = if (goo) .57735f * BLOB_BLUR_DP * dpPx + .5f else 0f
+        // Épp úton lévő cseppek (a forgatókönyv időrendben van, egyszerre legfeljebb 2–3)
+        active.clear()
+        for (d in script) { if (d.start > time) break; if (time < d.start + d.dur) active += d }
+        // Perem: három körbefutó hullám + a cseppek kidudorodása + a kiváláskor szétfutó fodrok
+        path.reset()
+        val n = 96
+        for (i in 0 until n) {
+            val a = i * (2 * Math.PI / n)
+            var k = 1 + .030 * Math.sin(3 * a + W3 * tm + phase) + .021 * Math.sin(5 * a - W5 * tm + 1.7 + phase) + .008 * Math.sin(8 * a + W8 * tm + .4 + phase)
+            for (d in active) {
+                val p = (time - d.start) / d.dur.toDouble()
+                val da = angDiff(a, d.ang.toDouble())
+                k += .085 * bulge(p) * Math.exp(-(da * da) / (.30 * .30))
+                val tau = (p - DETACH_AT) * d.dur
+                if (tau > 0) {
+                    val amp = .022 * Math.exp(-tau) * minOf(1.0, tau / .15)
+                    val d1 = angDiff(a, d.ang + 1.6 * tau); val d2 = angDiff(a, d.ang - 1.6 * tau)
+                    k += amp * (Math.exp(-(d1 * d1) / (.35 * .35)) + Math.exp(-(d2 * d2) / (.35 * .35)))
+                }
+            }
             val x = c.x + (r0 * k * Math.cos(a)).toFloat(); val y = c.y + (r0 * k * Math.sin(a)).toFloat()
             if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
         }
         path.close()
         drawPath(path, color)
-        if (drop != null) {
-            // A csepp: kinő a peremből, kiválik (a nyaka elszakad), lassulva kifelé úszik, majd megáll és összemegy
-            val out = 1 - Math.pow(1 - minOf(1.0, p / .65), 3.0)
-            val dist = r0 + (drop.reach * out).dp.toPx()
-            val scale = if (p < .2) .6 + .4 * p / .2 else if (p < .55) 1.0 else Math.pow(maxOf(0.0, 1 - (p - .55) / .45), .8)
-            val rr = (drop.size * scale).dp.toPx().toFloat()
-            val a = drop.ang.toDouble()
+        for (d in active) {
+            val p = (time - d.start) / d.dur.toDouble()
+            val a = d.ang.toDouble()
+            // A csepp: a perem alól kitüremkedik, nyakat húz, leválik, kiúszik és megáll (smoothstep), majd összemegy
+            val off = -.6 * d.size + (d.reach + .6 * d.size) * smooth(p / .72)
+            val v = d.size * when { p < .3 -> .55 + .45 * p / .3; p < .55 -> 1.0; else -> Math.pow(maxOf(0.0, 1 - (p - .55) / .45), .7) }
+            val rr = gooRadius((v * dpPx).toFloat(), sigma)
+            val dist = r0 + off * dpPx
             if (rr > .3f) drawCircle(color, rr, androidx.compose.ui.geometry.Offset(c.x + (dist * Math.cos(a)).toFloat(), c.y + (dist * Math.sin(a)).toFloat()))
-            // Kísérő: a csepp nyomában szakad ki, kicsit oldalra, kisebb és hamarabb elfogy
-            if (drop.twin && p > .3) {
-                val q = (p - .3) / .7
-                val a2 = a + .3
-                val d2 = r0 + (drop.reach * .6 * (1 - Math.pow(1 - minOf(1.0, q / .6), 2.0))).dp.toPx()
-                val r2 = (drop.size * .42 * Math.pow(maxOf(0.0, 1 - q), .8)).dp.toPx().toFloat()
-                if (r2 > .3f) drawCircle(color, r2, androidx.compose.ui.geometry.Offset(c.x + (d2 * Math.cos(a2)).toFloat(), c.y + (d2 * Math.sin(a2)).toFloat()))
+            // Kísérő: a csepp nyomában szakad ki, kicsit oldalra, feleakkora, és hamar elfogy
+            if (d.twin && p > .32) {
+                val q = (p - .32) / .68
+                val a2 = a + .32
+                val off2 = -.3 * d.size + (d.reach * .55 + .3 * d.size) * smooth(q / .6)
+                val v2 = d.size * .5 * (if (q < .2) q / .2 else Math.pow(maxOf(0.0, 1 - (q - .2) / .8), .7))
+                val r2 = gooRadius((v2 * dpPx).toFloat(), sigma)
+                val dist2 = r0 + off2 * dpPx
+                if (r2 > .3f) drawCircle(color, r2, androidx.compose.ui.geometry.Offset(c.x + (dist2 * Math.cos(a2)).toFloat(), c.y + (dist2 * Math.sin(a2)).toFloat()))
             }
         }
     })
