@@ -310,7 +310,7 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
             if (id == SELF) {
                 if (self.error == "denied") dialog = DialogKind.PERMISSIONS
                 else { g.engine.setPermissionGranted(Perms.anyLocation(ctx)); g.engine.evaluate(); g.toast("info", "Újra keresem a helyzetedet. Ellenőrizd, hogy a telefon helymeghatározása be van-e kapcsolva.") }
-            } else toasts.add(ToastMsg("info", "${net.people[id]?.name ?: "Ő"} most nem osztja meg a helyzetét", null, "Kérés" to { askToShare(id) }))
+            } else askToShare(id)   // Koppintás a kapszulán: azonnal lekérjük (csillagozott társnál pár mp múlva látszik, és rá áll a térkép)
             return
         }
         follow = FollowReq(id, (follow?.request ?: 0) + 1)
