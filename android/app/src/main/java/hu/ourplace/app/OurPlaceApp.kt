@@ -148,6 +148,7 @@ class AppGraph(val app: Application) {
 
     // ───────── Indítás ─────────
     init {
+        dropPullNotifications()
         peers.askResponder = { dev -> onAsk(dev) }
         peers.setTrustOut(trusted.value)
         peers.sync(rooms.value, deviceId, profile.value)
@@ -231,9 +232,8 @@ class AppGraph(val app: Application) {
             // Háttérből a „Mindig” engedély nélkül a GPS csak akkor indul, ha a szolgáltatás még előtérből indult: megpróbáljuk,
             // és ha 12 mp alatt nem jön pont, a kérő megtudja az okát
             val started = System.currentTimeMillis()
-            val already = dev in engine.state.value.pulledBy
             if (engine.pullStart(dev)) {
-                if (!already) notifyPulled(dev)
+                // Külön értesítés nincs: az állandó értesítés mutatja, ki látja épp („Ági épp látja a helyzetedet”), utána visszaáll
                 if (!engine.isVisible && !hu.ourplace.app.ui.Perms.background(app)) scope.launch {
                     kotlinx.coroutines.delay(12_000)
                     if (dev in engine.state.value.pulledBy && (engine.state.value.at ?: 0L) < started) peers.sendAskReply(dev, "nobg")
@@ -244,13 +244,9 @@ class AppGraph(val app: Application) {
         shareRequests.tryEmit(dev); notifyShareAsk(dev)
         return "ask"
     }
-    private fun notifyPulled(dev: String) {
-        val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.createNotificationChannel(NotificationChannel("pulls", "Helyzet-lekérések", NotificationManager.IMPORTANCE_LOW))
-        val name = peers.state.value.people[dev]?.name ?: "Valaki"
-        val open = android.app.PendingIntent.getActivity(app, 0, Intent(app, hu.ourplace.app.ui.MainActivity::class.java), android.app.PendingIntent.FLAG_IMMUTABLE)
-        runCatching { nm.notify("pull".hashCode() xor dev.hashCode(), NotificationCompat.Builder(app, "pulls").setSmallIcon(R.drawable.ic_stat)
-            .setContentTitle("$name lekérte a helyzetedet").setContentText("Amíg nézi, csak ő látja; utána magától leáll.").setContentIntent(open).setAutoCancel(true).build()) }
+    /** A korábbi verziók külön lekérés-értesítései (minden megnézésnél új volt): a csatornájuk és a régi értesítések törlése. */
+    private fun dropPullNotifications() {
+        runCatching { (app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).deleteNotificationChannel("pulls") }
     }
 
     fun setPersonColor(id: String, color: String?) { personColors.value = setPersonColor(personColors.value, id, color); store.savePersonColors(personColors.value) }
