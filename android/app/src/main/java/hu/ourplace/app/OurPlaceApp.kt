@@ -228,9 +228,18 @@ class AppGraph(val app: Application) {
             val perm = hu.ourplace.app.ui.Perms.anyLocation(app)
             engine.setPermissionGranted(perm)
             if (!perm) return "noperm"
-            // Háttérből (zárt képernyő, készenlét) a „Mindig” engedély nélkül a GPS nem indulhat
-            if (!engine.isVisible && !hu.ourplace.app.ui.Perms.background(app)) return "nobg"
-            if (engine.pullStart(dev)) { notifyPulled(dev); return "pull" }
+            // Háttérből a „Mindig” engedély nélkül a GPS csak akkor indul, ha a szolgáltatás még előtérből indult: megpróbáljuk,
+            // és ha 12 mp alatt nem jön pont, a kérő megtudja az okát
+            val started = System.currentTimeMillis()
+            val already = dev in engine.state.value.pulledBy
+            if (engine.pullStart(dev)) {
+                if (!already) notifyPulled(dev)
+                if (!engine.isVisible && !hu.ourplace.app.ui.Perms.background(app)) scope.launch {
+                    kotlinx.coroutines.delay(12_000)
+                    if (dev in engine.state.value.pulledBy && (engine.state.value.at ?: 0L) < started) peers.sendAskReply(dev, "nobg")
+                }
+                return "pull"
+            }
         }
         shareRequests.tryEmit(dev); notifyShareAsk(dev)
         return "ask"

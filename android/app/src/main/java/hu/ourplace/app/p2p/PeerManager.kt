@@ -132,13 +132,15 @@ class PeerManager(
     fun setFocus(devices: Set<String>?) {
         if (focus == devices) return
         focus = devices
-        transport.setFocus(devices)
+        pushFocus()
         if (watchingOut) sendWatch()
     }
     private fun wantsWatch(peerId: String): Boolean {
         if (!watchingOut) return false
         val f = focus ?: return true
         val dev = peerDevice[peerId] ?: return true           // még ismeretlen: inkább nézzük
+        // Akinek nem ismerjük a helyzetét, az nem lehet a képen: nézzük, hogy (ha megoszt) megkapjuk – nem megosztónál a nézés hatástalan
+        if (_state.value.people[dev]?.points.isNullOrEmpty()) return true
         // Akitől épp helyzetet kértünk, azt nézzük (még nincs a képen, de a válaszát látni akarjuk)
         return dev in f || System.currentTimeMillis() - (askedAt[dev] ?: 0L) < ASK_PENDING_MS
     }
@@ -194,6 +196,7 @@ class PeerManager(
             // Amíg nézzük, 5 mp-enként megerősítjük – csak annak, aki a képen van (a többiek nézése 20 mp alatt lejár)
             if (watchingOut) for ((_, j) in joined) j.peers.filter { wantsWatch(it) }.takeIf { it.isNotEmpty() }?.let { j.room.send("watch", true, it) }
             refreshWatched()
+            if (focus != null && beats % 2 == 0) pushFocus()
             if (pendingAsks.entries.removeAll { System.currentTimeMillis() - it.value > ASK_PENDING_MS }) transport.setAsks(pendingAsks.keys.toSet())
             // Ismétlés csak a nézőknek (aki nem néz, annak nem küldünk)
             if (latest != null && freshLocation(latest, System.currentTimeMillis()) != null && (!economy || beats % 6 == 0))
@@ -317,7 +320,8 @@ class PeerManager(
             // amíg a friss GPS-pont meg nem érkezik (1–3 mp)
             else lastLoc?.takeIf { now - it.t <= STALE_INTRO_MS }?.let { j.room.send("loc", it.toJson(), listOf(peerId)) }
         }
-        if (dev != null && dev in trustOut) j.room.send("trust", true, listOf(peerId))
+        // A csillag állapota mindig (igaz / hamis is): a közben visszavont csillag se maradjon „lekérhető” a társnál
+        if (dev != null) j.room.send("trust", dev in trustOut, listOf(peerId))
         if (dev != null && pendingAsks.remove(dev) != null) { j.room.send("ask", true, listOf(peerId)); transport.setAsks(pendingAsks.keys.toSet()) }
         if (dev != null && !allowed(dev)) { if (wantsWatch(peerId)) j.room.send("watch", true, listOf(peerId)); return }
         if (meetingOn) j.room.send("meet", true, listOf(peerId))
@@ -503,6 +507,10 @@ class PeerManager(
 
     // ───────── Kimenő: helyzet, „Találjanak el”, gazdai műveletek, kérések ─────────
     /** @param toAll hamis: csak azoknak, akik épp néznek (élő küldés); igaz: mindenkinek (esemény: indulás / megállás, leállás). */
+    /** A legutóbbi helyzet megjegyzése küldés nélkül (senki sem néz): a csatlakozó / most néző társ azonnal ezt kapja. */
+    fun remember(m: LocationMessage) { lastLoc = m }
+    /** Megy-e most a helyzetünk (megosztás vagy lekérés): a néző jelentkezésére csak ilyenkor válaszolunk azonnal a reléken. */
+    fun setLive(on: Boolean) = transport.setLive(on)
     fun sendLocation(m: LocationMessage?, toAll: Boolean = true) {
         lastLoc = m
         nullTimers.forEach(main::removeCallbacks); nullTimers.clear()
@@ -569,6 +577,21 @@ class PeerManager(
     // ───────── Csillagok és kérésválaszok ─────────
     /** A kérés fogadója: visszaadja, mi történt ("pull" | "ask" | "sharing" | "noperm" | "nobg"). */
     var askResponder: ((String) -> String)? = null
+    /** Utólagos válasz egy kérésre (pl. a lekérés elindult, de nem jön GPS-pont: nincs „Mindig” engedély). */
+    fun sendAskReply(dev: String, st: String) {
+        for ((token, j) in joined) j.peers.filter { peerDevice[it] == dev && !isKicked(token, dev) }.takeIf { it.isNotEmpty() }?.let { j.room.send("askr", st, it) }
+    }
+    /**
+     * A „hi”-ban jelzett fókusz: akiket a képen látunk, PLUSZ akiknek még nem ismerjük a helyzetét (őket nem láthatjuk a képen, amíg
+     * nem küldenek – különben a megosztó társ sosem kerülne a térképre). A helyzetüket már ismert, de képen kívüli társak nem ébrednek.
+     */
+    private fun pushFocus() {
+        val f = focus ?: run { transport.setFocus(null); return }
+        val st = _state.value
+        val known = st.people.filterValues { it.points.isNotEmpty() }.keys
+        val members = joined.keys.flatMap { st.roster[it].orEmpty().map { e -> e.deviceId } } + st.people.keys
+        transport.setFocus(f + members.filter { it != deviceId && it !in known })
+    }
     /** Válasz a kérésünkre: (eszköz, állapot). */
     val askReplies = MutableSharedFlow<Pair<String, String>>(extraBufferCapacity = 8)
     /** Akiket mi csillagoztunk: nekik jelezzük (csatlakozáskor és változáskor). */

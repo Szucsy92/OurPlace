@@ -212,6 +212,7 @@ class SharingEngine(
         env.economy = !p
         peers().economy = c.sharing && !p
         peers().relaxed = !p
+        peers().setLive(_state.value.live)
         _awake.value = p
     }
     /** A kívánt GPS-ütem most, fix nélkül (láthatóság, megosztás, néző, navigáció változásakor). */
@@ -398,10 +399,12 @@ class SharingEngine(
             if (s.transport != transportState.mode) _state.update { it.copy(transport = transportState.mode) }
             // Álló helyzetben is csak akkor megy, ha valaki néz (az elindulás-felismeréshez itt is frissül az állapot)
             if (s.sharing) stayEvent(p, now, s.acc, s.stoppedSince ?: now, 0.0)
-            if (s.live && peers().watched.value && now - lastSent >= publishEveryMs(precise(powerContext()), visible, true)) {
+            if (s.live) {
                 val m = LocationMessage(p.lat, p.lng, now, s.acc, 0.0, s.heading, s.battery?.toDouble(), s.sharingSince, s.stoppedSince ?: now, transportState.mode, visit)
-                lastSent = now; lastLive = m; powerStats.onSent()
-                peers().sendLocation(m, toAll = false)
+                if (peers().watched.value && now - lastSent >= publishEveryMs(precise(powerContext()), visible, true)) {
+                    lastSent = now; lastLive = m; powerStats.onSent()
+                    peers().sendLocation(m, toAll = false)
+                } else peers().remember(m)
             }
         }
     }
@@ -485,11 +488,11 @@ class SharingEngine(
         if (next.sharing && stayEvent(shown, at, f.acc, f.stoppedSince, f.speed)) pm.sendDeparture(at)
         val due = next.live && (pm.watched.value && (if (isPrecise && !still) shouldSendLive(now, lastSent, lastLive, shown.lat, shown.lng, f.speed, headingState.angle, pm.sharedLine)
                                    else shouldPublishLocation(true, now, lastSent, publishEveryMs(isPrecise, visible, still))))
-        if (due) {
+        if (next.live) {
             val m = LocationMessage(shown.lat, shown.lng, at, f.acc, f.speed, headingState.angle, next.battery?.toDouble(),
                 next.sharingSince, f.stoppedSince, transportState.mode, visit)   // eredeti mérési idő: elavult mérést nem álcázunk frissnek
-            lastSent = now; lastLive = m; powerStats.onSent()
-            pm.sendLocation(m, toAll = false)
+            if (due) { lastSent = now; lastLive = m; powerStats.onSent(); pm.sendLocation(m, toAll = false) }
+            else pm.remember(m)          // nem megy ki, de a csatlakozó néző azonnal ezt kapja (nem kell a következő mérésre várnia)
         }
         // Energia (PowerMode.kt): pontos módban 1 mp (tartósan állva 3 mp); takarékosban mozgásban 10 mp, tartós állásnál a GPS szünetel.
         // Ritkítás / szüneteltetés csak akkor, ha a telefon fizikailag sem mozog, és nem jött friss mozgásjel.

@@ -53,6 +53,8 @@ class WebRtcTransport(
     @Volatile private var selfDevice: String? = null
     @Volatile private var asks: Set<String> = emptySet()
     override fun setSelf(device: String?) { selfDevice = device }
+    @Volatile private var live = false
+    override fun setLive(on: Boolean) { live = on }
     override fun setAsks(devices: Set<String>) {
         val fresh = devices - asks
         asks = devices
@@ -63,7 +65,7 @@ class WebRtcTransport(
         val me = selfDevice ?: return false
         fun has(key: String) = s.optJSONArray(key)?.let { a -> (0 until a.length()).any { a.optString(it) == me } } == true
         if (has("a")) return true
-        if (!s.optBoolean("w", false)) return false
+        if (!live || !s.optBoolean("w", false)) return false        // nem megosztó telefont a nézés nem ébreszt (nincs mit küldeni)
         return !s.has("f") || has("f")
     }
     /** Jelentkezés: néz-e most (w), és ha nem mindenkit, kiket (f) – a mélyalvó társ ebből dönti el, felébredjen-e. */

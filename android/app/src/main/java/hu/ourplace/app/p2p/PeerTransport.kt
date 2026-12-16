@@ -46,6 +46,8 @@ interface PeerTransport {
     fun setSelf(device: String?) {}
     /** Függő helyzetkérések (eszközazonosítók): a „hi” viszi, így az alvó társ is azonnal megkapja. */
     fun setAsks(devices: Set<String>) {}
+    /** Megy-e most a helyzetünk: néző jelentkezésére csak ilyenkor válaszolunk azonnal (a nem megosztó telefon nem ébred). */
+    fun setLive(on: Boolean) {}
     /** Háttér (senki sem néz, nincs navigáció): ritkább jelentkezés, a CPU alhat. */
     fun setRelaxed(on: Boolean) {}
     /** Ébresztéskor: elavult kapcsolatok frissítése, jelentkezés. */
