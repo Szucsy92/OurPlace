@@ -268,7 +268,7 @@ class SharingEngine(
         peers().audience = null
         _state.update { it.copy(sharing = on, sharingSince = if (on) System.currentTimeMillis() else null) }
         store.savePrefs(store.loadPrefs().copy(sharing = on))
-        if (!on) peers().sendLocation(null) else { lastSent = 0 }
+        if (!on) peers().sendLocation(null) else { lastSent = 0; depStay = null; depStopped = false }
         evaluate()
     }
 
@@ -277,6 +277,22 @@ class SharingEngine(
     fun setNavigating(on: Boolean) { if (navigating == on) return; navigating = on; if (on) restartWithInterval(ACTIVE_GPS_MS); evaluate() }
 
     private fun shouldTrack() = granted && (visible || _state.value.live || navigating)
+
+    // ───────── Esemény-küldés (senki sem néz) ─────────
+    /** A saját „elindult” felismerés állapota (ugyanaz a logika, mint a fogadó oldalon: Departure.kt). */
+    private var depStay: Stay? = null
+    private var depStopped = false
+    /** Igaz, ha most indultunk el egy legalább 90 mp-es megállás után (ugyanaz a felismerés, mint korábban a fogadó oldalon: Departure.kt). */
+    private fun stayEvent(p: LatLng, at: Long, acc: Double?, stoppedSince: Long?, speed: Double?): Boolean {
+        val stopped = stoppedSince != null
+        val stopNow = stopped && !depStopped
+        depStopped = stopped
+        // Megálláskor a horgony a megállás pontja (innen számít a 90 mp-es „álló” idő)
+        val prev = if (stopNow) null else depStay
+        val (next, departed) = departureStep(prev, p, at, acc, stoppedSince, speed)
+        depStay = next
+        return departed
+    }
 
     // ───────── Lekérés: csillagozott társ kéri a helyzetünket, a megosztás ki van kapcsolva ─────────
     private val pullSeen = HashMap<String, Long>()
@@ -380,10 +396,12 @@ class SharingEngine(
             // Szüneteltetett GPS mellett nem jön fix, ami a módot frissítené: a hosszú állás itt is leváltja az autós / biciklis módot
             transportState = updateTransport(transportState, 0.0, now, s.manualTransport, stillForMs = now - (s.stoppedSince ?: now))
             if (s.transport != transportState.mode) _state.update { it.copy(transport = transportState.mode) }
-            if (s.live && now - lastSent >= publishEveryMs(precise(powerContext()), visible, true)) {
+            // Álló helyzetben is csak akkor megy, ha valaki néz (az elindulás-felismeréshez itt is frissül az állapot)
+            if (s.sharing) stayEvent(p, now, s.acc, s.stoppedSince ?: now, 0.0)
+            if (s.live && peers().watched.value && now - lastSent >= publishEveryMs(precise(powerContext()), visible, true)) {
                 val m = LocationMessage(p.lat, p.lng, now, s.acc, 0.0, s.heading, s.battery?.toDouble(), s.sharingSince, s.stoppedSince ?: now, transportState.mode, visit)
                 lastSent = now; lastLive = m; powerStats.onSent()
-                peers().sendLocation(m)
+                peers().sendLocation(m, toAll = false)
             }
         }
     }
@@ -461,13 +479,17 @@ class SharingEngine(
         lastCalm = calm
         val ctxP = powerContext(); val isPrecise = precise(ctxP)
         // Élő módban mozgás közben előrejelzéses küldés (DeadReckoning.kt): a fogadó ugyanazt jósolja, mi csak eltérésnél (vagy 5 mp-enként) küldünk
-        val due = next.live && (if (isPrecise && !still) shouldSendLive(now, lastSent, lastLive, shown.lat, shown.lng, f.speed, headingState.angle, pm.sharedLine)
-                                   else shouldPublishLocation(true, now, lastSent, publishEveryMs(isPrecise, visible, still)))
+        // Küldés csak annak, aki NÉZ (nyitott app, bekapcsolt képernyő, a képen vagyunk) – navigáció, saját követés, rögzítés közben is:
+        // a GPS ilyenkor nekünk fut, a társnak nem kell. Az elindulást a saját telefonunk ismeri fel, és csak egy „elindult” jelzés
+        // megy ki mindenkinek (helyzet nélkül); aki kíváncsi, megnézi.
+        if (next.sharing && stayEvent(shown, at, f.acc, f.stoppedSince, f.speed)) pm.sendDeparture(at)
+        val due = next.live && (pm.watched.value && (if (isPrecise && !still) shouldSendLive(now, lastSent, lastLive, shown.lat, shown.lng, f.speed, headingState.angle, pm.sharedLine)
+                                   else shouldPublishLocation(true, now, lastSent, publishEveryMs(isPrecise, visible, still))))
         if (due) {
             val m = LocationMessage(shown.lat, shown.lng, at, f.acc, f.speed, headingState.angle, next.battery?.toDouble(),
                 next.sharingSince, f.stoppedSince, transportState.mode, visit)   // eredeti mérési idő: elavult mérést nem álcázunk frissnek
             lastSent = now; lastLive = m; powerStats.onSent()
-            pm.sendLocation(m)
+            pm.sendLocation(m, toAll = false)
         }
         // Energia (PowerMode.kt): pontos módban 1 mp (tartósan állva 3 mp); takarékosban mozgásban 10 mp, tartós állásnál a GPS szünetel.
         // Ritkítás / szüneteltetés csak akkor, ha a telefon fizikailag sem mozog, és nem jött friss mozgásjel.

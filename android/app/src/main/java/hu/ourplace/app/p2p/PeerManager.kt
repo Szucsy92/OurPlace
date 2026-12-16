@@ -22,6 +22,7 @@ import android.os.Looper
 import hu.ourplace.app.data.LocalProfile
 import hu.ourplace.app.data.Store
 import hu.ourplace.app.domain.*
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -192,11 +193,12 @@ class PeerManager(
             if (watchingOut) for ((_, j) in joined) j.peers.filter { wantsWatch(it) }.takeIf { it.isNotEmpty() }?.let { j.room.send("watch", true, it) }
             refreshWatched()
             if (pendingAsks.entries.removeAll { System.currentTimeMillis() - it.value > ASK_PENDING_MS }) transport.setAsks(pendingAsks.keys.toSet())
+            // Ismétlés csak a nézőknek (aki nem néz, annak nem küldünk)
             if (latest != null && freshLocation(latest, System.currentTimeMillis()) != null && (!economy || beats % 6 == 0))
-                for ((t, j) in joined) sendToViewers(t, j, "loc", latest.toJson())
+                for ((t, j) in joined) watcherTargets(t, j).takeIf { it.isNotEmpty() }?.let { j.room.send("loc", latest.toJson(), it) }
             if (meetingOn) for ((t, j) in joined) sendToViewers(t, j, "meet", true)   // az elveszett jelzés pótlása
             // A navigáció (útvonal is) 30 mp-enként újra kimegy: a később csatlakozók és az elveszett üzenetek miatt
-            if (navOut != null && lastLoc != null && beats % 6 == 0) for ((t, j) in joined) sendToViewers(t, j, "nav", navOut!!.toJson())
+            if (navOut != null && lastLoc != null && beats % 6 == 0) for ((t, j) in joined) watcherTargets(t, j).takeIf { it.isNotEmpty() }?.let { j.room.send("nav", navOut!!.toJson(), it) }
             main.postDelayed(this, 5000)
         }
     }
@@ -372,6 +374,16 @@ class PeerManager(
                 else if (c.target == deviceId) { remember(c); updateRoster { dropRoster(it, token) }; onRoomClosed(token, "kicked") }
                 else if (c.target != null) { remember(c); dropDevice(token, c.target) }
             }
+            "dep" -> {
+                // Egy társ elindult (az ő telefonja ismerte fel): értesítés, időponttal; az ismétlések egyszer számítanak
+                val o = data as? JSONObject ?: return
+                val dev = o.optString("dev"); val t = o.optLong("t")
+                if (dev.isEmpty() || dev == deviceId || t <= 0 || isKicked(token, dev)) return
+                if (t <= (seenDeps[dev] ?: 0L)) return                  // ismétlés vagy régebbi indulás: már jeleztük
+                seenDeps[dev] = t
+                val name = o.optString("name").ifEmpty { _state.value.people[dev]?.name ?: "Valaki" }
+                departures.tryEmit(Triple(dev, name, t))
+            }
             "ask" -> {
                 if (peerId !in j.peers || !parseShareRequest(data)) return
                 peerDevice[peerId]?.let(onShareRequest)
@@ -472,10 +484,11 @@ class PeerManager(
     }
 
     // ───────── Kimenő: helyzet, „Találjanak el”, gazdai műveletek, kérések ─────────
-    fun sendLocation(m: LocationMessage?) {
+    /** @param toAll hamis: csak azoknak, akik épp néznek (élő küldés); igaz: mindenkinek (esemény: indulás / megállás, leállás). */
+    fun sendLocation(m: LocationMessage?, toAll: Boolean = true) {
         lastLoc = m
         nullTimers.forEach(main::removeCallbacks); nullTimers.clear()
-        broadcast(m)
+        if (m == null || toAll) broadcast(m) else for ((t, j) in joined) watcherTargets(t, j).takeIf { it.isNotEmpty() }?.let { j.room.send("loc", m.toJson(), it) }
         // A „megosztás leállt” jelzés elveszhet: röviden megismételjük, amíg a megosztás ki van kapcsolva.
         if (m == null) for (ms in longArrayOf(1500, 5000)) {
             val r = Runnable { if (lastLoc == null) broadcast(null) }
@@ -483,6 +496,8 @@ class PeerManager(
         }
     }
     private fun broadcast(m: LocationMessage?) { for ((t, j) in joined) sendToViewers(t, j, "loc", m.toJson()) }
+    /** Akik épp néznek (a „nézem” jelzésük él): csak nekik megy az élő helyzet és az ismétlés. */
+    private fun watcherTargets(token: String, j: Joined): List<String> = System.currentTimeMillis().let { now -> viewers(token, j).filter { pid -> peerDevice[pid]?.let { d -> watchers[d]?.let { now - it <= WATCH_TTL_MS } } == true } }
 
     /** Navigáció: a szobatársak látják az úticélt, az érkezést és az útvonalat (csak bekapcsolt megosztás mellett). null = vége. */
     fun sendNav(n: PeerNav?) {
@@ -533,6 +548,21 @@ class PeerManager(
         return sent || joined.isNotEmpty()
     }
     private val pendingAsks = HashMap<String, Long>()
+    // ───────── Elindulás-jelzés ─────────
+    /** Társ elindult: (eszköz, név, mikor) – az app értesítést ad róla. */
+    val departures = MutableSharedFlow<Triple<String, String, Long>>(extraBufferCapacity = 8)
+    private val seenDeps = HashMap<String, Long>()
+    /**
+     * Elindultunk (a saját telefonunk ismerte fel): minden szobatárs megkapja a reléken át, akkor is, ha alszik vagy épp nem
+     * kapcsolódik. Az alvó telefon a relékapcsolatát 4 percenként frissíti, ezért 1 és 4 perc múlva megismételjük.
+     */
+    fun sendDeparture(at: Long) {
+        val name = hello?.name ?: return; val dev = deviceId ?: return
+        val d = JSONObject().put("dev", dev).put("name", name).put("t", at)
+        val send = Runnable { for ((_, j) in joined) j.room.broadcastEvent("dep", d) }
+        send.run()
+        for (ms in longArrayOf(60_000, 240_000)) main.postDelayed(send, ms)
+    }
     private val askedAt = HashMap<String, Long>()
     /** Ebben az előtér-ülésben lekért társak: kikapcsolt-bekapcsolt képernyő után újra kérjük őket; háttérbe tételkor törlődik. */
     private val sessionAsks = LinkedHashSet<String>()

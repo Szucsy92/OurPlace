@@ -282,6 +282,8 @@ class WebRtcTransport(
             if (s.optString("t") == "msg") {
                 val to = s.optJSONArray("to")
                 if (to != null && (0 until to.length()).none { to.optString(it) == selfId }) return
+                // Szóró esemény (pl. „elindult”): csak kézbesítjük, kapcsolatot nem építünk miatta
+                if (s.optBoolean("b")) { s.optString("a").takeIf { it.isNotEmpty() }?.let { listener.onMessage(it, s.opt("d"), from) }; return }
                 if (!linked(from) && relayPeers.add(from)) { unlinkedSince[from] = now - RELAY_AFTER_MS; listener.onPeerJoin(from) }
                 val a = s.optString("a"); if (a.isEmpty()) return
                 listener.onMessage(a, s.opt("d"), from)
@@ -352,6 +354,10 @@ class WebRtcTransport(
             }
             val viaRelay = relayPeers.filter { (targets == null || it in targets) && !linked(it) }
             if (viaRelay.isNotEmpty()) relaySend(action, data, viaRelay)
+        }
+
+        override fun broadcastEvent(action: String, data: Any?) {
+            main.post { if (!left) signaling.publish(JSONObject().put("t", "msg").put("b", true).put("from", selfId).put("a", action).put("d", data ?: JSONObject.NULL)) }
         }
 
         override fun disconnect(peerId: String) { main.post { relayPeers.remove(peerId); seenAt.remove(peerId); drop(peerId, false) } }

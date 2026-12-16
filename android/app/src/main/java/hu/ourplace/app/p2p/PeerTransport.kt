@@ -28,6 +28,8 @@ interface PeerRoom {
     fun send(action: String, data: Any?, targets: Collection<String>? = null)
     /** A közvetlen kapcsolat bontása (pl. a gazda által eltávolított tagnál), értesítés nélkül. */
     fun disconnect(peerId: String)
+    /** Esemény mindenkinek a reléken át (az alvó, kapcsolat nélküli társ is megkapja); nem épít kapcsolatot. */
+    fun broadcastEvent(action: String, data: Any?) {}
     fun leave()
 }
 
