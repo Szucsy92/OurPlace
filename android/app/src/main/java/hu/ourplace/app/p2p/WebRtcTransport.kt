@@ -46,6 +46,13 @@ class WebRtcTransport(
     // ───────── Takarékos jelentkezés és rövid ébrenlét ─────────
     /** Háttérben (senki sem néz, nincs navigáció) a CPU alhat: a jelentkezés ritkul, bejövő jelzésre rövid ideig ébren marad. */
     @Volatile private var relaxed = false
+    @Volatile private var looking = false
+    @Volatile private var focus: Set<String>? = null
+    override fun setLooking(on: Boolean) { looking = on }
+    override fun setFocus(devices: Set<String>?) { focus = devices }
+    /** Jelentkezés: néz-e most (w), és ha nem mindenkit, kiket (f) – a mélyalvó társ ebből dönti el, felébredjen-e. */
+    private fun hi(selfId: String): JSONObject = JSONObject().put("t", "hi").put("from", selfId).put("w", looking)
+        .apply { if (looking) focus?.let { put("f", JSONArray(it.toList())) } }
     override fun setRelaxed(on: Boolean) {
         if (relaxed == on) return
         relaxed = on
@@ -79,10 +86,14 @@ class WebRtcTransport(
 
     override fun join(token: String, listener: RoomListener): PeerRoom = Room(token, listener)
 
-    override fun peek(token: String, onSeen: () -> Unit): () -> Unit {
+    override fun peek(token: String, self: String?, onSeen: () -> Unit): () -> Unit {
         // Mélyalvásból: a közös relékapcsolat (ha alvás közben megszakadt, újraépül) – nem nyit külön kapcsolatokat
         pool.refreshStale(KEEPALIVE_STALE_MS)
-        val sig = NostrSignaling(pool, RoomCrypto(token)) { s -> if (s.optString("t") == "hi") onSeen() }
+        val sig = NostrSignaling(pool, RoomCrypto(token)) { s ->
+            if (s.optString("t") != "hi" || !s.optBoolean("w", true)) return@NostrSignaling   // régi kliens (nincs „w”): találat
+            val f = s.optJSONArray("f")
+            if (f == null || self == null || (0 until f.length()).any { f.optString(it) == self }) onSeen()
+        }
         sig.start()
         return { sig.close() }
     }
@@ -105,7 +116,7 @@ class WebRtcTransport(
         private val announce = object : Runnable {
             override fun run() {
                 if (left) return
-                signaling.publish(JSONObject().put("t", "hi").put("from", selfId))
+                signaling.publish(hi(selfId))
                 reap(); updateRelay()
                 main.postDelayed(this, nextAnnounceMs())
             }
@@ -113,7 +124,8 @@ class WebRtcTransport(
         /** Előtérben: kapcsolat nélkül 4, kapcsolattal 12 mp. Háttérben: kapcsolattal 60 mp, nélküle fokozatosan ritkulva 60 mp-ig. */
         private fun nextAnnounceMs(): Long {
             val linked = links.values.any { it.open } || relayPeers.isNotEmpty()
-            if (!relaxed) { quiet = 0; return if (linked) 12_000 else 4_000 }
+            // Néző kapcsolattal: 8 mp (a mélyalvó társ 9 mp-es ellenőrző ablaka biztosan elkapja)
+            if (!relaxed) { quiet = 0; return if (linked) (if (looking) 8_000 else 12_000) else 4_000 }
             if (linked) return 60_000
             return minOf(60_000L, 4_000L shl minOf(quiet++, 4))
         }
@@ -269,7 +281,7 @@ class WebRtcTransport(
                         if (now - (lastOffer[from] ?: 0L) >= wait) { lastOffer[from] = now; startOffer(from) }
                     } else if (from !in relayPeers && now - lastHiReply > 3000) {
                         // Mi várjuk az ajánlatot: azonnal jelentkezünk, hogy a másik fél ne a mi (háttérben ritka) „hi”-nkre várjon
-                        lastHiReply = now; signaling.publish(JSONObject().put("t", "hi").put("from", selfId))
+                        lastHiReply = now; signaling.publish(hi(selfId))
                     }
                 }
                 "offer" -> if (to == selfId) acceptOffer(from, s.optString("sdp"))

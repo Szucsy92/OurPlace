@@ -34,7 +34,12 @@ interface PeerRoom {
 interface PeerTransport {
     fun join(token: String, listener: RoomListener): PeerRoom
     /** Könnyű hallgatózás: csak a jelzőcsatornán figyel, jelentkezett-e valaki a szobában (nem épít kapcsolatot). A visszatérő függvény leállítja. */
-    fun peek(token: String, onSeen: () -> Unit): () -> Unit = { }
+    /** Mélyalvásból: csak akkor találat, ha valaki NÉZ, és (ha megadta) minket néz (self = saját eszközazonosító). */
+    fun peek(token: String, self: String?, onSeen: () -> Unit): () -> Unit = { }
+    /** Az app látható (a „hi” ezt viszi: a mélyalvó társ csak erre ébred). */
+    fun setLooking(on: Boolean) {}
+    /** Kiket nézünk (eszközazonosítók; null: mindenkit). */
+    fun setFocus(devices: Set<String>?) {}
     /** Háttér (senki sem néz, nincs navigáció): ritkább jelentkezés, a CPU alhat. */
     fun setRelaxed(on: Boolean) {}
     /** Ébresztéskor: elavult kapcsolatok frissítése, jelentkezés. */

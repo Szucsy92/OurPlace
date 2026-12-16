@@ -101,7 +101,34 @@ class PeerManager(
     fun setWatching(on: Boolean) {
         if (watchingOut == on) return
         watchingOut = on
-        for ((_, j) in joined) j.room.send("watch", on)
+        transport.setLooking(on)
+        sendWatch()
+    }
+    /** Kiket nézünk valójában (a térképen látszanak / követjük / nyitva a buborékuk); null: mindenkit (nincs térkép). */
+    private var focus: Set<String>? = null
+    /**
+     * Csak az kap „nézem” jelzést, aki a képen van: a többiek takarékos módban maradnak (a jelölőjük nem látszik, a pontosság
+     * nem számít). Amint valaki a képre kerül, azonnal megkapja, és pontosra vált.
+     */
+    fun setFocus(devices: Set<String>?) {
+        if (focus == devices) return
+        focus = devices
+        transport.setFocus(devices)
+        if (watchingOut) sendWatch()
+    }
+    private fun wantsWatch(peerId: String): Boolean {
+        if (!watchingOut) return false
+        val f = focus ?: return true
+        val dev = peerDevice[peerId] ?: return true           // még ismeretlen: inkább nézzük
+        return dev in f
+    }
+    /** A „nézem” állapot kiküldése társanként (igaz / hamis). */
+    private fun sendWatch() {
+        for ((_, j) in joined) {
+            val (yes, no) = j.peers.partition { wantsWatch(it) }
+            if (yes.isNotEmpty()) j.room.send("watch", true, yes)
+            if (no.isNotEmpty()) j.room.send("watch", false, no)
+        }
     }
     private fun refreshWatched() {
         val now = System.currentTimeMillis()
@@ -118,7 +145,9 @@ class PeerManager(
      * Igaz → érdemes teljesen felébredni; hamis → vissza az alvásba. A hívó szálon (main) kapja meg az eredményt.
      */
     fun lightCheck(windowMs: Long, done: (Boolean) -> Unit) {
-        if (joined.values.any { it.peers.isNotEmpty() }) { done(true); return }
+        // Találat csak akkor, ha valaki NÉZ (nem elég, hogy él a kapcsolat vagy jelen van a szobában): különben feleslegesen ébrednénk
+        refreshWatched()
+        if (_watched.value) { done(true); return }
         val tokens = joined.keys.toList()
         if (tokens.isEmpty()) { done(false); return }
         val closers = mutableListOf<() -> Unit>()
@@ -129,7 +158,10 @@ class PeerManager(
             closers.forEach { runCatching { it() } }
             done(found)
         }
-        for (t in tokens) closers.add(transport.peek(t) { finish(true) })
+        for (t in tokens) closers.add(transport.peek(t, deviceId) { finish(true) })
+        // Kapcsolódó néző a csatornán jelez („watch”): az ablak alatt ezt is figyeljük
+        val poll = object : Runnable { override fun run() { if (finished) return; refreshWatched(); if (_watched.value) finish(true) else main.postDelayed(this, 1000) } }
+        main.postDelayed(poll, 1000)
         main.postDelayed({ finish(false) }, windowMs)
     }
 
@@ -137,7 +169,8 @@ class PeerManager(
         override fun run() {
             val latest = lastLoc
             beats++
-            if (watchingOut) for ((_, j) in joined) j.room.send("watch", true)       // amíg nézzük, 5 mp-enként megerősítjük
+            // Amíg nézzük, 5 mp-enként megerősítjük – csak annak, aki a képen van (a többiek nézése 20 mp alatt lejár)
+            if (watchingOut) for ((_, j) in joined) j.peers.filter { wantsWatch(it) }.takeIf { it.isNotEmpty() }?.let { j.room.send("watch", true, it) }
             refreshWatched()
             if (latest != null && freshLocation(latest, System.currentTimeMillis()) != null && (!economy || beats % 6 == 0))
                 for ((t, j) in joined) sendToViewers(t, j, "loc", latest.toJson())
@@ -240,7 +273,7 @@ class PeerManager(
         if (a is Announcement.Send) j.room.send("loc", a.msg.toJson(), listOf(peerId))
         if (meetingOn) j.room.send("meet", true, listOf(peerId))
         navOut?.let { if (lastLoc != null) j.room.send("nav", it.toJson(), listOf(peerId)) }
-        if (watchingOut) j.room.send("watch", true, listOf(peerId))
+        if (wantsWatch(peerId)) j.room.send("watch", true, listOf(peerId))
     }
 
     private fun peerLeft(token: String, j: Joined, peerId: String) {

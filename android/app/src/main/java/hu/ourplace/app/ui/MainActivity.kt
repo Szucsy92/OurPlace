@@ -65,10 +65,20 @@ class MainActivity : ComponentActivity() {
             }
     }
 
+    private var started = false
     private val appVisible = object : DefaultLifecycleObserver {
         // Előtér: pontos mód, és a társaknak jelezzük, hogy nézzük őket (náluk is valós idejű lesz a küldés)
-        override fun onStart(owner: LifecycleOwner) { graph.engine.setVisible(true); graph.peers.setWatching(true); graph.peers.wake(); graph.onForeground() }
-        override fun onStop(owner: LifecycleOwner) { graph.engine.setVisible(false); graph.peers.setWatching(false) }
+        override fun onStart(owner: LifecycleOwner) { started = true; syncVisible(); graph.peers.wake(); graph.onForeground() }
+        override fun onStop(owner: LifecycleOwner) { started = false; syncVisible() }
+    }
+    /**
+     * „Látható” csak az, ami valóban a szemünk előtt van: előtérben az app ÉS be van kapcsolva a képernyő. A zárolt képernyő
+     * fölött (navigáció / beállítás) kikapcsolt kijelzővel az Android nem mindig állítja le az activityt – ilyenkor korábban órákig
+     * „néztük” a társakat (náluk és nálunk is pontos mód, 1 mp-es GPS).
+     */
+    private fun syncVisible() {
+        val on = started && (getSystemService(POWER_SERVICE) as android.os.PowerManager).isInteractive
+        graph.engine.setVisible(on); graph.peers.setWatching(on)
     }
 
     private fun refreshPerms() { graph.engine.setPermissionGranted(Perms.anyLocation(this)); graph.engine.setStepsAllowed(Perms.motion(this)); permTick.intValue++ }
@@ -96,7 +106,7 @@ class MainActivity : ComponentActivity() {
         // Amíg az app előtérben van (feloldott telefonon), a képernyő nem alszik el magától – a bekapcsoló gombbal lehet lezárni.
         // Zárképernyő felett (pl. manővernél felkapcsolt képernyő) nem tartjuk ébren: a szokásos idő után kikapcsol.
         updateKeepOn()
-        androidx.core.content.ContextCompat.registerReceiver(this, screenRx, android.content.IntentFilter().apply { addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_USER_PRESENT) },
+        androidx.core.content.ContextCompat.registerReceiver(this, screenRx, android.content.IntentFilter().apply { addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_USER_PRESENT) },
             androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
         // Zárképernyő felett: navigáció közben mindig, egyébként a beállítás szerint. Csak akkor látszik a zár felett, ha
         // lezáráskor az app volt előtérben; ha közben elhagytad (kezdőképernyő), a szokásos zárképernyő jön.
@@ -120,6 +130,7 @@ class MainActivity : ComponentActivity() {
     private val screenRx = object : android.content.BroadcastReceiver() {
         override fun onReceive(c: android.content.Context, i: Intent) {
             if (i.action == Intent.ACTION_SCREEN_OFF) window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else updateKeepOn()
+            syncVisible()
         }
     }
     private fun updateKeepOn() {
