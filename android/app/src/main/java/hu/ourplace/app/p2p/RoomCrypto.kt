@@ -22,11 +22,13 @@ class RoomCrypto(token: String) {
     private val key = SecretKeySpec(Schnorr.sha256("ourplace/v1/key/$token".toByteArray()), "AES")
     private val rnd = SecureRandom()
 
+    /** Titkosítás a szobakulccsal (AES-GCM, véletlen nonce) → Base64. */
     fun encrypt(plain: String): String {
         val iv = ByteArray(12).also { rnd.nextBytes(it) }
         val c = Cipher.getInstance("AES/GCM/NoPadding"); c.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(128, iv))
         return Base64.getUrlEncoder().withoutPadding().encodeToString(iv + c.doFinal(plain.toByteArray(Charsets.UTF_8)))
     }
+    /** Visszafejtés; hibás vagy idegen üzenetnél null. */
     fun decrypt(b64: String): String? = runCatching {
         val raw = Base64.getUrlDecoder().decode(b64)
         val c = Cipher.getInstance("AES/GCM/NoPadding"); c.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, raw.copyOfRange(0, 12)))

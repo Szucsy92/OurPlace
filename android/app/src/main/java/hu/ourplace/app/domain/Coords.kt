@@ -29,6 +29,7 @@ import java.net.URLDecoder
 /** Felismert hely: koordináta és (ha a linkben volt) név. */
 data class CoordHit(val lat: Double, val lng: Double, val name: String?)
 
+/** Érvényes koordinátapár-e (és nem a 0,0). */
 private fun ok(lat: Double, lng: Double) = lat in -90.0..90.0 && lng in -180.0..180.0 && !(lat == 0.0 && lng == 0.0)
 private const val NUM = "[-+]?\\d{1,3}(?:\\.\\d+)?"
 
@@ -38,6 +39,7 @@ fun parseCoordinates(input: String): CoordHit? {
     if (raw.isEmpty()) return null
     val text = runCatching { URLDecoder.decode(raw.replace("+", "%2B"), "UTF-8") }.getOrDefault(raw)
     val name = Regex("/maps/place/([^/@?]+)").find(text)?.groupValues?.get(1)?.replace('+', ' ')?.trim()?.takeIf { it.isNotEmpty() && parsePair(it) == null }
+    /** Találat, ha érvényes. */
     fun hit(lat: Double, lng: Double) = if (ok(lat, lng)) CoordHit(lat, lng, name) else null
 
     val host = Regex("https?://([^/?#]+)").find(text)?.groupValues?.get(1)?.lowercase() ?: ""
@@ -100,9 +102,11 @@ private fun parsePair(t: String): Pair<Double, Double>? {
     return null
 }
 
+/** Fok-perc-másodperc formátum (47°05′12″ É 17°54′30″ K). */
 private fun parseDms(t: String): Pair<Double, Double>? {
     val re = Regex("(\\d{1,3})[°º]\\s*(\\d{1,2})['′’]\\s*(\\d{1,2}(?:[.,]\\d+)?)?(?:\"|″|'')?\\s*(Ny|[NSÉDEWK])", RegexOption.IGNORE_CASE)
     val ms = re.findAll(t).toList(); if (ms.size < 2) return null
+    /** Egy DMS-koordináta értéke és égtája. */
     fun v(m: MatchResult): Pair<Double, Char> {
         val d = m.groupValues[1].toDouble() + m.groupValues[2].toDouble() / 60 + (m.groupValues[3].replace(',', '.').toDoubleOrNull() ?: 0.0) / 3600
         val h = m.groupValues[4].uppercase()
@@ -116,7 +120,6 @@ private fun parseDms(t: String): Pair<Double, Double>? {
 
 /** Rövid Google Maps-link (kibontás kell: hálózati átirányítás). */
 fun isShortMapLink(t: String) = Regex("https?://(maps\\.app\\.goo\\.gl|goo\\.gl/maps|g\\.co/kgs)/\\S+").containsMatchIn(t)
-fun shortMapLink(t: String) = Regex("https?://(maps\\.app\\.goo\\.gl|goo\\.gl/maps|g\\.co/kgs)/\\S+").find(t)?.value
 
 // ───────── MGRS / UTM (WGS84) ─────────
 private const val WGS_A = 6378137.0
@@ -198,6 +201,7 @@ private val OLC_RES = doubleArrayOf(20.0, 1.0, .05, .0025, .000125)
 /** Kód a szövegben; [full]: 8 jegy a + előtt (önmagában dekódolható), [locality]: a rövid kód utáni településnév. */
 data class PlusCode(val code: String, val full: Boolean, val locality: String?)
 
+/** Plus Code (pl. 8FVC9G8F+6X) felismerése. */
 fun plusCode(t: String): PlusCode? {
     val m = Regex("(?<![0-9A-Za-z])([23456789CFGHJMPQRVWXcfghjmpqrvwx]{2,8})\\+([23456789CFGHJMPQRVWXcfghjmpqrvwx]{2,3})?(?![0-9A-Za-z])").find(t) ?: return null
     val pre = m.groupValues[1].uppercase()
@@ -258,6 +262,7 @@ fun unwrapConsent(url: String): String {
 fun linkPlaceQuery(url: String?, sharedText: String? = null): String? {
     if (url == null && sharedText != null && Regex("(?i)^(google\\.navigation|waze):").containsMatchIn(sharedText.trim()))
         return linkPlaceQuery(normalizeMapUri(sharedText.trim()), null)
+    /** URL-dekódolás (hibánál az eredeti). */
     fun dec(v: String) = runCatching { URLDecoder.decode(v, "UTF-8") }.getOrDefault(v).trim()
     val u = url?.let { unwrapConsent(it) }
     val fromUrl = u?.let {

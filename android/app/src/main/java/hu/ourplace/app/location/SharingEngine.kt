@@ -12,8 +12,10 @@
 //   • Energia-mód: pontos (látható / navigáció / néző) vagy takarékos (ritkított, állva szünetelő GPS)
 //   • Irány (iránytű / GPS)
 //   • Vezérlés: engedély, láthatóság, megosztás, navigáció, közlekedés
-//   • Követés indítása / leállítása
-//   • onFix – egy fix teljes feldolgozása
+//   • Lekérés – csillagozott társ kéri kikapcsolt megosztás mellett: csak neki, csak amíg néz
+//   • Elindulás-felismerés – a saját telefon ismeri fel, és „elindult” jelzést küld (helyzet nélkül)
+//   • Követés indítása / leállítása (takarékos módban kötegelt GPS)
+//   • onFix – egy fix teljes feldolgozása; küldés csak nézőnek, a legutóbbi helyzet mindig frissen tartva
 // ══════════════════════════════════════════════════════════════════════════════
 
 package hu.ourplace.app.location
@@ -66,6 +68,7 @@ class SharingEngine(
     /** A saját nyomvonal az engine-ben épül (nem a UI-ban): a UI háttérben nem rekomponálódik, így ott a pontok kimaradtak és visszatéréskor egyenes vonal húzódott. */
     private val _track = MutableStateFlow<List<TrackPoint>>(emptyList())
     val track: StateFlow<List<TrackPoint>> = _track.asStateFlow()
+    /** A saját nyomvonal törlése. */
     fun clearTrack() { _track.value = clearTrackHistory(_track.value) }
     /** Az utolsó mentett saját hely: csak a kezdő kamerához kell (nem jelölő és nem nyomvonal-pont). */
     val lastKnown: LatLng? = store.loadLastPos()
@@ -87,6 +90,7 @@ class SharingEngine(
         filter = newFilter(); recentFixes.clear()
         return true
     }
+    /** A mérés-rögzítés leállítása. */
     fun stopMeasure() = measure.stop()
     private var filter = newFilter()
     private var savedAnchor: LatLng? = null; private var savedAnchorAt = 0L
@@ -106,6 +110,7 @@ class SharingEngine(
     private var anchorForWake: LatLng? = null
     private var placeStay: PlaceStay? = store.loadPlaceStay()
     private var placeStaySaved: PlaceStay? = placeStay
+    /** Melyik saját helyen vagyunk (Wi-Fi vagy távolság szerint), és mióta. */
     private fun trackPlace(p: LatLng, wifiPlaceId: String?, now: Long): PlaceVisit? {
         placeStay = updatePlaceStay(placeStay, places, p, wifiPlaceId, now)
         placeStay?.let { s ->
@@ -137,6 +142,7 @@ class SharingEngine(
     val wifi: StateFlow<WifiStatus> = _wifi.asStateFlow()
     /** Friss (legfeljebb 2 perces) felmérés a tanításhoz; null, ha nincs. */
     fun freshWifiScan(now: Long = System.currentTimeMillis()): Map<String, Int>? = _wifi.value.takeIf { now - it.at < 120_000 && it.scan.isNotEmpty() }?.scan
+    /** Wi-Fi-keresés eredménye: helyfelismerés, rögzítés a hely pontjára. */
     private fun onWifiScan(scan: Map<String, Int>) {
         val now = System.currentTimeMillis()
         val hit = wifiMatcher.update(places, scan, now)
@@ -173,6 +179,7 @@ class SharingEngine(
     // ───────── Energia-napló (PowerStats.kt) ─────────
     private val powerStats = PowerStats()
     private var powerDay = ""; private var powerSavedAt = 0L
+    /** Energia-napló: az eltelt idő hozzáírása az aktuális állapothoz (pontos / takarékos / szünet / mélyalvás). */
     private fun recordPower(now: Long) {
         val day = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date(now))
         if (powerDay.isEmpty()) { powerDay = day; store.loadPowerDays()[day]?.let { powerStats.restore(it) } }
@@ -192,6 +199,7 @@ class SharingEngine(
     /** A másolható energia-jelentés (a mai nap és az előző napok). */
     fun powerReport(): String { recordPower(System.currentTimeMillis()); store.savePowerDay(powerDay, powerStats.toMap()); return powerReportText(store.loadPowerDays()) }
 
+    /** Mélyalvás be- / kikapcsolása (álló, takarékos helyzetben, beállítás vagy alacsony akku szerint). */
     private fun updateDeepSleep(now: Long = System.currentTimeMillis()) {
         val paused = curInterval == PAUSED_GPS_MS && pausedSince > 0 && job?.isActive == true
         val ok = paused && deepSleepAllowed(now - pausedSince, precise(powerContext()), deepSleepPref, _state.value.battery, charging)
@@ -228,6 +236,7 @@ class SharingEngine(
     @Volatile var liveHeading: Double? = null; private set
     private var liveHeadingAt = 0L
     private var stoppedAt: Long? = null   // a követés leállásának ideje (a szűrő rövid leállás után megtartja a horgonyt)
+    /** Élő irány (iránytű) simítása. */
     private fun updateLiveHeading(raw: Double) {
         if (headingState.source == HeadingSource.GPS && headingState.angle != null) return
         val t = android.os.SystemClock.elapsedRealtime(); val dt = (t - liveHeadingAt).coerceIn(1L, 200L); liveHeadingAt = t
@@ -239,6 +248,7 @@ class SharingEngine(
     /** Lépésérzékelő (ACTIVITY_RECOGNITION) engedély állapota; változáskor az érzékelők újraindulnak. */
     fun setStepsAllowed(a: Boolean) { if (a == stepsAllowed) return; stepsAllowed = a; if (_state.value.tracking) { sensors.stop(); sensors.start(a); _state.update { it.copy(hasStepSensor = sensors.hasStepDetector) } } }
 
+    /** A saját helyek átvétele (Wi-Fi-felismerés). */
     fun setPlaces(p: List<Place>) {
         places = p
         // Tanítás / törlés után azonnal újraértékeljük a legutóbbi felmérést
@@ -248,7 +258,9 @@ class SharingEngine(
     }
     /** Diagnosztika: a szűrő döntései (állásba lépés / kilépés, horgonykorrekció, áthelyeződés…) időbélyeggel; a Beállításokból másolható. */
     val filterLog = ArrayDeque<String>()
+    /** Helyengedély változása. */
     fun setPermissionGranted(g: Boolean) { granted = g; evaluate() }
+    /** Láthatóság (előtérben, bekapcsolt képernyővel). */
     fun setVisible(v: Boolean) { visible = v; evaluate() }
     /** Az app előtérben látszik-e (az értesítés ilyenkor nem jelez külön). */
     val isVisible get() = visible
@@ -258,10 +270,12 @@ class SharingEngine(
         transportState = TransportState(TransportMode.WALK, null, System.currentTimeMillis())
         _state.update { it.copy(transport = transportState.mode) }
     }
+    /** Közlekedési mód kézi beállítása (null: automatikus). */
     fun setManualTransport(m: TransportMode?) {
         transportState = updateTransport(transportState, _state.value.speed, System.currentTimeMillis(), m)
         _state.update { it.copy(manualTransport = m, transport = transportState.mode) }
     }
+    /** Megosztás be / ki (bekapcsoláskor a lekérések feloldódnak, mindenki kapja). */
     fun setSharing(on: Boolean) {
         if (_state.value.sharing == on) return
         // Bekapcsolt megosztás: mindenki kapja (a lekérés feloldódik benne)
@@ -275,8 +289,10 @@ class SharingEngine(
 
     /** Navigáció közben a helymeghatározás háttérben is 1 mp-es (megosztás nélkül is). */
     private var navigating = false
+    /** Navigáció kezdete / vége (pontos mód). */
     fun setNavigating(on: Boolean) { if (navigating == on) return; navigating = on; if (on) restartWithInterval(ACTIVE_GPS_MS); evaluate() }
 
+    /** Kell-e helymeghatározás: látható app, megosztás / lekérés, vagy navigáció. */
     private fun shouldTrack() = granted && (visible || _state.value.live || navigating)
 
     // ───────── Esemény-küldés (senki sem néz) ─────────
@@ -327,6 +343,7 @@ class SharingEngine(
             if (d in pullWatched || now - (pullSeen[d] ?: 0L) > PULL_START_MS) pullEnd(d)
         }
     }
+    /** Egy lekérés vége: a lekérő „megosztás leállt” jelzést kap, a GPS újraértékelődik. */
     private fun pullEnd(dev: String) {
         if (dev !in _state.value.pulledBy) return
         _state.update { it.copy(pulledBy = it.pulledBy - dev) }
@@ -410,6 +427,7 @@ class SharingEngine(
     }
     private var lastFixAt = 0L
 
+    /** A helymeghatározás és az érzékelők leállítása. */
     private fun stopTracking() {
         measure.onStop(System.currentTimeMillis())
         job?.cancel(); job = null; sensors.stop(); env.stop(); physicallyStill = false
@@ -418,6 +436,7 @@ class SharingEngine(
         _state.update { it.copy(tracking = false) }
     }
 
+    /** A GPS újraindítása új időközzel (ha változott). */
     private fun restartWithInterval(ms: Long) {
         if (ms == curInterval) return
         curInterval = ms; _state.update { it.copy(gpsIntervalMs = ms) }
@@ -503,5 +522,6 @@ class SharingEngine(
         restartWithInterval(want)
     }
 
+    /** A motor lezárása. */
     fun shutdown() { stopTracking(); scope.cancel() }
 }

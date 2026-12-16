@@ -47,6 +47,7 @@ class TrackRecorder(
         if (r.active || !r.saved) r.finish(r.points.lastOrNull()?.t ?: r.startedAt).copy(saved = true).also { store.saveRecording(it) } else r
     }
 
+    /** Új pont egy személy futó rögzítéséhez. */
     private fun feed(personId: String, pt: TrackPoint) {
         _all.update { list ->
             var changed = false
@@ -57,9 +58,12 @@ class TrackRecorder(
         }
     }
 
+    /** A személy futó rögzítése (ha van). */
     fun activeFor(personId: String): Recording? = _all.value.firstOrNull { it.active && it.personId == personId }
+    /** Rögzítés azonosító szerint. */
     fun get(id: String): Recording? = _all.value.firstOrNull { it.id == id }
 
+    /** Rögzítés indítása egy személyről. */
     fun start(personId: String, name: String, avatar: String?, color: String, current: TrackPoint?, now: Long = System.currentTimeMillis()): String {
         activeFor(personId)?.let { return it.id }
         val id = ByteArray(16).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
@@ -68,11 +72,13 @@ class TrackRecorder(
         return id
     }
 
+    /** Rögzítés leállítása. */
     fun stop(id: String, now: Long = System.currentTimeMillis()) {
         _all.update { l -> l.map { if (it.id == id) it.finish(now) else it } }
         persist(id)
     }
 
+    /** Rögzítés mentése (megmarad). */
     fun save(id: String) {
         _all.update { l -> l.map { if (it.id == id) it.copy(saved = true) else it } }
         persist(id)
@@ -81,19 +87,24 @@ class TrackRecorder(
         for (e in extra) discard(e.id)
     }
 
+    /** Rögzítés eldobása. */
     fun discard(id: String) {
         _all.update { l -> l.filter { it.id != id } }; _shown.update { it - id }; dirty.remove(id)
         scope.launch(Dispatchers.IO) { store.deleteRecording(id) }
     }
 
+    /** Rögzítés megjelenítése a térképen. */
     fun show(id: String) = _shown.update { it + id }
+    /** Rögzítés elrejtése. */
     fun hide(id: String) = _shown.update { it - id }
 
+    /** Rögzítés fájlba írása. */
     private fun persist(id: String) {
         dirty.remove(id)
         val r = get(id) ?: return
         scope.launch(Dispatchers.IO) { store.saveRecording(r) }
     }
+    /** A futó rögzítések időszakos mentése. */
     private suspend fun flush() {
         val ids = dirty.toList(); dirty.clear()
         val recs = _all.value.filter { it.id in ids }

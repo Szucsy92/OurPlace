@@ -1,4 +1,14 @@
-// Departure.kt — Követett személy elindulása álló helyzetből (tiszta logika)
+// ══════════════════════════════════════════════════════════════════════════════
+// Departure.kt — Elindulás felismerése (tiszta logika)
+//
+// Állásból való elindulás felismerése: legalább 90 mp megállás után két, a megállóhelytől távoli (és mozgó) pont.
+// A megosztó saját telefonja futtatja (SharingEngine.stayEvent), és csak egy „elindult” jelzést küld a társaknak.
+//
+// Részei:
+//   • Stay – a megállóhely (horgony, mióta, álló-e, hány távoli pont jött)
+//   • departureStep – egy pont feldolgozása: új állapot + elindult-e
+// ══════════════════════════════════════════════════════════════════════════════
+
 package hu.ourplace.app.domain
 
 import kotlin.math.max
@@ -9,6 +19,7 @@ private const val ACC_K = 2.0              // a sugár legalább ennyiszerese a 
 private const val GO_SPEED = 0.8           // m/s: ettől a küldő sebessége „halad”
 private const val CLEAR_FAR_K = 3.0        // ennyiszeres sugárnál sebességadat nélkül is egyértelmű az elmozdulás
 
+/** A megállóhely állapota. */
 data class Stay(val anchor: LatLng, val since: Long, val still: Boolean = false, val hits: Int = 0)
 
 /**

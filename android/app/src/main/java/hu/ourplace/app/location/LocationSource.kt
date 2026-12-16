@@ -44,8 +44,10 @@ class LocationSource(context: Context) {
     private val fused by lazy { LocationServices.getFusedLocationProviderClient(app) }
     private val hasPlayServices get() = GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(app) == ConnectionResult.SUCCESS
 
+    /** Szimulált (mock) hely-e. */
     private fun Location.isSimulated() = if (Build.VERSION.SDK_INT >= 31) isMock else @Suppress("DEPRECATION") isFromMockProvider
 
+    /** Android Location → a szűrő nyers bemenete. */
     private fun Location.toFix(src: String): RawFix {
         // A hálózati/Wi-Fi alapú fixnél az Android 0-t ad sebességnek (nincs Doppler): ez nem "áll" bizonyíték.
         val noDoppler = !hasSpeed() || (speed == 0f && (!hasAccuracy() || accuracy > 20f))

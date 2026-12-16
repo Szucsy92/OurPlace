@@ -18,6 +18,7 @@ package hu.ourplace.app.ui
 
 import androidx.compose.ui.graphics.Color
 
+// ───────── Paletta (a felület színei) ─────────
 data class Palette(
     val background: Color,
     val foreground: Color,
@@ -70,11 +71,13 @@ enum class ThemeId(val key: String, val alias: String, val brand: Long, val prim
     SUN("sun", "IconSun", 0xFFFFD23F, 0xFFFDD343, 0xFF211A03, 0xFF322807, 0x4C996700, 0x42954200, 0x38787700, 0xFFA87204, 0xFF3D8BFF, 0xFF1D5FD6),
     VIOLET("violet", "IconViolet", 0xFF9B6BFF, 0xFFA06CFF, 0xFFF9F7FF, 0xFF2C2047, 0x4C795BBF, 0x422E5BA6, 0x389C4EA1, 0xFF6D4BD8, 0xFF39E97B, 0xFF14A04B);
 
+    /** A következő színtéma (körbe). */
     fun next(): ThemeId = entries[(ordinal + 1) % entries.size]
 
     companion object { fun of(key: String?): ThemeId = entries.firstOrNull { it.key == key } ?: DEFAULT }
 }
 
+// ───────── Paletta előállítása témából ─────────
 /** Sötét alap: az AudioPull (RepoPush) alaptónusai, a téma csak a színes részeket adja. Világos alap: LightPalette a téma színeivel. */
 fun paletteFor(t: ThemeId, dark: Boolean = true): Palette {
     if (!dark) {
@@ -122,6 +125,7 @@ fun paletteFor(t: ThemeId, dark: Boolean = true): Palette {
 
 val DarkPalette = paletteFor(ThemeId.DEFAULT)
 
+// ───────── Világos paletta ─────────
 val LightPalette = Palette(
     background = Color(0xFFD6CEC1),
     foreground = Color(0xFF16202E),

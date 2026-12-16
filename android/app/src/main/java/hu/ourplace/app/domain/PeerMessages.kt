@@ -19,6 +19,7 @@ import org.json.JSONObject
 /** A telefonok között közvetlenül küldött üzenetek és azok ellenőrzése – minden bejövő adat itt validálódik. */
 data class HelloMessage(val deviceId: String, val name: String, val avatar: String?, val want: Boolean = false)
 
+/** Helyzetüzenet: pont, idő, pontosság, sebesség, irány, akku, megosztás kezdete, megállás, közlekedés, hely. */
 data class LocationMessage(
     val lat: Double, val lng: Double, val t: Long, val acc: Double?, val speed: Double?,
     val heading: Double? = null, val battery: Double? = null, val since: Long? = null,
@@ -34,10 +35,13 @@ private val AVATAR = Regex("^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$"
 private val TOKEN20 = Regex("^[A-HJ-NP-Z2-9]{20}$")
 private val SIG = Regex("^[A-Za-z0-9_-]{80,100}$")
 
+/** Érvényes eszközazonosító-e. */
 fun isDeviceId(s: String) = DEVICE_ID.matches(s)
 
+/** Véges szám kiolvasása. */
 private fun num(o: JSONObject, k: String): Double? = (o.opt(k) as? Number)?.toDouble()?.takeIf { it.isFinite() }
 
+/** Bemutatkozás (hello) feldolgozása: eszköz, név, kép. */
 fun parseHello(d: Any?): HelloMessage? {
     val o = d as? JSONObject ?: return null
     val id = o.opt("deviceId") as? String ?: return null
@@ -47,6 +51,7 @@ fun parseHello(d: Any?): HelloMessage? {
     return HelloMessage(id, name.ifEmpty { "Névtelen" }, av, o.opt("want") == true)
 }
 
+/** Helyzetüzenet feldolgozása (érvénytelen / jövőbeli időnél elutasítva). */
 fun parseLocation(d: Any?, now: Long = System.currentTimeMillis()): ParsedLoc {
     if (d == null || d == JSONObject.NULL) return ParsedLoc.Ok(null)
     val o = d as? JSONObject ?: return ParsedLoc.Invalid
@@ -68,6 +73,7 @@ fun parseLocation(d: Any?, now: Long = System.currentTimeMillis()): ParsedLoc {
     return ParsedLoc.Ok(LocationMessage(lat, lng, t, acc, speed, heading, battery, since, stopped, TransportMode.fromWire(o.opt("transport")), place))
 }
 
+/** Helyzetüzenet → JSON (null: „nem oszt meg”). */
 fun LocationMessage?.toJson(): Any = if (this == null) JSONObject.NULL else JSONObject().apply {
     put("lat", lat); put("lng", lng); put("t", t)
     put("acc", acc ?: JSONObject.NULL); put("speed", speed ?: JSONObject.NULL)
@@ -77,6 +83,7 @@ fun LocationMessage?.toJson(): Any = if (this == null) JSONObject.NULL else JSON
     place?.let { v -> put("placeName", v.name); put("placeSince", v.since); v.left?.let { put("placeLeft", it) } }
 }
 
+/** Bemutatkozás → JSON. */
 fun HelloMessage.toJson() = JSONObject().apply {
     put("deviceId", deviceId); put("name", name); put("avatar", avatar ?: JSONObject.NULL); if (want) put("want", true)
 }
@@ -84,13 +91,16 @@ fun HelloMessage.toJson() = JSONObject().apply {
 /** Megosztáskérés: csak a pontosan `true` érték érvényes. */
 fun parseShareRequest(d: Any?) = d == true
 
+/** Aláírt gazdai művelet (kizárás, szoba törlése). */
 data class RoomControl(val kind: String, val token: String, val target: String?, val at: Long, val nonce: String, val signature: String) {
+    /** Gazdai művelet → JSON. */
     fun toJson() = JSONObject().apply {
         put("kind", kind); put("token", token); put("target", target ?: JSONObject.NULL)
         put("at", at); put("nonce", nonce); put("signature", signature)
     }
 }
 
+/** Gazdai művelet feldolgozása (érvényesség, idő). */
 fun parseRoomControl(d: Any?, now: Long = System.currentTimeMillis()): RoomControl? {
     val o = d as? JSONObject ?: return null
     val kind = o.opt("kind") as? String
@@ -109,6 +119,7 @@ fun parseRoomControl(d: Any?, now: Long = System.currentTimeMillis()): RoomContr
 // ───────── Navigáció a társaknak ─────────
 /** Navigáció közben a szobatársaknak küldött adat: úticél, várható érkezés (epoch ms), hátralévő táv, egyszerűsített útvonal. */
 data class PeerNav(val dest: String, val lat: Double, val lng: Double, val eta: Long, val remainingM: Double, val line: List<LatLng>, val vehicle: String) {
+    /** Navigációs állapot → JSON (úticél, ETA, hátralévő). */
     fun toJson() = JSONObject().put("dest", dest).put("lat", lat).put("lng", lng).put("eta", eta).put("rem", remainingM)
         .put("line", encodePolyline(line, 5)).put("veh", vehicle)
 }
@@ -134,6 +145,7 @@ val SELECTION_COLORS = linkedMapOf("mint" to "#14B8A6", "violet" to "#818CF8", "
 val COLOR_NAMES = mapOf("mint" to "Menta Zöld", "violet" to "Elektromos Levendula", "rose" to "Selyem Barack", "amber" to "Napfény Citromsárga", "sky" to "Jégkék")
 val SELF_COLOR = SELECTION_COLORS.getValue("mint")
 
+/** Alapszín az eszközazonosítóból (mindenkinél ugyanaz). */
 fun colorForDevice(deviceId: String): String {
     var h = 0L
     for (ch in deviceId) h = (h * 31 + ch.code) and 0xFFFFFFFFL

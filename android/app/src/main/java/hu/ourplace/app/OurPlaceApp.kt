@@ -12,7 +12,8 @@
 //   • P2P, SharingEngine, útvonal-rögzítő, „Találjanak el hozzám”
 //   • Indítás: megosztás folytatása, hálózatfigyelés, offline térkép
 //   • Szobaműveletek: létrehozás, csatlakozás, testreszabás, törlés/kilépés, kizárás
-//   • Értesítés megosztáskérésről
+//   • Lekérhetőség: csillagozott társak, készenlét, kérések fogadása (csillagnál kérdés nélkül), állandó értesítés szövege
+//   • Értesítések: megosztáskérés (nem csillagozott társtól), „elindult” (időponttal)
 // ══════════════════════════════════════════════════════════════════════════════
 
 package hu.ourplace.app
@@ -39,6 +40,7 @@ import hu.ourplace.app.p2p.WebRtcTransport
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 
+/** Az Application: induláskor felépíti az AppGraph-ot (ez folytatja a megosztást, indítja a P2P-t és a szolgáltatást). */
 class OurPlaceApp : Application() {
     lateinit var graph: AppGraph
     override fun onCreate() { super.onCreate(); graph = AppGraph(this) }
@@ -58,6 +60,7 @@ class AppGraph(val app: Application) {
     val closedRooms = MutableSharedFlow<Pair<String, String>>(extraBufferCapacity = 8)
     /** Üveg-értesítések (a webes sonner toast): (fajta: success|error|info|warning, szöveg) */
     val toasts = MutableSharedFlow<hu.ourplace.app.ui.ToastMsg>(extraBufferCapacity = 16)
+    /** Rövid felugró üzenet a felületen (kind: success / info / error). */
     fun toast(kind: String, text: String) { toasts.tryEmit(hu.ourplace.app.ui.ToastMsg(kind, text)) }
     val shareRequests = MutableSharedFlow<String>(extraBufferCapacity = 4)
 
@@ -87,6 +90,7 @@ class AppGraph(val app: Application) {
         checkForUpdate(false)
     }
 
+    /** Új kiadás keresése a GitHubon (automatikusan percenként legfeljebb egyszer; kézzel azonnal), és a frissítési ablak előkészítése. */
     fun checkForUpdate(manual: Boolean) {
         val repo = BuildConfig.RELEASE_REPOSITORY
         if (!validRepository(repo)) { if (manual) updateCheck.value = "error"; return }
@@ -125,6 +129,7 @@ class AppGraph(val app: Application) {
             }
         }
     }
+    /** „Később”: a frissítési ablak elrejtése (a következő előtérbe vételkor újra megjelenik). */
     fun dismissUpdate() { if (updateStatus.value != "downloading") updateDismissed.value = true }
 
     // ───────── P2P, helyzetmotor, útvonal-rögzítés ─────────
@@ -138,6 +143,7 @@ class AppGraph(val app: Application) {
     val navigator = hu.ourplace.app.location.Navigator(app, store, engine, { peers }, prefs, ::toast)
     /** „Találjanak el hozzám”: csak bekapcsolt megosztás mellett él, a megosztás leállításakor kikapcsol. */
     val meeting = MutableStateFlow(false)
+    /** „Találjanak el hozzám” be- / kikapcsolása (a társak útvonalat kapnak hozzánk). */
     fun setMeeting(on: Boolean) { meeting.value = on; peers.setMeeting(on) }
 
     /**
@@ -191,6 +197,7 @@ class AppGraph(val app: Application) {
 
     /** A webes `online` esemény megfelelője: hálózat-visszatérés / hálózatváltás után azonnal újracsatlakozunk és újraközlünk. */
     private var lastNetWake = 0L
+    /** Hálózatváltás figyelése: újracsatlakozás a szobákhoz, offline térkép frissítése. */
     private fun watchNetwork() {
         val cm = app.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager ?: return
         val main = android.os.Handler(android.os.Looper.getMainLooper())
@@ -208,9 +215,12 @@ class AppGraph(val app: Application) {
 
     // ───────── Profil, beállítások, helyek ─────────
     private fun resync() = peers.sync(rooms.value, deviceId, profile.value)
+    /** A szobalista mentése és a P2P újraszinkronizálása. */
     private fun setRooms(r: List<SavedRoom>) { rooms.value = r; store.saveRooms(r); resync() }
 
+    /** A saját profil (név, kép) mentése és kiküldése a társaknak. */
     fun saveProfile(p: LocalProfile) { profile.value = p; store.saveProfile(p); resync() }
+    /** Beállítások módosítása és mentése (a motor újraértékeli az energia-módot). */
     fun updatePrefs(f: (hu.ourplace.app.data.Prefs) -> hu.ourplace.app.data.Prefs) { prefs.value = f(prefs.value); store.savePrefs(prefs.value); engine.deepSleepPref = prefs.value.deepSleep }
     /** Színtéma (rejtett: dupla koppintás a fejlécben lévő márkanévre). Az indítóikon a MainActivity.onStop-ban követi. */
     fun cycleTheme() = updatePrefs { it.copy(colorTheme = hu.ourplace.app.ui.ThemeId.of(it.colorTheme).next().key) }
@@ -249,7 +259,9 @@ class AppGraph(val app: Application) {
         runCatching { (app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).deleteNotificationChannel("pulls") }
     }
 
+    /** Egy személy (vagy a saját) jelölőszínének beállítása; null: alapszín. */
     fun setPersonColor(id: String, color: String?) { personColors.value = setPersonColor(personColors.value, id, color); store.savePersonColors(personColors.value) }
+    /** A saját helyek (otthon, munka…) mentése, és átadása a motornak (Wi-Fi-felismerés, rögzítés). */
     fun savePlaces(p: List<Place>) { places.value = p; store.savePlaces(p); engine.setPlaces(p) }
 
     // ───────── Szobaműveletek ─────────
@@ -277,6 +289,7 @@ class AppGraph(val app: Application) {
             }
         }
     }
+    /** Szoba átnevezése és színének beállítása (csak nálunk). */
     fun customizeRoom(token: String, name: String, color: String) = setRooms(customizeRoom(rooms.value, token, name, color))
     /** Gazdánál aláírt „close” megy a tagoknak, majd helyben törlődik; tagnál csak a helyi kilépés. */
     fun deleteOrLeave(token: String) {
@@ -286,11 +299,13 @@ class AppGraph(val app: Application) {
         setRooms(removeRoom(rooms.value, token))
         toast("success", if (r.owner) (if (r.ownerPrivateKey != null) "A szoba törölve." else "A régi szobát eltávolítottam erről a készülékről.") else "Kiléptél a szobából.")
     }
+    /** Tag kizárása a szobából (gazdaként, aláírt művelettel). */
     fun kick(token: String, dev: String) {
         val r = rooms.value.firstOrNull { it.token == token } ?: return
         if (dev == deviceId || !r.owner || r.ownerPrivateKey == null || r.ownerKey == null) return
         peers.sendControl(signRoomControl(token, RoomAuthority(r.ownerKey, r.ownerPrivateKey), "kick", dev))
     }
+    /** A szoba megszűnt vagy kizártak belőle: eltávolítás a listából és értesítés. */
     private fun onRoomGone(token: String, reason: String) {
         val room = rooms.value.firstOrNull { it.token == token }
         setRooms(removeRoom(rooms.value, token)); closedRooms.tryEmit(token to reason)
@@ -314,6 +329,7 @@ class AppGraph(val app: Application) {
         }
     }
 
+    /** Értesítés: egy (nem csillagozott) társ kéri, hogy osszuk meg a helyzetünket. */
     private fun notifyShareAsk(dev: String) {
         val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.createNotificationChannel(NotificationChannel("asks", "Megosztáskérések", NotificationManager.IMPORTANCE_HIGH))

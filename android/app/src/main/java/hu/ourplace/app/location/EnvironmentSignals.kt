@@ -30,6 +30,7 @@ import androidx.core.content.ContextCompat
 import hu.ourplace.app.domain.EnvironmentTracker
 import java.security.MessageDigest
 
+/** A hálózat fajtája. */
 enum class NetKind { NONE, WIFI, CELLULAR, OTHER }
 
 /**
@@ -55,12 +56,16 @@ class EnvironmentSignals(
     private var kind = NetKind.NONE
     private var scanning = false
 
+    /** Megvan-e az engedély. */
     private fun granted(p: String) = ContextCompat.checkSelfPermission(ctx, p) == PackageManager.PERMISSION_GRANTED
+    /** Egyirányú, munkamenetenként sózott azonosító (a hálózati azonosítók nem tárolódnak). */
     private fun hash(s: String): String = MessageDigest.getInstance("SHA-256").run { update(salt); digest(s.toByteArray()).take(6).joinToString("") { "%02x".format(it) } }
+    /** Helyfelismeréshez használt, appra sózott Wi-Fi-azonosító (állandó, de nem visszafejthető). */
     private fun placeHash(bssid: String): String = MessageDigest.getInstance("SHA-256").run { update(placeSalt); digest(bssid.lowercase().toByteArray()).take(8).joinToString("") { "%02x".format(it) } }
     private var lastScanStamp = 0L
 
     /* ---------- Hálózat ---------- */
+    // ───────── Hálózatváltás (Wi-Fi / mobil / nincs) ─────────
     private val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
     private val netCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onCapabilitiesChanged(n: Network, c: NetworkCapabilities) {
@@ -74,6 +79,7 @@ class EnvironmentSignals(
         }
         override fun onLost(n: Network) { main.post { setKind(NetKind.NONE, false) } }
     }
+    /** Új hálózattípus jelzése (és hogy visszajött-e a kapcsolat). */
     private fun setKind(next: NetKind, metered: Boolean) {
         if (next == kind) return
         val regained = next != NetKind.NONE
@@ -82,8 +88,10 @@ class EnvironmentSignals(
     }
 
     /* ---------- Wi-Fi ---------- */
+    // ───────── Wi-Fi-pontok (helyfelismerés, mozgás jele) ─────────
     private val wifi by lazy { ctx.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager }
     private val wifiReceiver = object : BroadcastReceiver() { override fun onReceive(c: Context, i: Intent) = readWifi() }
+    /** A Wi-Fi-pontok kiolvasása: helyfelismerés és a környezet változása (mozgás jele). */
     @SuppressLint("MissingPermission")
     @Suppress("DEPRECATION")   // isScanAlwaysAvailable: nincs helyette újabb API
     private fun readWifi() {
@@ -103,7 +111,9 @@ class EnvironmentSignals(
     private fun requestWifiScan() { runCatching { wifi?.startScan() } }   // a rendszer szabályozza (előtér: 4/2 perc); hiba esetén a gyorsítótárazott lista is jó
 
     /* ---------- Mobilcella ---------- */
+    // ───────── Cellák (mozgás jele) ─────────
     private val tm by lazy { ctx.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager }
+    /** A látható cellák kiolvasása (a környezet változása: mozgás jele). */
     @SuppressLint("MissingPermission")
     private fun readCells() {
         if (!granted(Manifest.permission.ACCESS_FINE_LOCATION)) return
@@ -122,13 +132,16 @@ class EnvironmentSignals(
     }
 
     /* ---------- Közeli Bluetooth-eszközök ---------- */
+    // ───────── Bluetooth-környezet (rövid keresési ablak) ─────────
     private val seen = HashSet<String>()
     private val bleCb = object : ScanCallback() {
         override fun onScanResult(type: Int, r: ScanResult) { if (r.rssi >= -85) seen += hash(r.device.address) }
         override fun onBatchScanResults(l: MutableList<ScanResult>) { l.forEach { onScanResult(0, it) } }
     }
+    /** Szabad-e Bluetooth-keresést indítani. */
     private fun bleAllowed() = if (Build.VERSION.SDK_INT >= 31) granted(Manifest.permission.BLUETOOTH_SCAN)
         else granted(Manifest.permission.BLUETOOTH) && granted(Manifest.permission.ACCESS_FINE_LOCATION)
+    /** Rövid Bluetooth-keresési ablak (a környező eszközök változása: mozgás jele). */
     @SuppressLint("MissingPermission")
     private fun bleWindow() {
         val scanner = runCatching { (ctx.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter?.takeIf { it.isEnabled }?.bluetoothLeScanner }.getOrNull() ?: return
@@ -142,6 +155,7 @@ class EnvironmentSignals(
         }, 5000)
     }
 
+    // ───────── Ütemezés, indítás és leállítás ─────────
     /** Takarékos módban a környezetfelmérés 2 percenként fut (Wi-Fi-felmérés + 5 mp Bluetooth), egyébként 30 mp-enként.
      *  A cella-olvasás olcsó, az takarékos módban is 30 mp-enként megy (mozgásjelzésnek). */
     @Volatile var economy = false
@@ -156,6 +170,7 @@ class EnvironmentSignals(
         }
     }
 
+    /** A figyelés indítása (hálózat, ütemezett Wi-Fi / cella / Bluetooth). */
     @SuppressLint("MissingPermission")
     fun start() {
         if (running) return; running = true
@@ -164,6 +179,7 @@ class EnvironmentSignals(
         main.post(tick)
     }
 
+    /** A figyelés leállítása. */
     fun stop() {
         if (!running) return; running = false
         main.removeCallbacksAndMessages(null)

@@ -17,6 +17,7 @@ package hu.ourplace.app.domain
 
 import kotlin.math.exp
 
+/** Kedvenc fajtája (otthon, munka, csillag, parkoló…). */
 enum class FavKind(val key: String, val label: String, val icon: String) {
     HOME("home", "Otthon", "house"), WORK("work", "Munkahely", "briefcase"), PARKING("parking", "Parkoló", "car"), STAR("star", "Kedvenc", "star");
     companion object { fun of(k: String?) = entries.firstOrNull { it.key == k } ?: STAR }
@@ -51,4 +52,5 @@ fun frequentCandidate(visits: List<Visit>, favs: List<Favorite>): Visit? =
 fun setFavorite(list: List<Favorite>, f: Favorite): List<Favorite> =
     list.filterNot { it.id == f.id || (f.kind != FavKind.STAR && it.kind == f.kind) || (f.kind == FavKind.STAR && it.kind == FavKind.STAR && distanceMeters(it.pos, f.pos) < SAME_PLACE_M) } + f
 
+/** Kedvenc törlése a listából. */
 fun removeFavorite(list: List<Favorite>, id: String) = list.filterNot { it.id == id }

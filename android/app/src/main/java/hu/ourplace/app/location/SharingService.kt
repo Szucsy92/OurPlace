@@ -1,13 +1,15 @@
 // ══════════════════════════════════════════════════════════════════════════════
 // SharingService.kt — Előtér-szolgáltatás
 //
-// Amíg a megosztás be van kapcsolva, lezárt képernyőnél is életben tartja a folyamatot, és mutatja az állandó
-// értesítést (Leállítás / Kilépés).
+// Amíg megosztunk, navigálunk, lekérték a helyzetünket, vagy lekérhetők vagyunk (csillagozott társ, kikapcsolt megosztás),
+// életben tartja a folyamatot lezárt képernyőnél is, és mutatja az állandó értesítést (ki látja épp / navigáció / Leállítás).
+// A processzort csak pontos módban (látható app, navigáció, néző) tartja ébren; takarékos módban hagyja aludni.
 //
 // Részei:
-//   • onStartCommand – értesítés, előtérbe lépés, wakelock
-//   • Mélyalvás – a wakelock elengedése álló, takarékos helyzetben, 1–2 percenkénti könnyű ellenőrzés (AlarmManager)
-//   • onDestroy
+//   • Wakelock és mélyalvás – ébren tartás csak pontos módban; mélyalvásban 1–2 percenkénti könnyű ellenőrzés
+//   • Életben tartás – takarékos módban 4 percenkénti rövid ébresztés a relékapcsolat frissítésére
+//   • Indítás és parancsok – onStartCommand (leállítás, ellenőrzés, ébresztés), biztonságos előtérbe lépés
+//   • Értesítések – az állandó értesítés, a fordulás-értesítés (AOD), a „koppints a folytatáshoz” jelzés
 // ══════════════════════════════════════════════════════════════════════════════
 
 package hu.ourplace.app.location
@@ -42,23 +44,31 @@ class SharingService : Service() {
 
     // ───────── Wakelock és mélyalvás ─────────
     private val pm get() = getSystemService(POWER_SERVICE) as PowerManager
+    /** A processzor ébren tartása (pontos módban). */
     private fun hold() { if (wake?.isHeld != true) wake = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "OurPlace:sharing").apply { setReferenceCounted(false); acquire() } }
+    /** A processzor elengedése (takarékos mód, mélyalvás). */
     private fun letGo() { wake?.takeIf { it.isHeld }?.release() }
+    /** A mélyalvás-ellenőrzés ébresztőjének szándéka. */
     private fun pulseIntent() = PendingIntent.getService(this, 3, Intent(this, SharingService::class.java).setAction(ACTION_PULSE),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    /** A következő mélyalvás-ellenőrzés ütemezése. */
     private fun schedulePulse(graph: hu.ourplace.app.AppGraph) {
         val am = getSystemService(ALARM_SERVICE) as AlarmManager
         // Pontatlan, de mélyalvásban (Doze) is lefutó ébresztés; külön engedély nem kell. Aki nemrég nézett, annál sűrűbb.
         am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + deepSleepPulseMs(graph.peers.sinceViewerMs()), pulseIntent())
     }
+    /** A mélyalvás-ellenőrzés törlése. */
     private fun cancelPulse() { (getSystemService(ALARM_SERVICE) as AlarmManager).cancel(pulseIntent()) }
+    // ───────── Életben tartás takarékos módban ─────────
     // Takarékos mód (senki sem néz, nincs navigáció): a CPU alhat; 4 percenként rövid ébresztés frissíti a relékapcsolatokat,
     // hogy egy néző megjelenése (a „hi” a relén) alvás közben is eljusson hozzánk.
     private fun keepAliveIntent() = PendingIntent.getService(this, 4, Intent(this, SharingService::class.java).setAction(ACTION_KEEPALIVE),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    /** A következő életben tartó ébresztés ütemezése (4 perc). */
     private fun scheduleKeepAlive() {
         (getSystemService(ALARM_SERVICE) as AlarmManager).setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + KEEPALIVE_MS, keepAliveIntent())
     }
+    /** Az életben tartó ébresztés törlése. */
     private fun cancelKeepAlive() { (getSystemService(ALARM_SERVICE) as AlarmManager).cancel(keepAliveIntent()) }
     /**
      * A CPU ébren tartása csak pontos módban (látható app, navigáció, néző). Takarékos módban elengedjük (a helyzetfrissítés,
@@ -80,6 +90,7 @@ class SharingService : Service() {
         }
     }
 
+    // ───────── Indítás és parancsok ─────────
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val graph = (application as OurPlaceApp).graph
         if (intent?.action == ACTION_STOP) {
@@ -128,6 +139,7 @@ class SharingService : Service() {
 
     override fun onDestroy() { cancelPulse(); cancelKeepAlive(); scope.cancel(); letGo(); wake = null; super.onDestroy() }
 
+    // ───────── Értesítések ─────────
     companion object {
         const val CHANNEL = "sharing"; const val NOTIF_ID = 7; const val ACTION_STOP = "hu.ourplace.STOP"; const val EXTRA_EXIT = "exit"; const val ACTION_PULSE = "hu.ourplace.PULSE"; const val ACTION_KEEPALIVE = "hu.ourplace.KEEPALIVE"
 

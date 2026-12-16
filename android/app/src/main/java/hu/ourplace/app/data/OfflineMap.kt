@@ -42,6 +42,7 @@ class OfflineMap(private val ctx: Context) {
         ensure(java.lang.Double.longBitsToDouble(sp.getLong("lat", 0)), java.lang.Double.longBitsToDouble(sp.getLong("lng", 0)))
     }
 
+    /** Gondoskodik róla, hogy a környék térképe offline is meglegyen (Wi-Fin letölti). */
     fun ensure(lat: Double, lng: Double) {
         if (busy || !unmetered()) return
         val doneAt = sp.getLong("doneAt", 0)
@@ -53,6 +54,7 @@ class OfflineMap(private val ctx: Context) {
         runCatching { download(lat, lng) }.onFailure { busy = false }
     }
 
+    /** A környék térképcsempéinek letöltése (MapLibre offline régió). */
     private fun download(lat: Double, lng: Double) {
         MapLibre.getInstance(ctx)
         val om = OfflineManager.getInstance(ctx)
@@ -94,12 +96,14 @@ class OfflineMap(private val ctx: Context) {
         })
     }
 
+    /** Nem forgalomkorlátos-e a hálózat (Wi-Fi). */
     private fun unmetered(): Boolean {
         val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
         val caps = cm.getNetworkCapabilities(cm.activeNetwork ?: return false) ?: return false
         return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
     }
 
+    /** Távolság két pont között (m). */
     private fun distanceM(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double =
         hypot((lat2 - lat1) * 110540.0, (lng2 - lng1) * 111320.0 * cos(Math.toRadians((lat1 + lat2) / 2)))
 

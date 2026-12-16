@@ -33,6 +33,7 @@ const val REC_MAX_POINTS = 20_000
 const val REC_SAVE_MAX_POINTS = 1_500
 const val MAX_SAVED_RECORDINGS = 100
 
+/** Pont hozzáadása a rögzítéshez (távolság, sebesség frissítése). */
 fun Recording.withPoint(p: TrackPoint): Recording {
     val last = points.lastOrNull() ?: return copy(points = listOf(p))
     if (p.t <= last.t) return this
@@ -42,8 +43,10 @@ fun Recording.withPoint(p: TrackPoint): Recording {
     return copy(points = base + p, distanceM = distanceM + d)
 }
 
+/** Rögzítés lezárása. */
 fun Recording.finish(now: Long): Recording = if (endedAt != null) this else copy(endedAt = maxOf(now, startedAt))
 
+/** A rögzítés hossza. */
 fun Recording.durationMs(now: Long): Long = maxOf(0L, (endedAt ?: now) - startedAt)
 
 /** Átlagsebesség km/h-ban a teljes eltelt időre vetítve (az állással együtt); túl rövid idő / út esetén null. */
@@ -53,11 +56,14 @@ fun Recording.avgKmh(now: Long): Double? {
     return distanceM / (ms / 1000.0) * 3.6
 }
 
+/** Távolság szövegesen (m / km). */
 fun formatMeters(m: Double): String =
     if (m < 1000) "${Math.round(m)} m" else String.format(Locale.US, "%.2f km", m / 1000).replace('.', ',')
 
+/** Sebesség szövegesen. */
 fun formatKmh(k: Double?): String = if (k == null) "–" else String.format(Locale.US, "%.1f km/h", k).replace('.', ',')
 
+/** Időtartam szövegesen. */
 fun formatDuration(ms: Long): String {
     val s = ms / 1000
     val h = s / 3600; val m = (s % 3600) / 60; val sec = s % 60

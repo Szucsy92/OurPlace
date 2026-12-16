@@ -25,11 +25,13 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 
+/** Cím: fő sor és közelség („X utca 5” · „Y közelében”). */
 data class AddressInfo(val title: String, val near: String?)
 
 /** A helyhez nincs adat (nem átmeneti hiba): ugyanott nem próbáljuk újra. */
 class NoAddress(msg: String) : Exception(msg)
 
+/** Gyorsítótárazott cím (hely és idő szerint). */
 private class CachedAddress(val at: LatLng, val time: Long, val info: AddressInfo)
 private val addrCache = ArrayList<CachedAddress>()
 private const val CACHE_RADIUS_M = 6.0
@@ -64,6 +66,7 @@ suspend fun lookupAddress(lat: Double, lng: Double, radius: Double = CACHE_RADIU
     }
 }
 
+/** Fordított geokódolás (Nominatim): koordináta → cím. */
 private suspend fun fetchAddress(lat: Double, lng: Double): AddressInfo = withContext(Dispatchers.IO) {
     val q = mapOf("format" to "jsonv2", "lat" to lat.toString(), "lon" to lng.toString(), "zoom" to "18", "accept-language" to "hu", "addressdetails" to "1", "extratags" to "1")
         .entries.joinToString("&") { "${it.key}=${URLEncoder.encode(it.value, "UTF-8")}" }
@@ -74,6 +77,7 @@ private suspend fun fetchAddress(lat: Double, lng: Double): AddressInfo = withCo
         JSONObject(c.inputStream.bufferedReader().readText())
     } finally { c.disconnect() }
     val a = root.optJSONObject("address") ?: throw NoAddress("nincs találat")
+    /** Rövidített, üres nélküli szövegmező a válaszból. */
     fun s(o: JSONObject?, k: String) = o?.optString(k)?.trim()?.takeIf { it.isNotEmpty() }?.take(120)
     val extra = root.optJSONObject("extratags")
     val ref = s(extra, "ref")?.split(";")?.first()?.trim()

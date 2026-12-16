@@ -68,8 +68,8 @@ Beállítások → Fejlesztői (OpenStreetMap). A saját OSM-fiókkal (OAuth2 + 
 | Helyzet | GPS | Küldés | Érzékelők |
 |---|---|---|---|
 | **Pontos** – az app látható, VAGY navigáció fut, VAGY megosztás közben egy társ épp nézi (az ő appja előtérben van) | 1 mp (tartósan állva, nézőnél 3 mp) | 1–2 mp (állva 4 mp) | teljes (iránytű, gyorsulásmérő 50 Hz) |
-| **Takarékos, mozgásban** – háttér, megosztás, senki sem néz | 10 mp (25 mp-es kötegekben) | 10 mp | iránytű ki, gyorsulásmérő ~16 Hz, Wi-Fi/BT-felmérés 2 percenként |
-| **Takarékos, áll** – 1 perce áll, a telefon fizikailag sem mozdul | **kikapcsolva** | percenként „itt vagyok” | lépés, járás, jelentős mozgás, cella-/Wi-Fi-váltás ébreszt |
+| **Takarékos, mozgásban** – háttér, megosztás, senki sem néz | 10 mp (25 mp-es kötegekben) | nem küld (csak „elindult” jelzés; a legutóbbi helyzet frissen tartva a csatlakozó nézőnek) | iránytű ki, gyorsulásmérő ~16 Hz kötegelve (10 mp), Wi-Fi/BT-felmérés 2 percenként |
+| **Takarékos, áll** – 1 perce áll, a telefon fizikailag sem mozdul | **kikapcsolva** | nem küld (nézőnek percenként „itt vagyok”) | lépés, járás, jelentős mozgás, cella-/Wi-Fi-váltás ébreszt |
 | Nincs megosztás, nincs navigáció, háttér | nincs helymeghatározás | – | – |
 
 A „nézem” jelzés (`watch`) P2P-üzenet: az előtérben lévő app 5 mp-enként küldi a szobáiba, háttérbe lépéskor `false`-t; a megosztó 20 mp-ig tekinti nézőnek a társat. Így ha valaki megnyitja az appot, nálad azonnal valós idejű lesz a helyzet és a navigáció; ha bezárja, visszaáll a takarékos mód. Navigáció és zsebmód mindig pontos.

@@ -10,7 +10,9 @@
 
 package hu.ourplace.app.domain
 
+/** Az irány forrása: GPS-haladás vagy iránytű. */
 enum class HeadingSource { GPS, COMPASS }
+/** Irányállapot. */
 data class HeadingState(val source: HeadingSource, val angle: Double?)
 
 /** Hibrid irány: gyorsan (>1,4 m/s) GPS-irány, lassan (<0,8 m/s) iránytű; EMA 0,2. */

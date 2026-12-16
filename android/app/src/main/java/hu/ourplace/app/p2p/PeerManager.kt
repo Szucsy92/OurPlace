@@ -10,9 +10,13 @@
 //   • Kizárások, névsor, számlálók
 //   • Kinek küldünk (viewers)
 //   • Szobák szinkronja, be- és kilépés
-//   • Bejövő üzenetek (hello, loc, ctrl, ask, watch, meet)
+//   • Bejövő üzenetek (hello, loc, ctrl, ask / askr, watch, meet, dep, trust)
 //   • Újracsatlakozás, wake
-//   • Kimenő: helyzet, „Találjanak el”, gazdai műveletek, kérések
+//   • Kimenő: helyzet (csak a nézőknek), „Találjanak el”, gazdai műveletek, kérések
+//   • Fókusz – kiket nézünk (a képen lévők + akiknek még nem ismerjük a helyzetét)
+//   • Lekérés – közönség (audience): kikapcsolt megosztásnál csak a lekérő kapja; függő kérések a „hi”-ban
+//   • Csillagok – kik csillagoztak minket (trustedBy), mi kiket (trustOut); kérésválaszok
+//   • „Elindult” jelzés – küldés a reléken át (ismétléssel), fogadás értesítéshez
 // ══════════════════════════════════════════════════════════════════════════════
 
 package hu.ourplace.app.p2p
@@ -41,6 +45,7 @@ data class RemotePerson(
     val nav: PeerNav? = null,
 )
 
+/** A P2P-réteg állapota a felületnek: személyek, szobánkénti társak, tagnévsorok, profilképek, csillagok. */
 data class PeerState(
     val people: Map<String, RemotePerson> = emptyMap(), val roomPeers: Map<String, Int> = emptyMap(),
     val roomMembers: Map<String, List<String>> = emptyMap(), val roster: Rosters = emptyMap(),
@@ -63,6 +68,7 @@ class PeerManager(
     private val _state = MutableStateFlow(PeerState(roster = store.loadRosters(), avatars = store.loadAvatars(), trustedBy = store.loadTrustedBy()))
     val state: StateFlow<PeerState> = _state.asStateFlow()
 
+    /** Egy csatlakozott szoba: a kapcsolat és a benne lévő társak. */
     private class Joined(val room: PeerRoom, val joinedAt: Long = System.currentTimeMillis()) { val peers = mutableSetOf<String>() }
     private val joined = HashMap<String, Joined>()
     private val peerDevice = HashMap<String, String>()
@@ -102,26 +108,15 @@ class PeerManager(
 
     /** Az app előtérbe került / háttérbe ment: a társak ebből tudják, hogy érdemes-e valós időben küldeniük. */
     /**
-     * @param background igaz: az app háttérbe került (nem csak a képernyő aludt ki) – ilyenkor a helyzetkérések véglegesen
-     * megszűnnek. Kikapcsolt képernyőnél (az app előtérben maradt) csak szünetelnek: a „nézem” leáll (a társnál a lekérés is,
-     * GPS-szel együtt), és a képernyő bekapcsolásakor a kérés magától újra kimegy.
+     * Nézzük-e most a társakat (előtérben az app ÉS be van kapcsolva a képernyő). Ha nem, a függő helyzetkérések is megszűnnek –
+     * csak nyitott appal lehet lekérni; visszatéréskor a kijelölt társat a térkép kéri újra (MapScreen).
      */
-    fun setWatching(on: Boolean, background: Boolean = !on) {
-        if (background && (pendingAsks.isNotEmpty() || askedAt.isNotEmpty() || sessionAsks.isNotEmpty() || pausedAsks.isNotEmpty())) {
-            pendingAsks.clear(); askedAt.clear(); sessionAsks.clear(); pausedAsks.clear(); transport.setAsks(emptySet())
-        }
+    fun setWatching(on: Boolean) {
         if (watchingOut == on) return
         watchingOut = on
         transport.setLooking(on)
-        if (!on) {
-            pendingAsks.clear(); askedAt.clear(); transport.setAsks(emptySet())
-            // Akiket épp lekérve láttunk (a lekérés most nála leáll): a képernyő bekapcsolásakor újra kérjük – másokat nem zavarunk
-            pausedAsks.clear()
-            if (!background) sessionAsks.filterTo(pausedAsks) { _state.value.people[it]?.sharing == true }
-        }
+        if (!on) { pendingAsks.clear(); askedAt.clear(); transport.setAsks(emptySet()) }
         sendWatch()
-        // Újra bekapcsolt képernyő (az app végig előtérben volt): a szünetelt lekérések folytatódnak
-        if (on) { for (d in pausedAsks) if (_state.value.people[d]?.sharing != true) requestShare(d); pausedAsks.clear() }
     }
     /** Kiket nézünk valójában (a térképen látszanak / követjük / nyitva a buborékuk); null: mindenkit (nincs térkép). */
     private var focus: Set<String>? = null
@@ -135,6 +130,7 @@ class PeerManager(
         pushFocus()
         if (watchingOut) sendWatch()
     }
+    /** Kapjon-e „nézem” jelzést a társ: ha nézünk, és ő a képen van / nem ismerjük még a helyzetét / most kértük le. */
     private fun wantsWatch(peerId: String): Boolean {
         if (!watchingOut) return false
         val f = focus ?: return true
@@ -152,6 +148,7 @@ class PeerManager(
             if (no.isNotEmpty()) j.room.send("watch", false, no)
         }
     }
+    /** A lejárt nézések törlése; néz-e minket most valaki (lekérésnél csak a lekérő számít). */
     private fun refreshWatched() {
         val now = System.currentTimeMillis()
         watchers.entries.removeAll { now - it.value > WATCH_TTL_MS }
@@ -213,11 +210,15 @@ class PeerManager(
     // ───────── Kizárások, névsor, számlálók ─────────
     /** A kizárások gyorsítótára (a szívverés 5 mp-enként, társanként kérdezi; ne olvassuk minden alkalommal a tárolót). */
     private var kickedCache: Set<String>? = null
+    /** A kizárt tagok (szoba/eszköz) halmaza (gyorsítótárazva). */
     private fun kicked(): Set<String> = kickedCache ?: store.loadControls().filter { it.kind == "kick" && it.target != null }
         .map { "${it.token}/${it.target}" }.toSet().also { kickedCache = it }
+    /** Ki van-e zárva az eszköz a szobából. */
     private fun isKicked(token: String, dev: String) = "$token/$dev" in kicked()
+    /** Gazdai művelet megjegyzése (a kizárás-gyorsítótár frissül). */
     private fun remember(c: RoomControl) { store.rememberControl(c); kickedCache = null }
 
+    /** Tagnévsor módosítása és mentése. */
     private fun updateRoster(change: (Rosters) -> Rosters) {
         val cur = _state.value.roster; val next = change(cur)
         if (next === cur || next == cur) return
@@ -227,12 +228,14 @@ class PeerManager(
         if (av != _state.value.avatars) store.saveAvatars(av)
         _state.update { it.copy(roster = next, avatars = av) }
     }
+    /** Profilképek módosítása és mentése. */
     private fun updateAvatars(change: (Avatars) -> Avatars) {
         val cur = _state.value.avatars; val next = change(cur)
         if (next == cur) return
         store.saveAvatars(next); _state.update { it.copy(avatars = next) }
     }
 
+    /** Szobánkénti társ-számok frissítése a felületnek. */
     private fun refreshCounts() {
         val counts = HashMap<String, Int>(); val members = HashMap<String, List<String>>()
         for ((token, j) in joined) {
@@ -241,6 +244,7 @@ class PeerManager(
         }
         _state.update { it.copy(roomPeers = counts, roomMembers = members) }
     }
+    /** Bent van-e a társ bármelyik szobában. */
     private fun peerInAnyRoom(peerId: String) = joined.values.any { peerId in it.peers }
 
     /**
@@ -254,6 +258,7 @@ class PeerManager(
     /** null: mindenki kapja a helyzetet (bekapcsolt megosztás); különben csak ezek az eszközök (lekérés közben). */
     @Volatile var audience: Set<String>? = null
         set(v) { field = v; refreshWatched() }
+    /** Megkaphatja-e a helyzetet (lekérés közben csak a lekérő). */
     private fun allowed(dev: String) = audience?.contains(dev) ?: true
     /** Épp nézi-e a helyzetünket ez az eszköz (a lekérés addig tart). */
     fun isWatchedBy(dev: String): Boolean { refreshWatched(); return watchers.containsKey(dev) }
@@ -265,6 +270,7 @@ class PeerManager(
         if (left.isEmpty()) lastLoc = null
     }
 
+    /** Küldés a szoba minden (nem kizárt, engedett) tagjának. */
     private fun sendToViewers(token: String, j: Joined, action: String, data: Any?) {
         val targets = viewers(token, j)
         if (targets.isNotEmpty()) j.room.send(action, data, targets)
@@ -287,6 +293,7 @@ class PeerManager(
         if (oldHello != null && oldHello != hello) for (j in joined.values) j.room.send("hello", hello!!.toJson(), j.peers.toList())
     }
 
+    /** Csatlakozás egy szobához (eseménykezelőkkel). */
     private fun joinRoom(token: String) {
         val holder = arrayOfNulls<Joined>(1)
         val room = runCatching {
@@ -301,6 +308,7 @@ class PeerManager(
         refreshCounts()
     }
 
+    /** Új társ a szobában: bemutatkozás (hello), őrkutya-nullázás. */
     private fun peerJoined(token: String, j: Joined, peerId: String) {
         j.peers.add(peerId); tries.remove(token); refreshCounts()
         // Helyzetet csak a hello (azonosítás és kizárás-ellenőrzés) után küldünk: lásd introduce().
@@ -329,6 +337,7 @@ class PeerManager(
         if (wantsWatch(peerId)) j.room.send("watch", true, listOf(peerId))
     }
 
+    /** Társ kilépett: ha egyik szobában sincs, offline lesz. */
     private fun peerLeft(token: String, j: Joined, peerId: String) {
         peerDevice[peerId]?.let { dev -> updateRoster { touchMember(it, token, dev, System.currentTimeMillis()) } }
         j.peers.remove(peerId); pendingLoc.remove(peerId); pendingSet.remove(peerId); refreshCounts()
@@ -432,6 +441,7 @@ class PeerManager(
         }
     }
 
+    /** Bejövő helyzet alkalmazása (nyomvonal, sebesség, megállás, hely); null: már nem oszt meg. */
     private fun applyLocation(dev: String, m: LocationMessage?) {
         _state.update { s ->
             val p = s.people[dev] ?: RemotePerson(dev)
@@ -464,6 +474,7 @@ class PeerManager(
         refreshCounts()
     }
 
+    /** Kilépés egy szobából (removePeople: a társak törlése is). */
     private fun leaveRoom(token: String, removePeople: Boolean) {
         val j = joined.remove(token) ?: return
         runCatching { j.room.leave() }
@@ -511,6 +522,7 @@ class PeerManager(
     fun remember(m: LocationMessage) { lastLoc = m }
     /** Megy-e most a helyzetünk (megosztás vagy lekérés): a néző jelentkezésére csak ilyenkor válaszolunk azonnal a reléken. */
     fun setLive(on: Boolean) = transport.setLive(on)
+    /** Helyzet küldése: csak a nézőknek (toAll = hamis), vagy mindenkinek (leállás). */
     fun sendLocation(m: LocationMessage?, toAll: Boolean = true) {
         lastLoc = m
         nullTimers.forEach(main::removeCallbacks); nullTimers.clear()
@@ -521,6 +533,7 @@ class PeerManager(
             nullTimers.add(r); main.postDelayed(r, ms)
         }
     }
+    /** Helyzet mindenkinek minden szobában. */
     private fun broadcast(m: LocationMessage?) { for ((t, j) in joined) sendToViewers(t, j, "loc", m.toJson()) }
     /** Akik épp néznek (a „nézem” jelzésük él): csak nekik megy az élő helyzet és az ismétlés. */
     private fun watcherTargets(token: String, j: Joined): List<String> = System.currentTimeMillis().let { now -> viewers(token, j).filter { pid -> peerDevice[pid]?.let { d -> watchers[d]?.let { now - it <= WATCH_TTL_MS } } == true } }
@@ -555,7 +568,9 @@ class PeerManager(
         }, 400)
     }
 
+    /** Egy szoba tagnévsorának törlése. */
     fun forgetRoom(token: String) = updateRoster { dropRoster(it, token) }
+    /** Egy tag törlése a névsorból. */
     fun forgetMember(token: String, dev: String) = updateRoster { removeMember(it, token, dev) }
 
     /**
@@ -563,7 +578,7 @@ class PeerManager(
      * így az alvó telefon is felébred rá, és a kapcsolat felépülésekor megkapja. Igaz: elküldve vagy úton van.
      */
     fun requestShare(dev: String): Boolean {
-        askedAt[dev] = System.currentTimeMillis(); sessionAsks.add(dev)
+        askedAt[dev] = System.currentTimeMillis()
         var sent = false
         for ((token, j) in joined) {
             val targets = j.peers.filter { peerDevice[it] == dev && !isKicked(token, dev) }
@@ -596,6 +611,7 @@ class PeerManager(
     val askReplies = MutableSharedFlow<Pair<String, String>>(extraBufferCapacity = 8)
     /** Akiket mi csillagoztunk: nekik jelezzük (csatlakozáskor és változáskor). */
     private var trustOut: Set<String> = emptySet()
+    /** A csillagozottjaink átvétele; akiknél változott, jelzést kapnak. */
     fun setTrustOut(devs: Set<String>) {
         val changed = (devs - trustOut) + (trustOut - devs)
         trustOut = devs
@@ -617,11 +633,10 @@ class PeerManager(
         for (ms in longArrayOf(60_000, 240_000)) main.postDelayed(send, ms)
     }
     private val askedAt = HashMap<String, Long>()
-    /** Ebben az előtér-ülésben lekért társak: kikapcsolt-bekapcsolt képernyő után újra kérjük őket; háttérbe tételkor törlődik. */
-    private val sessionAsks = LinkedHashSet<String>()
-    private val pausedAsks = LinkedHashSet<String>()
+    /** Egy társ nyomvonalának törlése (nálunk). */
     fun clearTrail(dev: String) = _state.update { s -> s.people[dev]?.let { s.copy(people = s.people + (dev to it.copy(points = clearTrackHistory(it.points)))) } ?: s }
 
+    /** Lezárás: időzítők le, kilépés minden szobából. */
     fun shutdown() { main.removeCallbacks(heartbeat); main.removeCallbacks(watchdog); for (t in joined.keys.toList()) leaveRoom(t, true) }
 }
 

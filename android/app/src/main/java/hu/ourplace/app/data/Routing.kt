@@ -57,12 +57,14 @@ import java.net.URLEncoder
 import java.util.Locale
 import java.util.Optional
 
+// ───────── Szolgáltatók (nyilvános, kulcs nélküli végpontok) ─────────
 private const val VALHALLA = "https://valhalla1.openstreetmap.de/route"
 private const val PHOTON = "https://photon.komoot.io/api/"
 private const val NOMINATIM = "https://nominatim.openstreetmap.org/search"
 internal val OVERPASS = listOf("https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter", "https://maps.mail.ru/osm/tools/overpass/api/interpreter")
 private const val OSRM = "https://routing.openstreetmap.de"
 
+// ───────── Útvonaltervezés (Valhalla, tartalék: OSRM) ─────────
 /**
  * Útvonal(ak) a megállókon át; az első elem a javasolt, utána az alternatívák (csak két pontnál). Elsőként a Valhalla
  * (kétszer próbálva); ha nem érhető el, tartalékként a FOSSGIS OSRM-szervere (autó / kerékpár / gyalog; teherautónál
@@ -153,6 +155,7 @@ suspend fun fetchTrainedRoute(stops: List<LatLng>, o: RouteOptions, vias: List<h
 /** Utolsó tervezés megjegyzése (pl. tartalék szerverrel készült); null, ha a fő tervező válaszolt. */
 @Volatile var fallbackNote: String? = null
 
+/** Valhalla-lekérés (megállók, beállítások, alternatívák, irány, átmenő pontok). */
 private fun valhalla(stops: List<LatLng>, o: RouteOptions, alternates: Int, heading: Double?, vias: List<hu.ourplace.app.domain.ViaGroup> = emptyList(),
                      useDistance: Double = 0.0, highwayPref: Double? = null): List<NavRoute> {
     val body = valhallaRequest(stops, o, alternates, heading, vias, useDistance, highwayPref).toString().toByteArray()
@@ -179,9 +182,11 @@ private fun valhalla(stops: List<LatLng>, o: RouteOptions, alternates: Int, head
     } finally { c.disconnect() }
 }
 
+/** OSRM-lekérés (tartalék; autó / kerékpár / gyalog). */
 private fun osrm(stops: List<LatLng>, o: RouteOptions, alternatives: Boolean, fast: Boolean = false): List<NavRoute> {
     val prof = when (o.vehicle) { Vehicle.BIKE -> "routed-bike" to "bike"; Vehicle.FOOT -> "routed-foot" to "foot"; else -> "routed-car" to "driving" }
     val coords = stops.joinToString(";") { String.format(Locale.US, "%.6f,%.6f", it.lng, it.lat) }
+    /** Egy OSRM-kérés (exclude: fizetős utak kizárása). */
     fun get(exclude: Boolean): Pair<Int, String> {
         val url = "$OSRM/${prof.first}/route/v1/${prof.second}/$coords?overview=false&steps=true&geometries=polyline6&alternatives=$alternatives" +
             if (exclude) "&exclude=toll" else ""
@@ -196,6 +201,7 @@ private fun osrm(stops: List<LatLng>, o: RouteOptions, alternatives: Boolean, fa
     return parseOsrm(JSONObject(text)).sortedWith(compareBy<NavRoute>({ Math.round(it.timeS / 30.0) }, { it.lengthM })).ifEmpty { error("Nincs útvonal.") }
 }
 
+// ───────── Helykeresés gépelés közben ─────────
 /** Keresési találat: név, kiegészítés (utca, település), hely. */
 data class PlaceHit(val title: String, val subtitle: String?, val lat: Double, val lng: Double,
                     /** Szűréshez (címkeresésnél): irányítószám, település, házszám – ha a szolgáltató megadta. */
@@ -208,6 +214,7 @@ private val searchCache = object : LinkedHashMap<String, List<PlaceHit>>(32, .75
 /** Egyszerre legfeljebb 2 kérés a keresőszolgáltatóhoz (a sok párhuzamos kérést a Photon elutasíthatja). */
 private val geoSlots = kotlinx.coroutines.sync.Semaphore(2)
 private const val SEARCH_DOWN = "A helykereső most nem érhető el. Próbáld újra pár másodperc múlva."
+/** Találat azonosítója a duplikátumok kiszűréséhez. */
 private fun hitKey(h: PlaceHit) = "${norm(h.title)}|${norm(h.subtitle ?: "")}"
 
 /**
@@ -217,6 +224,7 @@ private fun hitKey(h: PlaceHit) = "${norm(h.title)}|${norm(h.subtitle ?: "")}"
 private class Collector(private val onPartial: (List<PlaceHit>) -> Unit, var rank: (List<PlaceHit>) -> List<PlaceHit>) {
     private val all = ArrayList<PlaceHit>(); private val lock = kotlinx.coroutines.sync.Mutex()
     var failures = 0; var answers = 0
+    /** Részeredmény hozzáadása (és az addigi legjobbak továbbadása). */
     suspend fun add(r: Result<List<PlaceHit>>) {
         val out = lock.withLock {
             if (r.isFailure) { failures++; return }
@@ -224,7 +232,9 @@ private class Collector(private val onPartial: (List<PlaceHit>) -> Unit, var ran
         }
         if (out.isNotEmpty()) withContext(Dispatchers.Main) { onPartial(out) }
     }
+    /** A végső, rangsorolt találatok (legfeljebb 10). */
     suspend fun result() = lock.withLock { rank(all.distinctBy(::hitKey)).take(10) }
+    /** Nincs-e még találat. */
     suspend fun isEmpty() = lock.withLock { all.isEmpty() }
 }
 
@@ -260,6 +270,7 @@ suspend fun searchPlaces(q: String, near: LatLng?, onPartial: (List<PlaceHit>) -
     col.result().also { r -> if (col.failures == 0) synchronized(searchCache) { searchCache[key] = r } }
 }
 
+// ───────── Magyar cím keresése (utca, házszám, irányítószám) ─────────
 /**
  * Címkeresés: a Nominatim strukturált keresése (utca + házszám, település, irányítószám) és a Photon szabad szöveges
  * keresése („Árpád utca 1, Várpalota”) együtt; az irányítószámnak / településnek ellentmondó találatok kiesnek, a
@@ -284,6 +295,7 @@ private suspend fun searchAddress(a0: AddressQuery, near: LatLng?, onPartial: (L
     val localTown = if (a.town == null && near != null) gz?.nearest(near) else null
     val townName = a.town ?: localTown?.name
     val center = townName?.let { gz?.town(it)?.at ?: runCatching { findTown(it) }.getOrNull() } ?: near
+    /** Illik-e a találat a címhez (irányítószám, település). */
     fun fits(h: PlaceHit) = (a.postcode == null || h.postcode == null || h.postcode == a.postcode) &&
         (a.town == null || h.town == null || norm(h.town) == norm(a.town) || a.postcode != null && h.postcode == a.postcode)
     val streetKey = norm(a.street).substringBeforeLast(' ')                    // „arpad”
@@ -291,6 +303,7 @@ private suspend fun searchAddress(a0: AddressQuery, near: LatLng?, onPartial: (L
     // Sorrend: a pontos házszámú cím, utána az intézmény (ha a nevére illik), utána az utca
     // A cím a döntő: a névre illő, de a településtől messze lévő hely (pl. a több km-es gyakorlótér közepe) hátrébb kerül
     fun nearTown(h: PlaceHit) = a.town == null || center == null || distanceMeters(center, LatLng(h.lat, h.lng)) < 4000
+    /** A találat pontszáma (pontos házszám, utca, település). */
     fun score(h: PlaceHit) = (if (a.house != null && h.house == a.house && nearTown(h)) 4 else 0) +
         (if (poiWords.isNotEmpty() && matchScore(poiWords, h.title, null) >= .5) (if (nearTown(h)) 3 else -2) else 0) +
         (if (norm("${h.title} ${h.subtitle}").contains(streetKey)) 1 else 0)
@@ -344,6 +357,7 @@ private suspend fun searchAddress(a0: AddressQuery, near: LatLng?, onPartial: (L
     col.result()
 }
 
+// ───────── Utca vonala és házszámai (Overpass) ─────────
 /**
  * Overpass (OSM, nyilvános, kulcs nélkül): a megnevezett utca szakaszai és az utcához rögzített házszámok egy pont körül.
  * Csak akkor hívjuk, ha a keresett házszám nincs meg – a becsléshez.
@@ -382,6 +396,7 @@ private suspend fun overpassStreet(name: String, at: LatLng, radiusM: Int): Pair
     }
 }
 
+// ───────── Egy keresés: Photon, tartalék: Nominatim ─────────
 /**
  * Egy keresés: Photon (egy újrapróbálással); ha nem érhető el, tartalékként a Nominatim (OSM). Ugyanazok az OSM-adatok,
  * kulcs és fiók nélkül. A Nominatim szabálya szerint legfeljebb 1 kérés / mp.
@@ -393,6 +408,7 @@ private suspend fun geocode(q: String, near: LatLng?, limit: Int, local: Boolean
 
 private val nominatimLock = kotlinx.coroutines.sync.Mutex()
 private var nominatimAt = 0L
+/** Nominatim-keresés (szabad szöveg vagy strukturált cím; egyszerre egy kérés, 1 mp-es szünettel). */
 private suspend fun nominatim(q: String?, near: LatLng?, limit: Int, local: Boolean, structured: List<Pair<String, String>> = emptyList()): List<PlaceHit> = nominatimLock.withLock {
     val wait = 1100 - (System.currentTimeMillis() - nominatimAt)
     if (wait > 0) kotlinx.coroutines.delay(wait)
@@ -454,8 +470,10 @@ private fun photon(q: String, near: LatLng?, limit: Int, local: Boolean = false,
     } catch (e: Exception) { c.disconnect(); throw e }
 }
 
+// ───────── Település felismerése ─────────
 /** A szó valódi település-e (pontos névegyezés, ékezet-függetlenül); ha igen, a középpontja. Gyorsítótárazva: gépelés közben ne kérdezzük újra. */
 private val townCache = java.util.concurrent.ConcurrentHashMap<String, Optional<LatLng>>()
+/** Település középpontja a nevéből (gyorsítótárazva). */
 private suspend fun findTown(word: String): LatLng? {
     // A beépített településtábla (ha betöltődött) azonnal és hálózat nélkül dönt – ami nincs benne, az nem település
     hu.ourplace.app.domain.GazetteerHolder.data?.let { g -> return g.town(word)?.at }
@@ -467,6 +485,7 @@ private suspend fun findTown(word: String): LatLng? {
     return hit
 }
 
+// ───────── Térképlinkek (hely a linkből, rövid link kibontása) ─────────
 /**
  * Hely a beillesztett / megosztott szövegből, bármelyik térkép- vagy navigációs appból (Google Maps, Waze, Apple, OSM,
  * HERE, Bing, Mapy, Yandex, Sygic, OsmAnd, Plus Code, nyers koordináta). Sorrend: koordináta a szövegben → a link

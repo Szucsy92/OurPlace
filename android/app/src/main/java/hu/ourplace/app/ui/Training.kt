@@ -88,6 +88,7 @@ fun SpeedLimitSign(kmh: Int, mode: String, onMode: (String) -> Unit, modifier: M
 fun TrainedPanel(onBack: () -> Unit) {
     val ctx = LocalContext.current; val g = (ctx.applicationContext as OurPlaceApp).graph
     val list by g.navigator.trained.collectAsState()
+    /** Szöveg a vágólapra (visszajelzéssel). */
     fun copy(label: String, text: String) {
         runCatching { (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText(label, text)) }
             .onSuccess { g.toast("success", "$label másolva") }

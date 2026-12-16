@@ -122,6 +122,7 @@ fun RoutePlannerSheet(people: List<PersonTarget>, compact: Boolean, onCompact: (
     var pullUp by remember { mutableStateOf(false) }             // kompaktból felfelé húzás: közben a teljes lap látszik
     var dragging by remember { mutableStateOf(false) }
     val showFull = !compact || pullUp
+    /** A navigációs sáv lenyitható magassága (teljes − tömör). */
     fun span() = ((if (fullH > 0) fullH else (estFullHeightPx(dens))) - (if (compactH > 0) compactH else with(dens) { 76.dp.roundToPx() })).toFloat().coerceAtLeast(1f)
     val tracker = remember { VelocityTracker() }
     var total by remember { mutableFloatStateOf(0f) }
@@ -171,12 +172,14 @@ fun RoutePlannerSheet(people: List<PersonTarget>, compact: Boolean, onCompact: (
             .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; searchErr = it.message?.takeIf { m -> m.any { c -> c in "áéíóöőúüű" } } ?: "A helykereső most nem érhető el. Próbáld újra pár másodperc múlva." }
         searching = false
     }
+    /** Megálló hozzáadása az útvonalhoz. */
     fun add(name: String, at: LatLng) {
         val a = assign
         if (a != null) { nav.saveFavorite(a, if (a == FavKind.STAR) name else a.label, at); g.toast("success", "${a.label} mentve: $name"); assign = null }
         else nav.addStop(name, at)
         query = ""; hits = emptyList(); linkHit = null; focus.clearFocus()
     }
+    /** Koordináta-találat neve (ha nincs, a koordináták). */
     fun coordName(h: CoordHit) = h.name ?: String.format(Locale.US, "%.5f, %.5f", h.lat, h.lng)
 
     Column(modifier.fillMaxWidth().graphicsLayer { translationY = offset.value }.heightIn(max = maxH)
@@ -328,6 +331,7 @@ private fun QuickChips(favs: List<Favorite>, onGo: (Favorite) -> Unit, onAssign:
     }
 }
 
+/** Kapcsolható chip ikonnal (útvonal-beállítások). */
 @Composable
 private fun Chip(icon: String, label: String, set: Boolean, onClick: () -> Unit) =
     Row(Modifier.clip(RoundedCornerShape(50)).background(if (set) pal.primary.copy(alpha = .16f) else pal.tint.copy(alpha = .07f))
@@ -383,6 +387,7 @@ private fun CompactPlan(plan: hu.ourplace.app.location.PlanState, onExpand: () -
 private fun HitRow(icon: String, title: String, subtitle: String?, tint: androidx.compose.ui.graphics.Color, onRemove: (() -> Unit)? = null, onClick: () -> Unit) {
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     val g = (LocalContext.current.applicationContext as hu.ourplace.app.OurPlaceApp).graph
+    /** Az előzmény törlése (rezgéssel, visszajelzéssel). */
     fun remove() { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); onRemove?.invoke(); g.toast("success", "„$title” törölve az előzményekből") }
     val tap = if (onRemove == null) Modifier.press(onClick = onClick)
         else Modifier.pointerInput(title) { detectTapGestures(onTap = { onClick() }, onLongPress = { remove() }) }
@@ -458,13 +463,17 @@ private fun RouteCard(r: NavRoute, index: Int, selected: Boolean, bestS: Double,
     }
 }
 
+/** Kis színes címke (pl. „gyorsabb”, „fizetős”). */
 @Composable
 private fun Tag(text: String, c: androidx.compose.ui.graphics.Color) =
     Box(Modifier.clip(RoundedCornerShape(50)).background(c.copy(alpha = .15f)).padding(horizontal = 8.dp, vertical = 2.dp)) { Txt(text, size = 10.5f, weight = 600, color = c) }
 
+/** Időpont óra:perc. */
 fun clock(ms: Long): String = SimpleDateFormat("HH:mm", Locale("hu")).format(Date(ms))
 
+/** Szám magyar tizedesvesszővel. */
 private fun dec(v: Double, digits: Int = 1) = String.format(Locale("hu"), "%.${digits}f", v).replace('.', ',')
+/** A teherautó méretei röviden (magasság, tömeg, veszélyes áru). */
 fun truckSummary(t: TruckSpec) = "${dec(t.height)} m · ${dec(t.weight, 0)} t" + if (t.hazmat) " · veszélyes áru" else ""
 
 // ───────── Teherautó adatai ─────────
@@ -483,6 +492,7 @@ fun TruckEditor(t: TruckSpec, onChange: (TruckSpec) -> Unit) {
     }
 }
 
+/** Léptető (− érték +) egységgel és határokkal. */
 @Composable
 private fun Stepper(label: String, v: Double, unit: String, step: Double, range: ClosedFloatingPointRange<Double>, digits: Int = 1, onChange: (Double) -> Unit) =
     Row(Modifier.fillMaxWidth().padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -630,6 +640,7 @@ fun RouteStepsList(a: ActiveNav, onTouch: () -> Unit, maxHeight: androidx.compos
     }
 }
 
+/** A hangmód rövid neve a chipen. */
 fun modeShort(m: VoiceMode) = when (m) { VoiceMode.INFO -> "INFO"; VoiceMode.NORMAL -> "NORM"; VoiceMode.NAV -> "NAVI" }
 
 /** Tömör időtartam a navigációs sávhoz: „45 perc”, „1 ó 8 p”. */

@@ -71,13 +71,17 @@ import kotlinx.coroutines.launch
 import java.text.Collator
 import java.util.Locale
 
+/** Felugró üzenet: fajta, szöveg, leírás, opcionális gomb, megjelenési idő. */
 data class ToastMsg(val kind: String, val text: String, val description: String? = null, val action: Pair<String, () -> Unit>? = null, val ms: Long = 4000, val icon: String? = null)
+/** A térkép fölötti dialógusok fajtái. */
 enum class DialogKind { WELCOME, PERMISSIONS, VIEWERS, ROOMS, SETTINGS, SHARE, JOIN, TRACKS }
 const val SELF = "self"
 
+/** Másodpercenként frissülő óra (állapotfeliratokhoz). */
 @Composable
 fun rememberClock(): State<Long> = produceState(System.currentTimeMillis()) { while (true) { delay(1000); value = System.currentTimeMillis() } }
 
+/** A felület gyökere: téma, betűk, a térképképernyő. */
 @Composable
 fun AppRoot(actions: PermissionActions, invite: Invitation?, onInviteDone: () -> Unit, permTick: Int, onExit: () -> Unit) {
     val ctx = LocalContext.current; val g = (ctx.applicationContext as OurPlaceApp).graph
@@ -89,7 +93,9 @@ fun AppRoot(actions: PermissionActions, invite: Invitation?, onInviteDone: () ->
     }
 }
 
+/** Sebesség km/h-ban (ismeretlennél „– km/h”). */
 private fun kmh(speed: Double?) = if (speed == null || speed.isNaN()) "– km/h" else "${maxOf(0, Math.round(speed * 3.6).toInt())} km/h"
+/** A társ kapszulájának alsó sora: nem oszt meg / Találj meg! / navigáció / sebesség. */
 private fun personStatus(p: RemotePerson, now: Long): String {
     if (!p.online) return ""
     if (!p.sharing) return "nem oszt meg"
@@ -101,6 +107,7 @@ private fun personStatus(p: RemotePerson, now: Long): String {
     return kmh(p.speed)
 }
 
+/** A fő képernyő: térkép, kapszulák, dialógusok, navigáció, lekérés és követés logikája. */
 @Composable
 fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () -> Unit, permTick: Int, onExit: () -> Unit) {
     // ───────── Állapot ─────────
@@ -258,6 +265,7 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
                 car = p.online && p.transport == hu.ourplace.app.domain.TransportMode.CAR))
         }
     }
+    /** Van-e helyzete a térképen (megoszt / lekérve, és jött tőle pont). */
     fun hasPosition(id: String) = mapPeople.any { it.id == id }
     val askArrived = askFollow?.let { d -> mapPeople.any { it.id == d } } == true
     LaunchedEffect(askFollow, askArrived) {
@@ -337,6 +345,7 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
     val onlineCount = remote.count { it.online }
     val selfFresh = self.at?.let { clock - it < 15000 } ?: false
     val sharingStatus = if (!self.sharing) "off" else if (self.error != null) "lost" else if (!selfFresh) "search" else "live"
+    /** Helyzetkérés a társtól (csillagozott társnál engedély nélkül), és ha megjön, a térkép rá áll. */
     fun askToShare(dev: String) {
         val p = net.people[dev]
         askFollow = dev; pullStop.remove(dev)
@@ -346,6 +355,7 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
         if (g.peers.requestShare(dev)) g.toast("success", if (dev in net.trustedBy) "$name helyzetének lekérése…" else "Kérés elküldve. $name még nem csillagozott téged, ezért ő dönt róla.")
         else g.toast("info", "Nem vagy egy szobában sem, ezért nem tudod megkérni.")
     }
+    /** Kapszula koppintás: követés be / ki; ha nincs helyzete, lekérés. */
     fun toggleFollow(id: String) {
         openJump = 0   // a felhasználó maga választott: a nyitási ugrás már nem írhatja felül
         // Követjük, de nincs helyzete (a lekérés háttérbe tételkor leállt): a koppintás újra lekér, nem a követést kapcsolja ki
@@ -359,11 +369,13 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
         }
         follow = FollowReq(id, (follow?.request ?: 0) + 1)
     }
+    /** Megosztás be- / kikapcsolása (engedély-ellenőrzéssel). */
     fun setSharing(v: Boolean) {
         if (v && !Perms.anyLocation(ctx)) { dialog = DialogKind.PERMISSIONS; return }
         g.engine.setPermissionGranted(Perms.anyLocation(ctx)); g.engine.setSharing(v)
         if (v && !Perms.notifications(ctx)) actions.requestNotifications()
     }
+    /** „Találjanak el hozzám” kapcsoló. */
     fun toggleMeeting() {
         if (meeting) { g.setMeeting(false); g.toast("info", "Kikapcsoltam: már nem kérhetnek utat hozzád."); return }
         if (!self.sharing && !Perms.anyLocation(ctx)) { dialog = DialogKind.PERMISSIONS; return }
@@ -371,6 +383,7 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
         g.setMeeting(true)
         g.toast("success", "Bekapcsolva: a szobatársak a jelölődre koppintva útvonalat kapnak hozzád.")
     }
+    /** Egy személy nyomvonalának rögzítése be / ki. */
     fun toggleRecording(id: String) {
         val act = g.recorder.activeFor(id)
         if (act != null) { g.recorder.stop(act.id); fitReq = FitReq(act.id, (fitReq?.n ?: 0) + 1); return }
@@ -385,6 +398,7 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
             else -> g.toast("success", "Rögzítés elindult: $name")
         }
     }
+    /** Navigáció indítása a kiválasztott útvonalon. */
     fun startNav() {
         g.navigator.start(); plannerOpen = false
         openJump = 0
@@ -629,6 +643,7 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
     }
 }
 
+/** Vissza gomb: nyitott dialógus bezárása, különben kilépés megerősítése. */
 @Composable
 private fun BackHandlerCompat(dialog: DialogKind?, exitConfirm: Boolean, closeDialog: () -> Unit, askExit: () -> Unit) {
     androidx.activity.compose.BackHandler(enabled = dialog == null) { askExit() }
@@ -689,11 +704,13 @@ private val TC_SPRING = spring(dampingRatio = .62f, stiffness = 140f, visibility
 private val TC_LIFT = spring(dampingRatio = .55f, stiffness = 220f, visibilityThreshold = .001f)
 private val TC_PAD = 16.dp
 
+/** Közlekedési mód választó (gyalog / kerékpár / autó, automatikus vagy kézi). */
 @Composable
 fun TransportControl(mode: TransportMode?, own: Boolean, manual: Boolean, demo: Boolean, modifier: Modifier, onSelect: (TransportMode?) -> Unit) {
     var open by remember { mutableStateOf(false) }
     val current = mode ?: TransportMode.WALK
     val expanded = (open && own) || demo
+    /** A közlekedési mód ikonja. */
     fun icon(m: TransportMode) = when (m) { TransportMode.WALK -> "footprints"; TransportMode.BIKE -> "bike"; TransportMode.CAR -> "car" }
     // Nyitottság 0..1: a kinyitás és a becsukás ugyanaz a puha rugó, csak visszafelé (egyetlen ruganyos túllendüléssel)
     val progress = remember { Animatable(if (expanded) 1f else 0f) }
@@ -719,6 +736,7 @@ fun TransportControl(mode: TransportMode?, own: Boolean, manual: Boolean, demo: 
     val pc = p.coerceIn(0f, 1f)                               // átlátszóság / szélesség alja: a rugó nem húzza 48 dp alá
     val layered = expanded || settling
     val modes = TransportMode.values()
+    /** A választó egy elemének vízszintes helye. */
     fun slotX(i: Int) = 3.dp + (36.dp + 2.dp) * i
     // A kijelölő karika a választott ikonra csúszik
     val ringX by animateDpAsState(slotX(modes.indexOf(current)), spring(dampingRatio = .62f, stiffness = 260f), label = "ring")
@@ -785,6 +803,7 @@ fun PersonCapsule(name: String, avatar: String?, fallback: String, color: String
     }
 }
 
+/** Kapszula-avatar: profilkép vagy monogram a személy színével. */
 @Composable
 fun CapsuleAvatar(name: String, avatar: String?, color: Color, size: androidx.compose.ui.unit.Dp, plus: Boolean = false, glow: Boolean = false) {
     val bmp = remember(avatar) { decodeDataUrl(avatar) }
@@ -801,6 +820,7 @@ fun CapsuleAvatar(name: String, avatar: String?, color: Color, size: androidx.co
     }
 }
 
+/** data: URL-ben tárolt profilkép → Bitmap (hibánál null). */
 fun decodeDataUrl(url: String?): android.graphics.Bitmap? = runCatching {
     val b = android.util.Base64.decode(url!!.substringAfter("base64,"), android.util.Base64.DEFAULT); android.graphics.BitmapFactory.decodeByteArray(b, 0, b.size)
 }.getOrNull()
@@ -849,6 +869,7 @@ fun BubbleHost(key: Any, at: IntOffset, below: Boolean, content: @Composable () 
     }
 }
 
+/** Info buborék egy személyről: cím, sebesség, akku, mióta áll, útvonal hozzá. */
 @Composable
 fun PersonBubble(person: MapPerson, people: List<MapPerson>, addressAllowed: Boolean, onAllow: () -> Unit,
                  route: RouteInfo? = null, roadBusy: Boolean = false, roadFailed: Boolean = false, onRoad: () -> Unit = {}, onNavigate: () -> Unit = {}) {
@@ -945,6 +966,7 @@ val HINTS = listOf(
     Hint("Megosztáskérésnél felül üzenet jön – a „Megosztás” gombbal azonnal bekapcsolod.", "share"),
 )
 
+/** Bemutató buborékok az első indításnál (lépésenként). */
 @Composable
 fun BoxScope.HintBubbles(step: Int, onNext: () -> Unit, onSkip: () -> Unit, onDemo: (Boolean) -> Unit) {
     val hint = HINTS.getOrNull(step) ?: return

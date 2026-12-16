@@ -52,6 +52,7 @@ private fun alongLine(line: List<LatLng>, from: LatLng, heading: Double, dist: D
         best = i; bestOff = off; bestT = t
     }
     if (best < 0) return null
+    /** Pont a vonal i-edik szakaszán (t: 0..1). */
     fun at(i: Int, t: Double) = LatLng(line[i].lat + (line[i + 1].lat - line[i].lat) * t, line[i].lng + (line[i + 1].lng - line[i].lng) * t)
     val start = at(best, bestT)
     var i = best; var t = bestT; var left = dist
@@ -114,6 +115,7 @@ private const val OFFSET_RESET_MS = 5000L     // ekkora ugrás: a küldő óráj
  */
 class Lateness {
     private var offset: Long? = null
+    /** A küldés–fogadás közti órakülönbség becslése (a mért idő igazításához). */
     fun of(rx: Long, measured: Long): Long {
         val raw = rx - measured
         val o = offset

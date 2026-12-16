@@ -9,7 +9,8 @@
 //   • ICE-szerverek (STUN, opcionális TURN)
 //   • Link – egy társ kapcsolata
 //   • Takarékos jelentkezés (háttérben ritkuló „hi”), rövid ébrenlét bejövő jelzésre
-//   • Room: bejelentkezés, takarítás, tartalék út a reléken
+//   • A „hi” tartalma: néz-e (w), kiket (f), kitől kér helyzetet (a) – gyors ébredés csak megosztó telefonnál
+//   • Room: bejelentkezés, takarítás, tartalék út a reléken (ritkítva), szóró esemény (pl. „elindult”)
 //   • Kapcsolatépítés (ajánlat, válasz, adatcsatorna)
 //   • send / disconnect / leave
 // ══════════════════════════════════════════════════════════════════════════════
@@ -26,6 +27,7 @@ import org.webrtc.*
 import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentHashMap
 
+/** Opcionális TURN-szerver (ha a közvetlen kapcsolat nem jön létre). */
 data class TurnConfig(val urls: List<String>, val username: String?, val credential: String?)
 
 /**
@@ -372,6 +374,7 @@ class WebRtcTransport(
     }
 }
 
+/** Üres SDP-megfigyelő (ahol az eredmény nem kell). */
 open class NoopSdp : SdpObserver {
     override fun onCreateSuccess(d: SessionDescription) {}
     override fun onSetSuccess() {}

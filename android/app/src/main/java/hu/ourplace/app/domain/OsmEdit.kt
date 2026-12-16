@@ -48,12 +48,15 @@ fun osmTags(d: OsmDraft): Map<String, String> = buildMap {
     d.note.trim().takeIf { it.isNotEmpty() }?.let { put("description", it) }
 }
 
+/** XML-escape. */
 private fun esc(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&apos;")
 
+/** Változáscsomag (changeset) XML-je az OSM API-hoz. */
 fun changesetXml(comment: String, createdBy: String): String =
     "<osm><changeset><tag k=\"created_by\" v=\"${esc(createdBy)}\"/><tag k=\"comment\" v=\"${esc(comment)}\"/>" +
         "<tag k=\"source\" v=\"survey\"/></changeset></osm>"
 
+/** Új pont (node) XML-je a címkékkel. */
 fun nodeXml(changeset: Long, lat: Double, lng: Double, tags: Map<String, String>): String =
     "<osm><node changeset=\"$changeset\" lat=\"${String.format(java.util.Locale.US, "%.7f", lat)}\" lon=\"${String.format(java.util.Locale.US, "%.7f", lng)}\">" +
         tags.entries.joinToString("") { (k, v) -> "<tag k=\"${esc(k)}\" v=\"${esc(v)}\"/>" } + "</node></osm>"
@@ -63,6 +66,7 @@ fun pkceVerifier(): String {
     val b = ByteArray(48); SecureRandom().nextBytes(b)
     return Base64.getUrlEncoder().withoutPadding().encodeToString(b)
 }
+/** PKCE-kihívás a kódellenőrzőből (SHA-256, Base64URL). */
 fun pkceChallenge(verifier: String): String =
     Base64.getUrlEncoder().withoutPadding().encodeToString(MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray()))
 

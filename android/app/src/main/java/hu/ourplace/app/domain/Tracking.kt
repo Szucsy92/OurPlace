@@ -12,6 +12,7 @@
 
 package hu.ourplace.app.domain
 
+/** Nyomvonalpont. */
 data class TrackPoint(val lat: Double, val lng: Double, val t: Long)
 
 const val TRAIL_WINDOW_MS = 30L * 60 * 1000
@@ -20,6 +21,7 @@ const val PUBLISH_INTERVAL_MS = 1000L
 const val HIDDEN_PUBLISH_INTERVAL_MS = 2000L
 const val STILL_PUBLISH_INTERVAL_MS = 4000L
 
+/** Esedékes-e küldeni (megosztás és eltelt idő szerint). */
 fun shouldPublishLocation(sharing: Boolean, now: Long, lastSent: Long, intervalMs: Long = PUBLISH_INTERVAL_MS) =
     sharing && now - lastSent >= intervalMs
 
@@ -36,6 +38,7 @@ fun appendTrackPoint(points: List<TrackPoint>, point: TrackPoint, now: Long): Li
     return if (trimmed.size > TRAIL_MAX_POINTS) trimmed.takeLast(TRAIL_MAX_POINTS) else trimmed
 }
 
+/** Nyomvonal törlése (az utolsó pont marad). */
 fun clearTrackHistory(points: List<TrackPoint>): List<TrackPoint> = points.takeLast(1)
 
 /** Rövid felirat a megállás idejéről; üres, ha nincs megállás (a webes `stopLabel` portja). */
@@ -50,4 +53,5 @@ fun stopLabel(since: Long?, now: Long, moving: Boolean = false): String {
     return "${hours / 24} napja"
 }
 
+/** Haladási irány a nyomvonalból. */
 fun headingFromTrack(points: List<TrackPoint>): Double? = headingFromTrack(points.map { LatLng(it.lat, it.lng) })

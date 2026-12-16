@@ -46,6 +46,7 @@ data class PowerContext(val visible: Boolean, val sharing: Boolean, val watched:
 /** Pontos (valós idejű) mód: látható képernyő, navigáció, vagy néző a megosztás alatt. */
 fun precise(ctx: PowerContext) = ctx.visible || ctx.navigating || (ctx.sharing && ctx.watched)
 
+/** A GPS időköze: pontos 1 / 3 mp, takarékos 10 mp, tartós állásnál szünet. */
 fun desiredGpsIntervalMs(ctx: PowerContext): Long = when {
     ctx.navigating || ctx.visible -> ACTIVE_GPS_MS
     ctx.sharing && ctx.watched -> if (ctx.calm) STILL_GPS_MS else ACTIVE_GPS_MS
@@ -61,8 +62,9 @@ const val DEEP_SLEEP_PULSE_MS = 2 * 60_000L
 /** Ha az utolsó nézés óta még nincs fél óra, sűrűbben ellenőriz (aki egyszer ránézett, hamar újra ránéz). */
 const val DEEP_SLEEP_PULSE_RECENT_MS = 60_000L
 const val DEEP_SLEEP_RECENT_WINDOW_MS = 30 * 60_000L
-/** A könnyű ellenőrzés ablaka: a nézők 4 mp-enként jeleznek („hi”), plusz a relékhez kapcsolódás ideje. */
+/** A könnyű ellenőrzés ablaka: a nézők 4 mp-enként (kapcsolattal 8 mp-enként) jeleznek („hi”), plusz a relékhez kapcsolódás ideje. */
 const val DEEP_SLEEP_CHECK_MS = 9_000L
+/** Mélyalvásban az ellenőrzések gyakorisága (ha nemrég néztek, sűrűbben). */
 fun deepSleepPulseMs(sinceViewerMs: Long): Long = if (sinceViewerMs in 0..DEEP_SLEEP_RECENT_WINDOW_MS) DEEP_SLEEP_PULSE_RECENT_MS else DEEP_SLEEP_PULSE_MS
 /** Ennyi ideig marad ébren, ha az ellenőrzés találatot hozott (a P2P-kapcsolat felépül, a helyzet kimegy). */
 const val DEEP_SLEEP_PULSE_AWAKE_MS = 25_000L

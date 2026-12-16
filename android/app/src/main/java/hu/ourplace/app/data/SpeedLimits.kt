@@ -1,4 +1,13 @@
-// SpeedLimits.kt — Sebességhatárok az útvonal egy szakaszán (Valhalla trace_attributes, OSM-adatok)
+// ══════════════════════════════════════════════════════════════════════════════
+// SpeedLimits.kt — Sebességhatárok az útvonalon
+//
+// Az útvonal egy szakaszának sebességhatárai a Valhalla trace_attributes szolgáltatásából (OSM-adatok);
+// a navigációs sávban látszó „max. km/h” táblához.
+//
+// Részei:
+//   • fetchSpeedLimits – a szakasz sebességhatárai (hossz menti tartományok)
+// ══════════════════════════════════════════════════════════════════════════════
+
 package hu.ourplace.app.data
 
 import hu.ourplace.app.domain.*

@@ -5,10 +5,12 @@
 //
 // Részei:
 //   • Engedélykérők
-//   • Helybeállítás-ellenőrzés
-//   • Előtér/háttér figyelés
-//   • onCreate / onResume / meghívó kezelése
-//   • syncLauncherIcon – az indítóikon követi a színtémát (háttérbe kerüléskor)
+//   • Rendszer-helybeállítás – a pontos hely bekapcsolásának kérése
+//   • Láthatóság – csak előtérben, bekapcsolt képernyővel „nézünk” (pontos mód, nézés-jelzés a társaknak)
+//   • Életciklus – onCreate / onResume / onStop
+//   • Képernyő ébren tartása – csak feloldott telefonon; zárolt képernyő fölötti megjelenítés
+//   • Indítóikon – a színtémát követi (háttérbe kerüléskor)
+//   • Meghívók és linkek – meghívó, megosztott hely, térképlink, OSM-bejelentkezés visszatérése
 // ══════════════════════════════════════════════════════════════════════════════
 
 package hu.ourplace.app.ui
@@ -32,12 +34,14 @@ import hu.ourplace.app.domain.Invitation
 import hu.ourplace.app.domain.parseRoomInput
 import kotlinx.coroutines.launch
 
+/** Az egyetlen Activity: engedélyek, láthatóság, linkek; a felület gyökere (AppRoot). */
 class MainActivity : ComponentActivity() {
     private val graph get() = (application as OurPlaceApp).graph
     private val invite = mutableStateOf<Invitation?>(null)
     private val permTick = mutableIntStateOf(0)
     private var afterCamera: (() -> Unit)? = null
 
+    // ───────── Engedélykérők ─────────
     private val locLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { refreshPerms() }
     private val bgLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { refreshPerms() }
     private val notifLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { refreshPerms() }
@@ -45,6 +49,7 @@ class MainActivity : ComponentActivity() {
     private val nearbyLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { refreshPerms() }
     private val camLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (ok) afterCamera?.invoke(); afterCamera = null }
 
+    // ───────── Rendszer-helybeállítás (pontos hely bekapcsolása) ─────────
     private var settingsCheckedAt = 0L
     private val settingsLauncher = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
         if (r.resultCode != RESULT_OK) settingsCheckedAt = System.currentTimeMillis() + 2 * 3600_000L   // elutasította: 2 óráig nem zaklatjuk
@@ -65,6 +70,7 @@ class MainActivity : ComponentActivity() {
             }
     }
 
+    // ───────── Láthatóság (előtérben + bekapcsolt képernyő = nézünk) ─────────
     private var started = false
     private val appVisible = object : DefaultLifecycleObserver {
         // Előtér: pontos mód, és a társaknak jelezzük, hogy nézzük őket (náluk is valós idejű lesz a küldés)
@@ -79,11 +85,11 @@ class MainActivity : ComponentActivity() {
     private fun syncVisible() {
         val interactive = (getSystemService(POWER_SERVICE) as android.os.PowerManager).isInteractive
         val on = started && interactive
-        // Lezáráskor az Android az activityt is leállítja (onStop) – ez nem „háttérbe tétel”: a lekérés csak szünetel, és feloldás után
-        // folytatódik. Háttérbe tétel az, ha bekapcsolt képernyő mellett megy el az app (Kezdőképernyő, Előzmények, másik app).
-        graph.engine.setVisible(on); graph.peers.setWatching(on, background = !started && interactive)
+        // Lezárás és háttérbe tétel egyformán: nem nézünk, a lekérés leáll; visszatéréskor a kijelölt társat a térkép kéri újra
+        graph.engine.setVisible(on); graph.peers.setWatching(on)
     }
 
+    /** Engedélyek újraolvasása (hely, mozgás, értesítés) és átadása a motornak. */
     private fun refreshPerms() { graph.engine.setPermissionGranted(Perms.anyLocation(this)); graph.engine.setStepsAllowed(Perms.motion(this)); permTick.intValue++ }
 
     private val actions by lazy {
@@ -98,6 +104,7 @@ class MainActivity : ComponentActivity() {
         )
     }
 
+    // ───────── Életciklus ─────────
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Átlátszó állapot- és navigációs sáv, rendszer-scrim nélkül (különben a 3 gombos navigációnál világosabb csík marad)
@@ -136,6 +143,7 @@ class MainActivity : ComponentActivity() {
             syncVisible()
         }
     }
+    /** Képernyő ébren tartása navigáció közben, csak feloldott telefonon. */
     private fun updateKeepOn() {
         val locked = (getSystemService(KEYGUARD_SERVICE) as android.app.KeyguardManager).isKeyguardLocked
         val f = android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
@@ -143,6 +151,7 @@ class MainActivity : ComponentActivity() {
     }
     override fun onStop() { super.onStop(); syncLauncherIcon() }
 
+    // ───────── Indítóikon a színtéma szerint ─────────
     /**
      * Az indítóikon kövesse a színtémát: a manifestben témánként egy activity-alias van (IconDefault, IconCoral …), mindig
      * pontosan egy engedélyezett. Csak háttérbe kerüléskor váltunk (a launcher ilyenkor frissül, és a rendszer esetleg
@@ -166,16 +175,18 @@ class MainActivity : ComponentActivity() {
         }.onFailure { sp.edit().putString("icon", have).apply() }
     }
 
-    /**
-     * Meghívó link (…#szoba=…), ACTION_SEND-ből érkező kód, vagy megosztott hely: Google Maps / Waze link, koordináta,
-     * geo: URI – ez utóbbiak az útvonaltervezőbe kerülnek úticélként.
-     */
+    /** Régi Androidon (8.1 előtt) a zárolt képernyő fölötti megjelenítés ablak-jelzővel. */
     @Suppress("DEPRECATION")
     private fun legacyShowWhenLocked(on: Boolean) {
         val f = android.view.WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
         if (on) window.addFlags(f) else window.clearFlags(f)
     }
 
+    // ───────── Meghívók és linkek ─────────
+    /**
+     * Meghívó link (…#szoba=…), ACTION_SEND-ből érkező kód, vagy megosztott hely: Google Maps / Waze link, koordináta,
+     * geo: URI – ez utóbbiak az útvonaltervezőbe kerülnek úticélként.
+     */
     private fun handleIntent(i: Intent?) {
         val data = i?.dataString ?: i?.getStringExtra(Intent.EXTRA_TEXT) ?: return
         // OpenStreetMap-bejelentkezés visszatérése (fejlesztői fül)

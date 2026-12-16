@@ -1,4 +1,14 @@
-// Cameras.kt — Fix sebességmérők letöltése (OpenStreetMap, Overpass)
+// ══════════════════════════════════════════════════════════════════════════════
+// Cameras.kt — Fix sebességmérők letöltése
+//
+// A fix sebességmérők (traffipaxok) és a szintbeli vasúti átjárók letöltése az OpenStreetMapből (Overpass),
+// egy terület köré; a navigáció figyelmeztetéseihez.
+//
+// Részei:
+//   • fetchSpeedCameras – fix sebességmérők a terület körül
+//   • fetchRailCrossings – szintbeli vasúti átjárók a terület körül
+// ══════════════════════════════════════════════════════════════════════════════
+
 package hu.ourplace.app.data
 
 import hu.ourplace.app.domain.LatLng
@@ -18,6 +28,7 @@ suspend fun fetchSpeedCameras(south: Double, west: Double, north: Double, east: 
 suspend fun fetchRailCrossings(south: Double, west: Double, north: Double, east: Double): List<LatLng> =
     fetchOsmNodes("\"railway\"=\"level_crossing\"", south, west, north, east)
 
+/** OSM-pontok egy címkével egy területen (Overpass, tükörszerverekkel). */
 private suspend fun fetchOsmNodes(tag: String, south: Double, west: Double, north: Double, east: Double): List<LatLng> = withContext(Dispatchers.IO) {
     val ql = String.format(Locale.US, "[out:json][timeout:20];node[%s](%.4f,%.4f,%.4f,%.4f);out;", tag, south, west, north, east)
     var last: Exception = java.io.IOException("Overpass")

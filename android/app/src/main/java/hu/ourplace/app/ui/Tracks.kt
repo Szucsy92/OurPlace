@@ -50,6 +50,7 @@ fun CapsuleMenu(
     }
 }
 
+/** Egy menüpont a személy menüjében (ikon, cím, leírás, kiemelés). */
 @Composable
 private fun MenuItem(icon: String, title: String, subtitle: String, onClick: () -> Unit, on: Boolean) {
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {

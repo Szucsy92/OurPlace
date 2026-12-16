@@ -27,6 +27,7 @@ import kotlin.math.*
  * és csak a telefonon tárolódik; más telefonon / a megosztott mérésben ugyanaz a hálózat más azonosítót kap.
  */
 
+// ───────── Wi-Fi-ujjlenyomat és küszöbök ─────────
 /** Egy hozzáférési pont a tanult mintában: átlagos jelerősség (dBm) és hányszor láttuk tanításkor. */
 data class ApStat(val rssi: Double, val n: Int)
 
@@ -50,6 +51,7 @@ const val WIFI_STALE_MS = 3 * 60_000L
 /** Ha a GPS ennél messzebb mutat a hely sugarán túl, nem a Wi-Fi-nek hiszünk (pl. elköltözött router, ugyanaz a lánc máshol). */
 const val WIFI_GPS_SANITY_M = 60.0
 
+// ───────── Tanulás és hasonlóság ─────────
 /** Tanítás: a jelenlegi felmérés beolvasztása a mintába (futó átlag); több helyiségben megismételve teljesebb a minta. */
 fun learnWifi(prev: WifiPrint, scan: Map<String, Int>): WifiPrint {
     val next = HashMap(prev)
@@ -73,6 +75,7 @@ fun wifiScore(print: WifiPrint, scan: Map<String, Int>): Double {
     val s = scan.filterValues { it >= WIFI_MIN_RSSI }
     val common = s.keys.filter { it in print }
     if (common.size < WIFI_MIN_COMMON) return 0.0
+    /** Jelerősség súlya (gyenge jel kevésbé számít). */
     fun weight(rssi: Double) = ((rssi - WIFI_MIN_RSSI) / 50.0).coerceIn(0.0, 1.0)
     var num = 0.0; var den = 0.0
     val ids = (s.keys + print.keys.filter { print.getValue(it).rssi >= WIFI_MIN_RSSI }).toSet()
@@ -85,6 +88,7 @@ fun wifiScore(print: WifiPrint, scan: Map<String, Int>): Double {
     return if (den <= 0) 0.0 else min(1.0, num / den)
 }
 
+// ───────── Felismerés (melyik helyen vagyunk) ─────────
 /** Felismert pont: melyik hely melyik pontján vagyunk a Wi-Fi szerint. */
 data class WifiHit(val placeId: String, val spotId: String, val score: Double)
 
@@ -102,6 +106,7 @@ class WifiMatcher {
     private var scanAt = 0L
     private var misses = 0
 
+    /** Felismerés egy keresésből (hiszterézissel: belépés / kilépés küszöb). */
     fun update(places: List<Place>, scan: Map<String, Int>, at: Long): WifiHit? {
         scanAt = at
         val scored = places.flatMap { pl -> pl.spots.filter { it.wifi.isNotEmpty() }.map { sp -> WifiHit(pl.id, sp.id, wifiScore(sp.wifi, scan)) } }
@@ -120,10 +125,13 @@ class WifiMatcher {
         return hit
     }
 
+    /** Az aktív felismerés (ha nem elavult). */
     fun active(now: Long): WifiHit? = if (now - scanAt > WIFI_STALE_MS) null else hit
+    /** Alaphelyzet. */
     fun reset() { hit = null; bestScore = 0.0; scanAt = 0; misses = 0 }
 }
 
+// ───────── Rögzítés a hely pontjára ─────────
 /**
  * A megjelenítendő pont, ha a Wi-Fi felismert egy pontot: annak a kijelölt helye.
  * Nem rögzítünk, ha a telefon sétál (lépések + mozgás: hadd látszódjon a kimenet a házból), vagy ha a GPS
@@ -139,13 +147,17 @@ fun wifiSnap(places: List<Place>, hit: WifiHit?, p: LatLng, still: Boolean, step
 
 // ───────── Tömör szöveges forma (tárolás, mérésnapló) ─────────
 
+/** Ujjlenyomat → szöveg. */
 fun encodeWifiPrint(p: WifiPrint): String = p.entries.joinToString(",") { (k, v) -> "$k:${v.rssi.roundToInt()}:${v.n}" }
+/** Szöveg → ujjlenyomat. */
 fun decodeWifiPrint(s: String?): WifiPrint {
     if (s.isNullOrBlank()) return emptyMap()
     return s.split(",").mapNotNull { e -> val a = e.split(":"); if (a.size != 3) null else a[1].toDoubleOrNull()?.let { r -> a[2].toIntOrNull()?.let { n -> a[0] to ApStat(r, n) } } }
         .toMap()
 }
+/** Keresés → szöveg. */
 fun encodeScan(s: Map<String, Int>): String = s.entries.joinToString(",") { (k, v) -> "$k:$v" }
+/** Szöveg → keresés. */
 fun decodeScan(s: String?): Map<String, Int> {
     if (s.isNullOrBlank()) return emptyMap()
     return s.split(",").mapNotNull { e -> val a = e.split(":"); if (a.size != 2) null else a[1].toIntOrNull()?.let { a[0] to it } }.toMap()

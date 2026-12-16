@@ -28,6 +28,7 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 
+/** A telepítés eredménye: elindult / engedély kell / sikertelen. */
 enum class InstallState { INSTALLING, NEEDS_PERMISSION, FAILED }
 
 /** A HTTP-kérések azonosítója (GitHub, Nominatim, OSRM): az app neve és verziója. */
@@ -35,11 +36,13 @@ val USER_AGENT = "OurPlace/${hu.ourplace.app.BuildConfig.VERSION_NAME} (Android)
 
 /** OTA-frissítő: legújabb kiadás a GitHubról (saját szerver nélkül), letöltés, telepítés a rendszer telepítőjével. */
 class Updater(private val ctx: Context) {
+    /** A telepített verziószám (build). */
     fun installedVersionCode(): Long = runCatching {
         val i = ctx.packageManager.getPackageInfo(ctx.packageName, 0)
         if (Build.VERSION.SDK_INT >= 28) i.longVersionCode else @Suppress("DEPRECATION") i.versionCode.toLong()
     }.getOrDefault(0L)
 
+    /** A telepített verzió neve (pl. 4.2.0). */
     fun installedVersionName(): String = runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "" }.getOrDefault("")
 
     /** Hiba esetén kivételt dob (a hívó dönti el, jelezze-e). */
@@ -69,6 +72,7 @@ class Updater(private val ctx: Context) {
     // Nem a gyorsítótárban van (azt a rendszer bármikor ürítheti): filesDir/updates. Csak a már telepített (vagy régebbi)
     // verzió csomagját töröljük – így ha a telepítés megszakad vagy „Később”-t választasz, a csomag megmarad.
     private val updDir: File get() = File(ctx.filesDir, "updates").apply { mkdirs() }
+    /** A letöltött csomag fájlja egy verzióhoz. */
     private fun apkFile(code: Long) = File(updDir, "ourplace-$code.apk")
 
     /** Az APK-ban lévő verziószám (ha a mi csomagunk) – így csak ép, a várt verziójú fájl kerül a telepítőhöz. */

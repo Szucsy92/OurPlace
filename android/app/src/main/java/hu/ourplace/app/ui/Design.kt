@@ -65,10 +65,12 @@ import androidx.compose.ui.window.DialogWindowProvider
 
 // ───────── Téma ─────────
 val LocalPalette = staticCompositionLocalOf { DarkPalette }
+/** A felület betűcsaládjai (szöveg és kiemelt cím). */
 class Fonts(val body: FontFamily, val display: FontFamily)
 val LocalFonts = staticCompositionLocalOf { Fonts(FontFamily.Default, FontFamily.Default) }
 val pal: Palette @Composable get() = LocalPalette.current
 
+/** „#RRGGBB” szín → Compose Color. */
 fun parseColor(hex: String): Color = Color(android.graphics.Color.parseColor(hex))
 
 /** A téma jelzőszíne: kijelölés, aktív kapszula, saját jelölő pulzálása. */
@@ -77,18 +79,21 @@ val SignalGreen: Color @Composable get() = pal.signal
 /** Fekvő mód (a webes `@media (orientation: landscape) and (max-height: 600px)`) és keskeny képernyő (`max-width: 430px`). */
 @Composable
 fun isLandscapeLayout(): Boolean { val c = LocalConfiguration.current; return c.orientation == Configuration.ORIENTATION_LANDSCAPE && c.screenHeightDp <= 600 }
+/** Keskeny képernyő (≤ 430 dp): tömörebb elrendezés. */
 @Composable
 fun isNarrow(): Boolean = LocalConfiguration.current.screenWidthDp <= 430
 
 
 const val ANIM_MS = 240   // minden harmónika/ablak/fül ugyanazzal az ütemmel mozog (a webes useSmoothHeight: 240 ms)
 val AnimEasing = FastOutSlowInEasing
+/** Az egységes „harmonika” animáció időzítése (lenyíló panelek). */
 fun <T> harmonika() = tween<T>(ANIM_MS, easing = AnimEasing)
 
 /** Mint a RepoPush: a rendszer sans-serif betűje, a márkanév és a címkék monospace-szel (Txt(mono = true)). */
 @Suppress("UNUSED_PARAMETER")
 fun loadFonts(ctx: Context): Fonts = Fonts(FontFamily.Default, FontFamily.Default)
 
+/** Szöveg az app betűivel és színeivel (méret, vastagság, sorok). */
 @Composable
 fun Txt(text: String, modifier: Modifier = Modifier, size: Float = 14f, weight: Int = 400, color: Color = pal.foreground, display: Boolean = false,
         maxLines: Int = Int.MAX_VALUE, align: TextAlign? = null, lineHeight: Float? = null, letterSpacing: Float? = null, underline: Boolean = false,
@@ -151,6 +156,7 @@ fun ProgressLine(value: Float, modifier: Modifier = Modifier) {
     }
 }
 
+/** Állapotpötty: on (zöld), wait (sárga), off / warn (szürke / piros). */
 @Composable
 fun StatusDot(state: String, modifier: Modifier = Modifier) {
     val color = when (state) { "on" -> pal.live; "wait" -> pal.warn; "warn" -> pal.destructive; else -> pal.mutedForeground.copy(alpha = .6f) }
@@ -193,6 +199,7 @@ fun Modifier.press(enabled: Boolean = true, haptic: Haptic = Haptic.Light, onCli
 // ───────── Gombok (shadcn) ─────────
 enum class Variant { Default, Outline, Ghost, Destructive }
 
+/** Az app gombja (változat: alap / másodlagos / körvonalas / veszélyes; kicsi méret). */
 @Composable
 fun PPButton(onClick: () -> Unit, modifier: Modifier = Modifier, variant: Variant = Variant.Default, small: Boolean = false, enabled: Boolean = true,
              height: Dp? = null, content: @Composable RowScope.(Color) -> Unit) {
@@ -207,9 +214,11 @@ fun PPButton(onClick: () -> Unit, modifier: Modifier = Modifier, variant: Varian
     Row(mod, horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) { content(fg) }
 }
 
+/** Gombfelirat a gomb változatához illő színnel. */
 @Composable
 fun BtnText(text: String, color: Color, small: Boolean = false) = Txt(text, size = if (small) 12f else 14f, weight = 500, color = color, maxLines = 1)
 
+/** Szöveges gomb (PPButton + felirat). */
 @Composable
 fun TextBtn(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, variant: Variant = Variant.Default, small: Boolean = false, enabled: Boolean = true, icon: String? = null) =
     PPButton(onClick, modifier, variant, small, enabled) { c ->
@@ -217,6 +226,7 @@ fun TextBtn(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, va
         BtnText(text, c, small)
     }
 
+/** Ikongomb akadálymentes címkével. */
 @Composable
 fun IconBtn(icon: String, label: String, onClick: () -> Unit, modifier: Modifier = Modifier, size: Dp = 36.dp, iconSize: Dp = 16.dp, tint: Color = pal.foreground) {
     Box(modifier.size(size).clip(CircleShape).press(onClick = onClick), contentAlignment = Alignment.Center) { LIcon(icon, size = iconSize, tint = tint) }
@@ -237,6 +247,7 @@ fun PillInput(value: String, onChange: (String) -> Unit, placeholder: String, mo
             if (value.isEmpty()) Txt(placeholder, size = 16f, color = pal.mutedForeground, maxLines = 1); inner() } })
 }
 
+/** Az app jelölőnégyzete. */
 @Composable
 fun PPCheckbox(checked: Boolean, onChange: (Boolean) -> Unit) {
     val shape = RoundedCornerShape(4.dp)
@@ -244,6 +255,7 @@ fun PPCheckbox(checked: Boolean, onChange: (Boolean) -> Unit) {
         .press { onChange(!checked) }, contentAlignment = Alignment.Center) { if (checked) LIcon("check", size = 12.dp, tint = pal.primaryForeground) }
 }
 
+/** Jelölőnégyzet felirattal (az egész sor koppintható). */
 @Composable
 fun CheckRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier, size: Float = 14f, weight: Int = 400) =
     Row(modifier.press { onChange(!checked) }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -275,21 +287,7 @@ fun <T> Segmented(items: List<T>, selected: T, label: (T) -> String, onSelect: (
         }
     }
 
-/** Választható chipek több sorban (sok elemhez). */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-fun <T> ChipChoice(items: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit, enabled: (T) -> Boolean = { true }) =
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        items.forEach { it ->
-            val on = it == selected; val en = enabled(it)
-            Box(Modifier.clip(RoundedCornerShape(50)).background(if (on) pal.primary else pal.tint.copy(alpha = .07f)).press(en) { onSelect(it) }
-                .padding(horizontal = 10.dp, vertical = 6.dp)) {
-                Txt(label(it), size = 12.5f, weight = if (on) 700 else 500, maxLines = 1,
-                    color = when { on -> pal.primaryForeground; !en -> pal.mutedForeground.copy(alpha = .45f); else -> pal.foreground })
-            }
-        }
-    }
-
+/** Az app csúszkája (a szélén húzás nem indít vissza-gesztust). */
 @Composable
 fun PPSlider(value: Float, onChange: (Float) -> Unit, range: ClosedFloatingPointRange<Float>) =
     Slider(value, onChange, Modifier.noEdgeGesture(), valueRange = range, colors = SliderDefaults.colors(thumbColor = pal.primary, activeTrackColor = pal.primary, inactiveTrackColor = pal.muted))
@@ -303,17 +301,6 @@ fun PPSlider(value: Float, onChange: (Float) -> Unit, range: ClosedFloatingPoint
 val SafeInsets: WindowInsets @Composable get() =
     WindowInsets.systemBars.union(WindowInsets.displayCutout).union(WindowInsets.safeGestures.only(WindowInsetsSides.Vertical))
 
-/** Teljes képernyős nézet gyökere: a biztonságos terület; oldalt a tartalom 12 dp-s margójából 3 dp „kilóg”, így 9 dp marad. */
-fun Modifier.screenSafe(): Modifier = composed { this.windowInsetsPadding(SafeInsets).padding(vertical = 2.dp).bleed(3.dp) }
-
-/** A tartalom oldalt [by]-nyival szélesebb a helyénél (a belső 12 dp-s margókból így 9 dp marad a képernyő szélétől). */
-fun Modifier.bleed(by: Dp): Modifier = this.layout { m, c ->
-    val e = by.roundToPx()
-    val w = if (c.hasBoundedWidth) c.maxWidth + 2 * e else c.maxWidth
-    val p = m.measure(c.copy(minWidth = minOf(w, maxOf(c.minWidth, 0) + 2 * e), maxWidth = w))
-    layout(c.maxWidth.takeIf { c.hasBoundedWidth } ?: p.width, p.height) { p.place(-e, 0) }
-}
-
 /** Húzható elem (csúszka, hullámforma): a rendszer vissza-gesztusa ezen a területen nem indul el. */
 fun Modifier.noEdgeGesture(): Modifier = this.systemGestureExclusion()
 
@@ -321,6 +308,7 @@ fun Modifier.noEdgeGesture(): Modifier = this.systemGestureExclusion()
 /** Ablakok és panelek: kitöltik a szélességet; ami nem fér el, görgethető. */
 val LocalFlat = compositionLocalOf { false }
 
+/** Rugalmasan görgethető oszlop elhalványuló szélekkel (dialógusok tartalma). */
 @Composable
 fun ElasticScroll(modifier: Modifier = Modifier, maxHeight: Dp = Dp.Unspecified, content: @Composable ColumnScope.() -> Unit) =
     ScrollList(modifier.fillMaxWidth().then(if (maxHeight != Dp.Unspecified) Modifier.heightIn(max = maxHeight) else Modifier), content = content)
@@ -350,15 +338,6 @@ fun dlgMax(portrait: Dp, reserve: Dp = 110.dp): Dp {
     if (!isLandscapeLayout()) return portrait
     val h = LocalConfiguration.current.screenHeightDp
     return (h - 16 - reserve.value).coerceAtLeast(96f).dp
-}
-
-/** Álló módban egymás alatt, fekvő módban egymás mellett (két oszlop) – így a hosszabb ablakok is kiférnek. */
-@Composable
-fun TwoPane(spacing: Dp = 12.dp, left: @Composable ColumnScope.() -> Unit, right: @Composable ColumnScope.() -> Unit) {
-    if (isLandscapeLayout()) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(spacing), content = left)
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(spacing), content = right)
-    } else Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(spacing)) { left(); right() }
 }
 
 /**
@@ -424,6 +403,7 @@ fun GlassDialog(onDismiss: () -> Unit, dismissable: Boolean = true, maxWidth: Dp
     }
 }
 
+/** Panelfejléc: cím és opcionális leírás. */
 @Composable
 fun PanelHeader(title: String, description: String? = null, compact: Boolean = true) =
     Column(Modifier.fillMaxWidth().padding(start = if (compact) 16.dp else 20.dp, top = if (compact) 16.dp else 20.dp, end = 48.dp, bottom = if (compact) 8.dp else 16.dp),
@@ -454,5 +434,6 @@ fun <T> ViewSwitch(state: T, content: @Composable (T) -> Unit) =
         (fadeIn(tween(ANIM_MS - 40, delayMillis = 90, easing = LinearOutSlowInEasing)) togetherWith fadeOut(tween(90))).using(SizeTransform(clip = false) { _, _ -> snap() })
     }, label = "view") { content(it) }
 
+/** Vékony elválasztó vonal. */
 @Composable
 fun Divider(modifier: Modifier = Modifier) = Box(modifier.fillMaxWidth().height(1.dp).background(pal.border))

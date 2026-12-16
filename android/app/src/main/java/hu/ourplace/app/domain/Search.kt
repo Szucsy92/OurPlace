@@ -54,10 +54,12 @@ fun queryVariants(q: String): List<String> {
 /** Település a keresés elején vagy végén (1–2 szó) és a maradék keresés; a hálózati réteg ellenőrzi, valódi település-e. */
 data class TownSplit(val town: String, val rest: String)
 
+/** A keresés lehetséges felbontásai település + maradék szerint. */
 fun townCandidates(q: String): List<TownSplit> {
     val w = q.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
     if (w.size < 2) return emptyList()
     val out = ArrayList<TownSplit>()
+    /** Egy felbontás hozzáadása. */
     fun add(town: List<String>, rest: List<String>) {
         if (rest.isEmpty() || town.joinToString("").length < 3 || town.any { it.any(Char::isDigit) }) return
         out += TownSplit(town.joinToString(" "), rest.joinToString(" "))
@@ -70,6 +72,7 @@ fun townCandidates(q: String): List<TownSplit> {
 // ───────── Magyar cím ─────────
 /** Közterület-rövidítések kibontása: „Árpád u. 1” → „Árpád utca 1”. */
 private val STREET_ABBR = listOf("u" to "utca", "krt" to "körút", "ltp" to "lakótelep", "rkp" to "rakpart", "stny" to "sétány", "sgt" to "sugárút", "hrsz" to "")
+/** Rövidítések kibontása (u. → utca, krt → körút…). */
 fun expandAbbrev(s: String): String {
     var out = s
     for ((a, b) in STREET_ABBR) out = out.replace(Regex("(?i)(?<=\\s|^)$a\\.?(?=\\s|,|$|\\d)"), b)
@@ -87,6 +90,7 @@ data class AddressQuery(val street: String, val house: String?, val postcode: St
     val text: String get() = listOfNotNull(listOfNotNull(street, house).joinToString(" "), town ?: postcode).joinToString(", ")
 }
 
+/** Magyar cím felismerése (irányítószám, település, utca, házszám). */
 fun parseAddress(q: String): AddressQuery? {
     val parts = expandAbbrev(q).split(",").map { it.trim() }.filter { it.isNotEmpty() }
     if (parts.isEmpty()) return null
@@ -130,6 +134,7 @@ fun estimateHouse(target: Int, known: List<Pair<Int, LatLng>>): Pair<LatLng, Str
     known.firstOrNull { it.first == target }?.let { return it.second to "" }
     val side = known.filter { it.first % 2 == target % 2 }.ifEmpty { known }.sortedBy { it.first }
     val lo = side.lastOrNull { it.first < target }; val hi = side.firstOrNull { it.first > target }
+    /** Pont két pont között (t: 0..1). */
     fun lerp(a: LatLng, b: LatLng, t: Double) = LatLng(a.lat + (b.lat - a.lat) * t, a.lng + (b.lng - a.lng) * t)
     if (lo != null && hi != null) {
         val t = (target - lo.first).toDouble() / (hi.first - lo.first)

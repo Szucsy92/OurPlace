@@ -67,6 +67,7 @@ data class MapPerson(
     /** Autóban ül (még nem állt vissza gyalogosra, nem érkezett meg): a jelölő az útra kerül. */
     val car: Boolean = false,
 )
+/** Követési kérés: kit kövessen a kamera (az n növelése ugyanarra is új repülést indít). */
 class FollowReq(val id: String, val request: Int)
 /** Egyszeri odaugrás egy személyre (követés nélkül): ugyanaz a lágy kameramozgás, mint a követésnél, de utána nem követ. */
 class FocusReq(val id: String, val n: Int)
@@ -106,9 +107,13 @@ private fun cameraIcon(d: Float): android.graphics.Bitmap {
     return bmp
 }
 
+/** Szín → „#RRGGBB” (a térképstílus kifejezéseihez). */
 private fun hex(c: androidx.compose.ui.graphics.Color) = String.format("#%06X", 0xFFFFFF and c.toArgb())
+/** GeoJSON LineString a pontokból. */
 private fun line(pts: List<LatLng>) = JSONObject().put("type", "LineString").put("coordinates", JSONArray(pts.map { JSONArray(listOf(it.lng, it.lat)) }))
+/** GeoJSON Point. */
 private fun pointGeom(lat: Double, lng: Double) = JSONObject().put("type", "Point").put("coordinates", JSONArray(listOf(lng, lat)))
+/** GeoJSON FeatureCollection szövegként (a térképforrásokhoz). */
 private fun fc(feats: List<JSONObject>) = JSONObject().put("type", "FeatureCollection").put("features", JSONArray(feats)).toString()
 
 /** A térképablak kamerája: a háttérben lévő elmosott (zárt) térkép ezt követi. */
@@ -122,6 +127,7 @@ private const val ZOOM_SPEED_UP_MS = 111.0      // gyorsuláskor ennyi alatt kö
 private const val ZOOM_SPEED_DOWN_MS = 556.0    // lassuláskor / megállásnál lassabban, hogy a piros lámpánál ne ugorjon közelre
 private const val ZOOM_EASE_MS = 39.0           // a kamera zoomja ennyi időállandóval éri el a célzoomot
 private const val TRAIL_GAP_MS = 30_000L   // ennél hosszabb mérés nélküli szakaszt nem kötünk össze egyenes vonallal
+/** A nyomvonal darabolása: nagy időbeli vagy térbeli ugrásnál új szakasz kezdődik (nem húzunk vonalat a szakadáson át). */
 private fun trailSegments(pts: List<TrackPoint>): List<List<TrackPoint>> {
     val out = ArrayList<List<TrackPoint>>(); var cur = ArrayList<TrackPoint>()
     for (p in pts) { if (cur.isNotEmpty() && p.t - cur.last().t > TRAIL_GAP_MS) { if (cur.size > 1) out.add(cur); cur = ArrayList() }; cur.add(p) }
@@ -139,7 +145,9 @@ private val LIGHT_COLORS = MapColors("#e4dccb", "#9ccbd6", "#cfc2aa", "#a39580",
 
 private val baseTextSize = HashMap<String, Any?>()
 
+/** Tömbök átalakítása JSON-tömbbé (a stílus-kifejezések másolásához). */
 private fun toJson(o: Any?): Any? = when (o) { is Array<*> -> JSONArray().also { a -> o.forEach { a.put(toJson(it)) } }; else -> o }
+/** A térkép feliratainak nagyítása (a betűméret-kifejezés minden lépcsőjén). */
 private fun scaleTextSize(size: Any?, k: Float): Any? {
     if (size is Number) return size.toFloat() * k
     if (size is JSONArray) {
@@ -191,7 +199,9 @@ fun applyMapContrast(style: Style, dark: Boolean) {
 /** Az utak színei a téma kiemelő színének árnyalataiból: autópálya = maga a szín, gyorsforgalmi = világosabb, főutak = tompított. */
 class RoadTint(val motorway: String, val trunk: String, val major: String, val casing: String, val shieldText: String)
 
+/** Az utak színezése a téma elsődleges színéből (sötét / világos térképen eltérő keveréssel). */
 fun roadTint(primary: androidx.compose.ui.graphics.Color, dark: Boolean): RoadTint {
+    /** Két szín keverése (t: 0..1). */
     fun lerp(a: androidx.compose.ui.graphics.Color, b: androidx.compose.ui.graphics.Color, t: Float) = androidx.compose.ui.graphics.lerp(a, b, t)
     val white = androidx.compose.ui.graphics.Color.White; val black = androidx.compose.ui.graphics.Color.Black
     return if (dark) RoadTint(hex(primary), hex(lerp(primary, white, .38f)), hex(lerp(primary, androidx.compose.ui.graphics.Color(0xFF1F2233), .42f)), "#0B0F14", "#0B0F14")
@@ -227,12 +237,14 @@ fun addHighwayLayers(style: Style, dark: Boolean) {
     // A stílus saját útvonalai fölé (különben azok lilán eltakarják), de a feliratok alá: a legfelső út-réteg után, sorban
     var anchor = style.layers.lastOrNull { it is LineLayer && (it.id.startsWith("highway_") || it.id.startsWith("road_")) }?.id
     val below = style.layers.firstOrNull { it is SymbolLayer }?.id
+    /** Réteg hozzáadása a feliratok alá (ha már létezik, kihagyja). */
     fun add(l: Layer) {
         val a = anchor
         when { a != null -> style.addLayerAbove(l, a); below != null -> style.addLayerBelow(l, below); else -> style.addLayer(l) }
         anchor = l.id
     }
     val mw = if (dark) "#F5B942" else "#E8921A"; val tr = if (dark) "#D9C08A" else "#C9A24E"; val cas = if (dark) "#1A1205" else "#7A5410"
+    /** Nagyításfüggő vonalvastagság (exponenciális átmenet a megadott lépcsők között). */
     fun w(vararg zw: Pair<Float, Float>) = Expression.interpolate(Expression.exponential(1.4f), Expression.zoom(), *zw.map { Expression.stop(it.first, it.second) }.toTypedArray())
     val isLine = Expression.eq(Expression.geometryType(), Expression.literal("LineString"))
     add(LineLayer("hw-trunk-casing", "openmaptiles").withSourceLayer("transportation").withFilter(Expression.all(isLine, Expression.eq(get("class"), Expression.literal("trunk"))))
@@ -358,6 +370,7 @@ fun rememberMapView(): MapView {
     return view
 }
 
+/** A kamera mentett állapota (visszatéréskor innen folytatódik). */
 private data class CamState(val lat: Double, val lng: Double, val zoom: Double, val bearing: Double)
 
 /** A térképablakon kívül látható elmosott háttér: ugyanaz a térkép, a térképablak kameráját követi (a webes „veil” + tükör-canvas megfelelője). */
@@ -400,6 +413,7 @@ internal class MState(var lat: Double, var lng: Double, var key: String, var ani
 }
 internal const val HIDDEN = -10000f
 
+/** Az élő térkép: MapLibre-nézet, jelölők Compose-rétegben, követés, nyomvonalak, útvonal, útra illesztés autóban. */
 @Composable
 fun LiveMap(
     people: List<MapPerson>, follow: FollowReq?, showTrails: Boolean, trailIds: List<String>, orientation: String, dark: Boolean,
@@ -476,6 +490,7 @@ fun LiveMap(
     var roadFailed by remember { mutableStateOf(false) }
     var roadTryAt by remember { mutableLongStateOf(0L) }
     val engine = remember { (ctx.applicationContext as OurPlaceApp).graph.engine }
+    /** A jelölő iránya: a sajátnál az élő iránytű, a társaknál a kapott haladási irány. */
     fun headingOf(id: String, self: Boolean): Double? = if (self) engine.liveHeading ?: headings[id] else headings[id]
 
     LaunchedEffect(Unit) {

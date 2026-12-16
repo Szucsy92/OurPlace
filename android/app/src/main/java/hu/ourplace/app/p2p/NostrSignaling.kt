@@ -28,6 +28,7 @@ import java.util.concurrent.TimeUnit
  * fél perccel zárul (a szoba gyors ki-be lépése nem bontja a kapcsolatot).
  */
 class RelayPool(private val relays: List<String>, private val http: OkHttpClient) {
+    /** Egy feliratkozás: téma és kezelő. */
     private class Sub(val topic: String, val handler: (JSONObject) -> Unit)
     private val subs = ConcurrentHashMap<String, Sub>()
     private val sockets = ConcurrentHashMap<String, WebSocket>()
@@ -41,9 +42,11 @@ class RelayPool(private val relays: List<String>, private val http: OkHttpClient
     @Volatile private var active = false
     private val idleClose = Runnable { if (subs.isEmpty()) shutdown() }
 
+    /** REQ üzenet egy feliratkozáshoz (az utolsó 30 mp eseményeitől). */
     private fun req(id: String, topic: String) = JSONArray().put("REQ").put(id)
         .put(JSONObject().put("kinds", JSONArray().put(NostrSignaling.KIND)).put("#x", JSONArray().put(topic)).put("since", System.currentTimeMillis() / 1000 - 30)).toString()
 
+    /** Feliratkozás egy témára (szobára); az első feliratkozás nyitja a kapcsolatokat. */
     fun subscribe(topic: String, handler: (JSONObject) -> Unit): String {
         val id = "pp" + java.util.UUID.randomUUID().toString().replace("-", "").take(12)
         subs[id] = Sub(topic, handler)
@@ -54,6 +57,7 @@ class RelayPool(private val relays: List<String>, private val http: OkHttpClient
         return id
     }
 
+    /** Leiratkozás; az utolsó után 30 mp-cel zárulnak a kapcsolatok. */
     fun unsubscribe(id: String) {
         subs.remove(id) ?: return
         val c = JSONArray().put("CLOSE").put(id).toString()
@@ -61,6 +65,7 @@ class RelayPool(private val relays: List<String>, private val http: OkHttpClient
         if (subs.isEmpty()) { main.removeCallbacks(idleClose); main.postDelayed(idleClose, 30_000) }
     }
 
+    /** Üzenet minden nyitott relére. */
     fun send(msg: String) { for (u in open) sockets[u]?.send(msg) }
 
     /** Alvás után: ami nem nyitott, vagy maxIdleMs óta semmit sem kapott (valószínűleg csendben megszakadt), újracsatlakozik. */
@@ -70,6 +75,7 @@ class RelayPool(private val relays: List<String>, private val http: OkHttpClient
         for (u in relays) if (u !in open || now - (lastRx[u] ?: 0L) > maxIdleMs) { attempts[u] = 0; connect(u) }
     }
 
+    /** Kapcsolódás egy reléhez (a régi kapcsolat lecserélése; nyitáskor minden feliratkozás újra kimegy). */
     private fun connect(url: String) {
         if (!active) return
         val gen = generation.merge(url, 1) { a, b -> a + b }!!
@@ -100,6 +106,7 @@ class RelayPool(private val relays: List<String>, private val http: OkHttpClient
         sockets[url] = ws
     }
 
+    /** Újrapróbálás növekvő várakozással (2 → 4 → … → 30 mp). */
     private fun retry(url: String) {
         open.remove(url)
         if (!active) return
@@ -108,6 +115,7 @@ class RelayPool(private val relays: List<String>, private val http: OkHttpClient
         main.postDelayed({ if (active && generation[url] == gen && url !in open) connect(url) }, minOf(30_000L, 2000L shl minOf(n - 1, 4)))
     }
 
+    /** Minden kapcsolat lezárása (az utolsó feliratkozás után). */
     private fun shutdown() {
         synchronized(this) { active = false }
         for (u in relays) generation.merge(u, 1) { a, b -> a + b }
@@ -127,8 +135,10 @@ class NostrSignaling(private val pool: RelayPool, private val crypto: RoomCrypto
     private val seen = ConcurrentHashMap.newKeySet<String>()
     @Volatile private var subId: String? = null
 
+    /** Bájtok hexadecimálisan. */
     private fun ByteArray.toHex() = joinToString("") { "%02x".format(it) }
 
+    /** Feliratkozás a szoba témájára; a bejövő eseményt visszafejti, a saját és ismételt eseményeket kiszűri. */
     fun start() {
         if (subId != null) return
         subId = pool.subscribe(crypto.topic) { ev ->
@@ -152,6 +162,7 @@ class NostrSignaling(private val pool: RelayPool, private val crypto: RoomCrypto
         pool.send(JSONArray().put("EVENT").put(ev).toString())
     }
 
+    /** Leiratkozás. */
     fun close() { subId?.let(pool::unsubscribe); subId = null }
 
     companion object { const val KIND = 29333 }

@@ -36,6 +36,7 @@ data class RawFix(
     val vehicle: Boolean? = null,
 )
 
+/** A szűrő kimenete: megjelenítendő pont, sebesség, irány, mód, megjegyzés. */
 data class FilteredFix(
     val lat: Double, val lng: Double, val acc: Double?, val speed: Double?, val bearing: Double?, val at: Long,
     val src: String?, val stepping: Boolean?,
@@ -159,24 +160,36 @@ private const val HINT_TOL_MAX = 6.0                  // a szomszéd épület en
 
 // ───────── Belső adattípusok ─────────
 private data class Vec(val x: Double, val y: Double)
+/** Egy tengely Kalman-állapota (pozíció, sebesség, kovariancia). */
 private class Axis(var p: Double, var v: Double, var Ppp: Double, var Ppv: Double, var Pvv: Double)
+/** Súlyozott pont. */
 private data class WP(val p: Vec, val w: Double)
+/** A közelmúlt egy pontja (súly, idő, Doppler). */
 private data class Rec(val p: Vec, val w: Double, val at: Long, val speed: Double?)
+/** Indulási (kezdeti) gyűjtés egy pontja. */
 private data class Acq(val p: Vec, val w: Double, val at: Long, val speed: Double?, val acc: Double)
+/** Távoli pont álló módban (horgony-áthelyezés jelöltje). */
 private data class Far(val p: Vec, val at: Long, val dopStill: Boolean, val dopplerKnown: Boolean, val afterGap: Boolean)
+/** Távoli pont sebességadat nélkül. */
 private data class PFar(val p: Vec, val at: Long, val acc: Double?)
+/** Horgonykorrekció jelöltje. */
 private data class Cand(val p: Vec, val at: Long, val acc: Double)
+/** Pontfelhő: középpont, a hozzá tartozók, szórás. */
 private class Cluster(val c: Vec, val inl: List<Acq>, val rms: Double)
+/** A szűrő módja: kezdeti gyűjtés, mozgás, állás. */
 private enum class Mode { INIT, MOVING, STILL }
 
 // ───────── A szűrő ─────────
 class DriftFilter {
+    /** Mentett kezdőpont (újraindításkor innen indul). */
     private class Hint(val lat: Double, val lng: Double, val savedAt: Long)
     private var hint: Hint? = null
     /** Az előző futás horgonya. Nem ez lesz a horgony: csak az indításkor felvett friss klaszter dönthet arról, hogy egyezik-e vele. */
     fun seedAnchor(lat: Double, lng: Double, savedAt: Long) { hint = Hint(lat, lng, savedAt) }
     private var lat0 = 0.0; private var lng0 = 0.0; private var haveOrigin = false
+    /** Földrajzi → helyi síkkoordináta (m). */
     private fun toXY(lat: Double, lng: Double) = Vec((lng - lng0) * cos(Math.toRadians(lat0)) * 111320.0, (lat - lat0) * M_LAT)
+    /** Helyi síkkoordináta → földrajzi. */
     private fun toLL(v: Vec) = LatLng(lat0 + v.y / M_LAT, lng0 + v.x / (cos(Math.toRadians(lat0)) * 111320.0))
 
     private var mode = Mode.INIT
@@ -212,10 +225,12 @@ class DriftFilter {
     private var vehGo = ArrayList<Boolean>()
     private var vehStop = 0
     private var movedFast = false            // a mozgás közben gyors Doppler (autó / bicikli) is volt: a hosszú elmozdulás valódi
+    /** Kötés: rövid ideig a régi horgonyhoz húzzuk vissza a pontot (beltéri ugrás ellen). */
     private data class Tether(val p: Vec, val rms2: Double, val since: Long, val leftAt: Long, val bodyAtLeave: Double)
     private var tether: Tether? = null       // az utolsó bevált álló horgony, ahonnan a követés elindult (ide tér vissza bizonyíték nélküli elcsúszás után)
     private var stepBlock = false          // a lépés-költségvetés épp elutasít egy elmozdulást (a naplóba egyszer kerül)
 
+    /** Testmozgás-bizonyíték gyűjtése (lépés, járás). */
     private fun accrueBody(fix: RawFix, at: Long, walkDoppler: Boolean) {
         val prev = bodyAt; bodyAt = at
         if (prev == null) return
@@ -223,7 +238,9 @@ class DriftFilter {
         if (fix.stepping == true || walkDoppler) bodySec += dt
     }
 
+    /** Szám egy tizedessel (naplóhoz). */
     private fun f1(x: Double) = String.format(Locale.US, "%.1f", x).replace('.', ',')
+    /** Megjegyzés a kimenethez (mérésnapló). */
     private fun say(t: String) { note = if (note != null) "$note · $t" else t }
 
     // ───────── Kalman-segédek, súlyozott közép, klaszterezés ─────────
@@ -235,24 +252,29 @@ class DriftFilter {
         val pvv = a.Pvv + q * dt * dt
         a.Ppp = ppp; a.Ppv = ppv; a.Pvv = pvv
     }
+    /** Kalman-frissítés pozícióméréssel. */
     private fun updPos(a: Axis, z: Double, r: Double) {
         val s = a.Ppp + r; val kp = a.Ppp / s; val kv = a.Ppv / s; val y = z - a.p
         a.p += kp * y; a.v += kv * y
         val ppp = (1 - kp) * a.Ppp; val ppv = (1 - kp) * a.Ppv; val pvv = a.Pvv - kv * a.Ppv
         a.Ppp = ppp; a.Ppv = ppv; a.Pvv = pvv
     }
+    /** Kalman-frissítés sebességméréssel (Doppler). */
     private fun updVel(a: Axis, z: Double, r: Double) {
         val s = a.Pvv + r; val kp = a.Ppv / s; val kv = a.Pvv / s; val y = z - a.v
         a.p += kp * y; a.v += kv * y
         val ppp = a.Ppp - kp * a.Ppv; val ppv = a.Ppv - kp * a.Pvv; val pvv = a.Pvv - kv * a.Pvv
         a.Ppp = ppp; a.Ppv = ppv; a.Pvv = pvv
     }
+    /** Súlyozott átlag. */
     private fun wmean(pts: List<WP>): Vec {
         var sw = 0.0; var sx = 0.0; var sy = 0.0
         for (q in pts) { sw += q.w; sx += q.p.x * q.w; sy += q.p.y * q.w }
         return if (sw > 0) Vec(sx / sw, sy / sw) else Vec(0.0, 0.0)
     }
+    /** Átlag. */
     private fun mean(pts: List<Vec>) = wmean(pts.map { WP(it, 1.0) })
+    /** Súlyozott geometriai medián (kiugró pontokra érzéketlen). */
     private fun geoMedian(pts: List<WP>): Vec {
         var c = wmean(pts)
         for (i in 0 until 25) {
@@ -265,8 +287,10 @@ class DriftFilter {
         }
         return c
     }
+    /** Négyzetes középeltérés egy pont körül. */
     private fun rmsAround(pts: List<Vec>, c: Vec) = sqrt(pts.sumOf { (it.x - c.x).pow(2) + (it.y - c.y).pow(2) } / max(1, pts.size))
 
+    /** A kezdeti gyűjtés legsűrűbb csoportja. */
     private fun acqCluster(pts: List<Acq>, minFixes: Int): Cluster? {
         if (pts.size < minFixes) return null
         val c0 = geoMedian(pts.map { WP(it.p, it.w) })
@@ -293,12 +317,15 @@ class DriftFilter {
         val spread = robustSpread(acq.map { it.p }, geoMedian(acq.map { WP(it.p, it.w) }))
         return hypot(c2.x - c1.x, c2.y - c1.y) >= max(4.0, 1.5 * spread)
     }
+    /** A fixek tipikus időköze (medián). */
     private fun dtEst(): Double { if (dts.isEmpty()) return 1.0; val q = dts.sorted(); return q[q.size / 2] }
+    /** Kiugrókra érzéketlen szórás. */
     private fun robustSpread(pts: List<Vec>, c: Vec): Double {
         val d = pts.map { hypot(it.x - c.x, it.y - c.y) }.sorted()
         val lim = max(6.0, 3 * d[d.size / 2])
         return rmsAround(pts.filter { hypot(it.x - c.x, it.y - c.y) <= lim }, c)
     }
+    /** Lapos-e a jelöltfelhő (nem egy irányba nyúlik, tehát nem haladás). */
     private fun candFlat(pts: List<Vec>, rms: Double): Boolean {
         val n = pts.size / 3
         if (n < 2) return false
@@ -306,9 +333,12 @@ class DriftFilter {
         val tol = 1.5 + (2.5 * max(rms, 1.0)) / sqrt(n.toDouble())
         return hypot(c2.x - (c1.x + c3.x) / 2, c2.y - (c1.y + c3.y) / 2) <= tol && hypot(c3.x - c1.x, c3.y - c1.y) <= 2 * tol
     }
+    /** A horgonykorrekció jelöltjeinek törlése. */
     private fun resetCand() { cand = ArrayList(); candMiss = 0; candNear = ArrayList() }
+    /** A jelöltek középpontja. */
     private fun candCenter() = mean(cand.map { it.p })
 
+    /** Kimenet összeállítása. */
     private fun emit(fix: RawFix, pos: LatLng, at: Long, hasSpeed: Boolean = false, speed: Double? = null, hasBearing: Boolean = false, bearing: Double? = null): FilteredFix {
         val still = mode == Mode.STILL
         val out = FilteredFix(
@@ -321,11 +351,13 @@ class DriftFilter {
         last = out
         return out
     }
+    /** Átváltás mozgásba (a Kalman a megadott pontról indul). */
     private fun toMoving(pos: Vec, posVar: Double) {
         mode = Mode.MOVING; stillSince = null; hint = null
         kx = Axis(pos.x, 0.0, posVar, 0.0, 4.0); ky = Axis(pos.y, 0.0, posVar, 0.0, 4.0)
         fastHist = ArrayList(); fastDopplerHist = ArrayList(); far = ArrayList(); pendingFar = ArrayList(); recent = ArrayList(); acq = ArrayList(); acqStepHits = 0; resetCand()
     }
+    /** Átváltás állásba (horgony, szórás, mióta). */
     private fun toStill(pos: Vec, spread2: Double, since: Long) {
         mode = Mode.STILL; stillSince = since; provisionalUntil = 0L; bodyAtAnchor = bodySec; vehGo = ArrayList(); vehStop = 0
         anchor = pos; shown = pos

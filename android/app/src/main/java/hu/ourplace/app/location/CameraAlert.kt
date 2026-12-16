@@ -1,4 +1,15 @@
-// CameraAlert.kt — Figyelmeztetés fix sebességmérőre navigáció közben
+// ══════════════════════════════════════════════════════════════════════════════
+// CameraAlert.kt — Sebességmérő-figyelmeztetés navigáció közben
+//
+// Navigáció közben az útvonalon előttünk lévő fix sebességmérők figyelése: 1 km-nél első, 200 m-nél hangos jelzés;
+// a térképen jelölők az útvonal mérőinél; rövid jelzőhangok.
+//
+// Részei:
+//   • RouteCameraMarks – a mérők jelölői a térképen (útvonal szerint)
+//   • CameraAlert – távolság-figyelés, jelzések, tanítás után némítás
+//   • playPlop, playDeparture – rövid hangjelzések (AudioTrack)
+// ══════════════════════════════════════════════════════════════════════════════
+
 package hu.ourplace.app.location
 
 import android.media.AudioAttributes
@@ -19,6 +30,7 @@ internal object CameraNodes {
     private val lock = kotlinx.coroutines.sync.Mutex()
     private var area: DoubleArray? = null
     private var nodes: List<LatLng> = emptyList()
+    /** Mérők egy területen (gyorsítótárazva, egyszerre egy letöltés). */
     suspend fun forBox(s: Double, w: Double, n: Double, e: Double): List<LatLng> = lock.withLock {
         val a = area
         if (a == null || s < a[0] || w < a[1] || n > a[2] || e > a[3]) { nodes = fetchSpeedCameras(s, w, n, e); area = doubleArrayOf(s, w, n, e) }
@@ -55,6 +67,7 @@ class RouteCameraMarks(scope: CoroutineScope, learned: kotlinx.coroutines.flow.S
     }
 }
 
+/** Sebességmérő-figyelés navigáció közben: 1 km-nél első, 200 m-nél hangos jelzés. */
 class CameraAlert(private val scope: CoroutineScope, private val learned: () -> List<Camera>, private val onFar: (Double) -> Unit, private val onNear: () -> Unit) {
     private var route: NavRoute? = null
     private var onRoute: List<RouteCamera> = emptyList()
@@ -64,13 +77,16 @@ class CameraAlert(private val scope: CoroutineScope, private val learned: () -> 
 
     /** A navigáció alatt tanított pontok: a 150 m-en belüli, már ismert mérők (pl. a térképről betöltött, kissé máshol álló) ne szóljanak rá. */
     private val muted = ArrayList<LatLng>()
+    /** Némítva van-e ez a mérő (tanítás után a közelében nem jelez). */
     private fun isMuted(p: LatLng) = muted.any { it == p || distanceMeters(it, p) < MUTE_RADIUS_M }
 
     /** Most tanított mérő: erre és a mellette (150 m-en belül) lévő ismert mérőkre ne szóljon azonnal, a listát pedig számolja újra. */
     fun taught(at: LatLng) { far.add(at); near.add(at); muted.add(at); route = null }
 
+    /** Alaphelyzet (navigáció vége). */
     fun reset() { job?.cancel(); route = null; onRoute = emptyList(); retryAt = 0; far.clear(); near.clear(); muted.clear() }
 
+    /** Haladás az útvonalon: a következő mérők távolsága, jelzések. */
     fun update(r: NavRoute, along: Double) {
         if (r !== route) { job?.cancel(); route = r; onRoute = emptyList(); retryAt = 0; load(r) }
         else if (retryAt > 0 && System.currentTimeMillis() > retryAt) { retryAt = 0; load(r) }
@@ -80,6 +96,7 @@ class CameraAlert(private val scope: CoroutineScope, private val learned: () -> 
         else if (d <= CAMERA_FAR_M && far.add(c.at)) onFar(d)
     }
 
+    /** Az útvonal mérőinek betöltése (letöltés + tanított mérők). */
     private fun load(r: NavRoute) {
         val s = r.points.minOf { it.lat } - .01; val w = r.points.minOf { it.lng } - .01
         val n = r.points.maxOf { it.lat } + .01; val e = r.points.maxOf { it.lng } + .01

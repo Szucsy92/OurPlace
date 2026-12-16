@@ -69,6 +69,7 @@ class Voice(private val ctx: Context) {
     private val attrs = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
     private val focus: AudioFocusRequest? = if (Build.VERSION.SDK_INT >= 26) AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK).setAudioAttributes(attrs).build() else null
 
+    /** A beszédmotor előkészítése (magyar hang), ha még nincs. */
     private fun ensure() {
         if (tts != null) return
         tts = TextToSpeech(ctx.applicationContext) { st ->
@@ -83,14 +84,18 @@ class Voice(private val ctx: Context) {
             })
         }
     }
+    /** A beszédmotor előmelegítése (az első mondat ne késsen). */
     fun warm() = ensure()
+    /** Mondat felolvasása (hangfókusszal; flush: az előzőt megszakítja). */
     fun speak(text: String, flush: Boolean = false) {
         ensure(); val t = tts ?: return
         if (!ok) { pending = text; return }
         focus?.let { am.requestAudioFocus(it) }
         t.speak(text, if (flush) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, null, UUID.randomUUID().toString())
     }
+    /** Felolvasás leállítása, hangfókusz elengedése. */
     fun stop() { tts?.stop(); focus?.let { am.abandonAudioFocusRequest(it) } }
+    /** A beszédmotor lezárása. */
     fun shutdown() { tts?.shutdown(); tts = null; ok = false }
 }
 
@@ -116,6 +121,7 @@ class Navigator(
     private val cameraFile = java.io.File(ctx.filesDir, "tanitott_kamerak.json")
     private val _learnedCams = MutableStateFlow(runCatching { camerasFromJson(cameraFile.readText()) }.getOrDefault(emptyList()))
     val learnedCameras: StateFlow<List<Camera>> = _learnedCams.asStateFlow()
+    /** A tanított sebességmérők mentése fájlba. */
     private fun saveCameras(list: List<Camera>): Boolean = runCatching {
         val tmp = java.io.File(cameraFile.path + ".tmp"); tmp.writeText(camerasToJson(list))
         check(tmp.renameTo(cameraFile)); _learnedCams.value = list
@@ -132,7 +138,9 @@ class Navigator(
             cameras.taught(p); toast("success", "Traffipax mentve (összesen ${_learnedCams.value.size}).")
         } else toast("error", "A mérőt nem sikerült menteni.")
     }
+    /** Egy tanított mérő törlése. */
     fun removeCamera(c: Camera) { saveCameras(_learnedCams.value - c) }
+    /** A tanított mérők exportja (JSON). */
     fun camerasExport(): String = camerasToJson(_learnedCams.value)
 
     // ───────── Sebességhatár az útvonalon ─────────
@@ -140,6 +148,7 @@ class Navigator(
     val speedLimit: StateFlow<Int?> = _speedLimit.asStateFlow()
     private var limitRoute: NavRoute? = null; private var limitSpans: List<SpeedSpan> = emptyList()
     private var limitUntil = 0.0; private var limitNext = 0L; private var limitJob: Job? = null
+    /** A sebességhatár-figyelés alaphelyzetbe állítása. */
     private fun resetLimit() { limitJob?.cancel(); limitRoute = null; limitSpans = emptyList(); limitNext = 0; _speedLimit.value = null; overSince = 0L; warned = false }
 
     // ───────── Sebességhatár-túllépés jelzése ─────────
@@ -150,6 +159,7 @@ class Navigator(
     private var overSince = 0L
     /** Egy túllépésre csak egyszer szól; csak akkor szólhat újra, ha közben a sebesség a határ alá ment. */
     private var warned = false
+    /** Túllépés-figyelmeztetés (hang), ha tartósan a határ fölött haladunk. */
     private fun checkSpeedWarn(speedMs: Double?, now: Long) {
         val limit = _speedLimit.value; val mode = prefs.value.speedWarn
         if (limit == null || speedMs == null || mode == "off") { overSince = 0L; return }
@@ -168,6 +178,7 @@ class Navigator(
         if (mode == "voice" && prefs.value.navVoice) voice.speak("Túllépted a sebességhatárt.")
         else playPlop(scope, 1.5)
     }
+    /** A sebességhatár frissítése a haladás szerint (szakaszonként előre letöltve). */
     private fun updateLimit(r: NavRoute, snap: Snap) {
         if (r !== limitRoute) { resetLimit(); limitRoute = r; limitUntil = 0.0 }
         _speedLimit.value = speedLimitAt(limitSpans, snap.along)
@@ -213,12 +224,13 @@ class Navigator(
     /** Megosztott / megnyitott link vagy koordináta (Google Maps, Waze, geo:): a felület megnyitja vele a tervezőt. */
     val incoming = MutableSharedFlow<String>(replay = 1, extraBufferCapacity = 2)
 
+    /** Kedvenc hely mentése (otthon, munka, csillag…). */
     fun saveFavorite(kind: FavKind, name: String, at: LatLng) {
         _favs.value = setFavorite(_favs.value, Favorite(UUID.randomUUID().toString(), kind, name.take(60), at.lat, at.lng, System.currentTimeMillis()))
         store.saveFavorites(_favs.value)
     }
+    /** Kedvenc törlése. */
     fun removeFavorite(id: String) { _favs.value = removeFavorite(_favs.value, id); store.saveFavorites(_favs.value) }
-    fun renameFavorite(id: String, name: String) { _favs.value = _favs.value.map { if (it.id == id) it.copy(name = name.take(60)) else it }; store.saveFavorites(_favs.value) }
     /** A mostani helyzet mentése parkolóként (az autóhoz vissza lehet navigálni). */
     fun parkHere(): Boolean {
         val p = engine.state.value.point ?: return false
@@ -227,8 +239,11 @@ class Navigator(
     }
     /** A gyakori hely mentését felajánlottuk: többet nem kérdezzük. */
     fun markOffered(v: Visit) { _visits.value = _visits.value.map { if (distanceMeters(it.pos, v.pos) < 1.0) it.copy(offered = true) else it }; store.saveVisits(_visits.value) }
+    /** Az előzmények törlése. */
     fun clearVisits() { _visits.value = emptyList(); store.saveVisits(emptyList()) }
+    /** Egy előzmény törlése. */
     fun removeVisit(v: Visit) { _visits.value = _visits.value.filterNot { distanceMeters(it.pos, v.pos) < 1.0 }; store.saveVisits(_visits.value) }
+    /** Az úticélok előzményekbe írása. */
     private fun recordStops(stops: List<Waypoint>) {
         val now = System.currentTimeMillis(); var v = _visits.value
         for (w in stops) if (!w.name.startsWith("Parkoló")) v = recordVisit(v, w.name, w.at, now)
@@ -239,6 +254,7 @@ class Navigator(
     // alapértelmezett (autó) áll vissza, így egy korábban gyalogosan felejtett választás nem viszi kisutakra az autópályán.
     private val _vehicle = MutableStateFlow(Vehicle.of(prefs.value.vehicle))
     val planVehicle: StateFlow<Vehicle> = _vehicle.asStateFlow()
+    /** A tervezés beállításai (jármű, fizetős utak, teherautó, autópálya kerülése). */
     fun options() = prefs.value.let { RouteOptions(_vehicle.value, it.avoidTolls, it.truck, avoidHighways = avoidMotorway) }
 
     /** A térképen látszó (aktív vagy tervezett) útvonal fix mérői – kamera-piktogrammal jelölve (csak autóval / teherautóval). */
@@ -266,7 +282,9 @@ class Navigator(
     private var offerAsks = 0; private var offerNotBefore = 0L; private var offerCheckPos: LatLng? = null; private var offerJob: Job? = null
     private val _offer = MutableStateFlow<ReturnOffer?>(null)
     val returnOffer: StateFlow<ReturnOffer?> = _offer.asStateFlow()
+    /** Az autópálya-elkerülési ajánlat alaphelyzete. */
     private fun resetOffer() { avoidMotorway = false; offerAsks = 0; offerNotBefore = 0; offerCheckPos = null; offerJob?.cancel(); offerJob = null; _offer.value = null }
+    /** Autópálya-e a manőver útja (M-es útszám). */
     private fun isMotorwayRef(m: Maneuver) = m.ref?.startsWith("M") == true
 
     /** Az utolsó illesztéskor autópályán voltunk-e (az aktuális manőver szakasza M-es útszámú). */
@@ -276,6 +294,7 @@ class Navigator(
         return a.route.maneuvers.getOrNull(cur)?.let { isMotorwayRef(it) } == true
     }
 
+    /** Ha autópályán dugó / lassulás van, gyorsabb elkerülő út felajánlása. */
     private fun maybeOfferMotorway(a: ActiveNav, p: LatLng, now: Long) {
         if (!avoidMotorway || a.training || _offer.value != null || offerJob?.isActive == true || offerAsks >= 2 || now < offerNotBefore) return
         val last = offerCheckPos
@@ -321,6 +340,7 @@ class Navigator(
     /** A gomb: navigáció közben elindítja / befejezi a betanítást. */
     fun toggleTraining() { if (_train.value != null) finishTraining() else startTraining() }
 
+    /** Útvonal-tanítás indítása (a ténylegesen megtett út rögzítése). */
     private fun startTraining() {
         val a = _active.value
         if (a == null || a.arrived) { toast("warning", "Az útvonal betanítása navigáció közben indítható: előbb indíts egy útvonalat."); return }
@@ -346,8 +366,11 @@ class Navigator(
         _trained.value = (listOf(tr) + _trained.value).take(MAX_TRAINED); store.saveTrained(_trained.value)
         toast("success", "Útvonal betanítva: ${dest.name} (${fmtDist(len)}). A következő tervezésnél ezt ajánlom.")
     }
+    /** Egy betanított útvonal törlése. */
     fun removeTrained(id: String) { _trained.value = _trained.value.filterNot { it.id == id }; store.saveTrained(_trained.value) }
+    /** Minden betanított útvonal törlése. */
     fun clearTrained() { _trained.value = emptyList(); store.saveTrained(emptyList()) }
+    /** Tanítás közben a pontok rögzítése. */
     private fun recordTraining(p: LatLng, acc: Double?) {
         val t = _train.value ?: return
         if (acc != null && acc > 60.0) return
@@ -403,13 +426,17 @@ class Navigator(
         _plan.update { it.copy(stops = (it.stops + Waypoint(UUID.randomUUID().toString(), name, at.lat, at.lng)).take(10), routes = emptyList(), selected = 0, error = null) }
         replan()
     }
+    /** Megálló törlése a tervből. */
     fun removeStop(id: String) { _plan.update { it.copy(stops = it.stops.filterNot { s -> s.id == id }, routes = emptyList(), selected = 0, error = null) }; replan() }
+    /** Megálló áthelyezése a sorrendben. */
     fun moveStop(from: Int, to: Int) {
         val st = _plan.value.stops; if (from !in st.indices || to !in st.indices || from == to) return
         _plan.update { it.copy(stops = st.toMutableList().apply { add(to, removeAt(from)) }, routes = emptyList(), selected = 0) }
         replan()
     }
+    /** A terv törlése. */
     fun clearPlan() { planJob?.cancel(); _plan.value = PlanState() }
+    /** Útvonal-változat kiválasztása. */
     fun selectRoute(i: Int) { if (i in _plan.value.routes.indices) _plan.update { it.copy(selected = i) } }
 
     private var planJob: Job? = null
@@ -438,6 +465,7 @@ class Navigator(
     private var offSince = 0L; private var lastReroute = 0L; private var lastPeerSend = 0L
     private var lastNotifKey = ""
 
+    /** Navigáció indítása a kiválasztott útvonalon. */
     fun start() {
         val p = _plan.value; val r = p.routes.getOrNull(p.selected) ?: return
         val veh = options().vehicle
@@ -456,6 +484,7 @@ class Navigator(
         watch = scope.launch { engine.state.mapNotNull { s -> s.point?.let { Triple(it, s.acc, s.speed) } }.distinctUntilChanged().collect { (p, acc, sp) -> onPosition(p, acc, sp) } }
     }
 
+    /** Navigáció leállítása (silent: hangbemondás nélkül). */
     fun stop(silent: Boolean = false) {
         watch?.cancel(); watch = null
         resumeJob?.cancel()
@@ -469,8 +498,10 @@ class Navigator(
         if (!silent) cues.tryEmit(NavCue("x", "Navigáció leállítva"))
     }
 
+    /** Felolvasás, ha a hangos navigáció be van kapcsolva. */
     private fun say(text: String, flush: Boolean = false) { if (prefs.value.navVoice) voice.speak(text, flush) }
 
+    /** Új helyzet navigáció közben: illesztés az útra, haladás, bemondások, letérés, újratervezés, megérkezés. */
     private fun onPosition(p: LatLng, acc: Double?, speed: Double?) {
         val a = _active.value ?: return
         recordTraining(p, acc)
@@ -561,7 +592,9 @@ class Navigator(
     private var paceActual = 0.0; private var paceSim = 0.0
     private var lastRaw: Double? = null; private var lastRawAt = 0L; private var lastRawRoute: NavRoute? = null
     private val PACE_PRIOR_S = 240.0
+    /** A saját tempó aránya a tervezetthez (az érkezési idő pontosításához). */
     private fun pace() = ((paceActual + PACE_PRIOR_S) / (paceSim + PACE_PRIOR_S)).coerceIn(0.6, 1.5)
+    /** Az érkezési idő igazítása a tényleges tempóhoz. */
     private fun calibrate(r: NavRoute, pr: NavProgress, now: Long): NavProgress {
         val prev = lastRaw
         if (prev != null && lastRawRoute === r) {
@@ -729,6 +762,7 @@ class Navigator(
         } else if (saved != null) store.clearNavResume()
     }
 
+    /** A navigátor lezárása. */
     fun shutdown() { stop(silent = true); voice.shutdown(); scope.cancel() }
 }
 

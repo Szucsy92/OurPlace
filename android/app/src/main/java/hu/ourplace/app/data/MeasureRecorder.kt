@@ -31,6 +31,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import java.io.BufferedWriter
 import java.io.File
 
+/** A mérés-rögzítő állapota (fut-e, fájlok, címke, darabszámok). */
 data class MeasureState(
     val active: Boolean = false, val startedAt: Long = 0, val fixes: Int = 0, val label: String? = null,
     val files: List<File> = emptyList(),
@@ -50,6 +51,7 @@ class MeasureRecorder(private val ctx: Context) {
     val state: StateFlow<MeasureState> = _state.asStateFlow()
     val active get() = out != null
 
+    /** A mérésfájlok listája (legújabb elöl). */
     private fun list() = (dir.listFiles { f -> f.name.endsWith(".jsonl") }?.sortedByDescending { it.name } ?: emptyList())
 
     /** Indítás; a hívó (engine) utána új szűrőt indít, hogy a felvétel tiszta állapotból visszajátszható legyen. */
@@ -66,6 +68,7 @@ class MeasureRecorder(private val ctx: Context) {
         return true
     }
 
+    /** Mérés leállítása (a fájl lezárása). */
     fun stop() {
         if (!active) return
         line(measureStopLine(System.currentTimeMillis()))
@@ -74,21 +77,26 @@ class MeasureRecorder(private val ctx: Context) {
         _state.value = MeasureState(files = list())
     }
 
+    /** Címke a mérésbe (áll / sétál / …). */
     fun label(l: String) {
         if (!active || l !in MEASURE_LABELS) return
         line(measureLabelLine(System.currentTimeMillis(), l))
         _state.value = _state.value.copy(label = l.takeIf { it != "none" })
     }
 
+    /** A szűrő alaphelyzetbe állításának naplózása. */
     fun onReset(t: Long, seed: LatLng?, seedAt: Long?) { if (active) line(measureResetLine(t, seed, seedAt)) }
     /** A saját helyek pontjai és Wi-Fi-mintái a felvétel elején (a Wi-Fi-rögzítés visszajátszásához). */
     fun onPlaces(t: Long, places: List<Place>) { if (active) for (p in places) for (s in p.spots) line(measureSpotLine(t, p, s)) }
+    /** Wi-Fi-keresés naplózása. */
     fun onWifiScan(t: Long, scan: Map<String, Int>, hit: WifiHit?, best: Double) {
         if (!active) return
         line(measureScanLine(t, scan)); line(measureWifiLine(t, hit, best))
     }
+    /** Megállás naplózása. */
     fun onStop(t: Long) { if (active) line(measureStopLine(t)) }
 
+    /** Egy fix naplózása (nyers + szűrt + körülmények). */
     fun onFix(t: Long, raw: RawFix, physicallyStill: Boolean, walking: Boolean, heading: Double?, intervalMs: Long, f: FilteredFix, placed: LatLng?) {
         if (!active) return
         line(measureFixLine(t, raw, physicallyStill, walking, heading, intervalMs))
@@ -96,6 +104,7 @@ class MeasureRecorder(private val ctx: Context) {
         _state.value = _state.value.copy(fixes = _state.value.fixes + 1)
     }
 
+    /** Egy sor írása a pufferbe (időnként fájlba). */
     private fun line(s: String) {
         val w = out ?: return
         runCatching { w.write(s); w.newLine() }
@@ -104,8 +113,10 @@ class MeasureRecorder(private val ctx: Context) {
 
     // Lezárt képernyőnél is kiírjuk 10 mp-enként: egy folyamat-leállás legfeljebb ennyit visz el.
     private val ticker = object : Runnable { override fun run() { runCatching { out?.flush() }; pending = 0; if (active) main.postDelayed(this, 10_000) } }
+    /** Késleltetett fájlba írás (10 mp). */
     private fun flushTicker() { main.removeCallbacks(ticker); main.postDelayed(ticker, 10_000) }
 
+    /** Mérésfájl törlése. */
     fun delete(f: File) { if (f.parentFile == dir) f.delete(); _state.value = _state.value.copy(files = list()) }
 
     /** Anonimizált másolat a megosztáshoz (a valódi hely és idő nem kerül ki). */
@@ -123,6 +134,7 @@ class MeasureRecorder(private val ctx: Context) {
     private var gnssCb: GnssStatus.Callback? = null
     private var lastGnssAt = 0L
 
+    /** GNSS-műholdállapot figyelésének indítása (látható / használt műholdak, jelerősség). */
     @SuppressLint("MissingPermission")
     private fun startGnss() {
         val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return
@@ -139,6 +151,7 @@ class MeasureRecorder(private val ctx: Context) {
         runCatching { lm.registerGnssStatusCallback(cb, main); gnssCb = cb }
     }
 
+    /** GNSS-figyelés leállítása. */
     private fun stopGnss() {
         val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
         gnssCb?.let { cb -> runCatching { lm?.unregisterGnssStatusCallback(cb) } }; gnssCb = null

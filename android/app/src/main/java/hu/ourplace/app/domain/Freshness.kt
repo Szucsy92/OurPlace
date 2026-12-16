@@ -24,10 +24,12 @@ fun freshLocation(m: LocationMessage?, now: Long): LocationMessage? =
  */
 sealed class Announcement { object Absent : Announcement(); data class Send(val msg: LocationMessage?) : Announcement() }
 
+/** Mit kapjon az új társ: friss helyzet, „nem oszt meg”, vagy semmit (elavult). */
 fun announcement(latest: LocationMessage?, now: Long): Announcement {
     if (latest == null) return Announcement.Send(null)
     val f = freshLocation(latest, now) ?: return Announcement.Absent
     return Announcement.Send(f)
 }
 
+/** Újabb-e a mérés az eddigi legutóbbinál (a késve érkező régi nem írja felül). */
 fun acceptMeasurement(previous: Long?, m: LocationMessage): Boolean = previous == null || m.t > previous

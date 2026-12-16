@@ -14,6 +14,7 @@ package hu.ourplace.app.domain
 /** Út a „Találjanak el hozzám” funkcióhoz: légvonal (road = false) vagy gyalogút az úthálózaton (road = true). */
 data class RouteInfo(val forId: String, val coords: List<LatLng>, val meters: Double, val road: Boolean)
 
+/** Légvonalas „útvonal” (ha nincs tervezett). */
 fun airRoute(forId: String, from: LatLng, to: LatLng) = RouteInfo(forId, listOf(from, to), distanceMeters(from, to), false)
 
 /** A „találjanak el” jelzés: csak pontosan logikai érték érvényes (a többi eldobódik). */

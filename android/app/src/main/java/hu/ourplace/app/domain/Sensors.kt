@@ -32,7 +32,9 @@ fun looksLikeWalking(mags: List<Double>, hz: Double): Boolean {
 class WalkingDetector(private val onWalking: (Boolean) -> Unit) {
     private val samples = ArrayDeque<Pair<Long, Double>>()
     private var walking = false; private var lastPositive = 0L; private var positives = 0; private var lastEval = 0L
+    /** Járás-állapot váltása (csak változáskor jelez). */
     private fun set(v: Boolean) { if (v != walking) { walking = v; onWalking(v) } }
+    /** Gyorsulásmérő-minta: járásritmus felismerése. */
     fun onSample(now: Long, x: Double, y: Double, z: Double) {
         samples.addLast(now to sqrt(x * x + y * y + z * z))
         while (samples.isNotEmpty() && now - samples.first().first > 2000) samples.removeFirst()

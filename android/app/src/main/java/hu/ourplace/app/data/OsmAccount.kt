@@ -29,8 +29,10 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 
+/** Az OSM-fiók állapota (kliens-azonosító, felhasználó, folyamatban, hiba). */
 data class OsmState(val clientId: String? = null, val user: String? = null, val busy: Boolean = false, val error: String? = null)
 
+/** OSM-bejelentkezés (OAuth2 + PKCE, titok nélkül) és pont beküldése. */
 class OsmAccount(private val store: Store) {
     companion object {
         const val WEB = "https://www.openstreetmap.org"
@@ -38,8 +40,6 @@ class OsmAccount(private val store: Store) {
         const val REDIRECT = "ourplace://osm-callback"
         /** Az OurPlace regisztrált OSM-alkalmazásának azonosítója (nyilvános, nem titok; a kliens-titkot NEM használjuk). */
         const val DEFAULT_CLIENT_ID = "U6LgYMxsXtGS4HVZP8lxdbn3ZcJdC6F5RSe_A1PB3kw"
-        /** Az OSM-en az alkalmazás regisztrálásának oldala. */
-        const val REGISTER_URL = "$WEB/oauth2/applications/new"
     }
 
     /** A használt azonosító: a beállításokban megadott, különben az OurPlace sajátja. */
@@ -48,6 +48,7 @@ class OsmAccount(private val store: Store) {
     val state: StateFlow<OsmState> = _state.asStateFlow()
     val token get() = store.osmToken
 
+    /** Saját kliens-azonosító beállítása (üres: a beépített). */
     fun setClientId(id: String) { val v = id.trim().ifEmpty { null }?.takeIf { it != DEFAULT_CLIENT_ID }; store.osmClientId = v; _state.value = _state.value.copy(clientId = clientId(), error = null) }
 
     // ───────── Bejelentkezés ─────────
@@ -84,6 +85,7 @@ class OsmAccount(private val store: Store) {
         }.onFailure { _state.value = _state.value.copy(busy = false, error = "Sikertelen bejelentkezés (${it.message}).") }
     }
 
+    /** Kijelentkezés. */
     fun logout() { store.osmToken = null; store.osmUser = null; _state.value = _state.value.copy(user = null, error = null) }
 
     // ───────── Ellenőrzés és beküldés ─────────
@@ -117,6 +119,7 @@ class OsmAccount(private val store: Store) {
 
     // ───────── HTTP ─────────
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
+    /** HTTP-kérés az OSM API-hoz (státusz + törzs). */
     private fun http(method: String, url: String, body: String?, type: String?, token: String?): Pair<Int, String> {
         val c = URL(url).openConnection() as HttpURLConnection
         c.requestMethod = method; c.connectTimeout = 8000; c.readTimeout = 15_000

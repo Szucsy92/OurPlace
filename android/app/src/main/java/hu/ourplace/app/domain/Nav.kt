@@ -32,6 +32,7 @@ enum class Vehicle(val key: String, val costing: String, val label: String, val 
 data class TruckSpec(val height: Double = 4.0, val width: Double = 2.55, val length: Double = 16.5, val weight: Double = 40.0,
                      val axleLoad: Double = 11.5, val hazmat: Boolean = false)
 
+/** Útvonal-beállítások (jármű, fizetős utak, teherautó, autópálya kerülése). */
 data class RouteOptions(val vehicle: Vehicle = Vehicle.CAR, val avoidTolls: Boolean = false, val truck: TruckSpec = TruckSpec(),
                         /** Autópálya nélkül (főutakon): letérés után az újratervezés ne vigyen vissza a pályára (forgalmi dugó, baleset, útlezárás miatti kerülő). */
                         val avoidHighways: Boolean = false)
@@ -80,13 +81,16 @@ fun pickBetter(base: NavRoute, candidates: List<NavRoute>): NavRoute? =
 fun decodePolyline(s: String, precision: Int = 6): List<LatLng> {
     val f = 10.0.pow(precision); val out = ArrayList<LatLng>(s.length / 4)
     var i = 0; var lat = 0L; var lng = 0L
+    /** A következő érték a kódolt vonalból. */
     fun next(): Long { var r = 0L; var sh = 0; var b: Int; do { b = s[i++].code - 63; r = r or ((b and 0x1f).toLong() shl sh); sh += 5 } while (b >= 0x20); return if ((r and 1L) != 0L) (r shr 1).inv() else r shr 1 }
     while (i < s.length) { lat += next(); lng += next(); out.add(LatLng(lat / f, lng / f)) }
     return out
 }
 
+/** Pontok → kódolt vonal (Google polyline). */
 fun encodePolyline(pts: List<LatLng>, precision: Int = 5): String {
     val f = 10.0.pow(precision); val sb = StringBuilder(); var pl = 0L; var pg = 0L
+    /** Egy érték kódolása. */
     fun put(v: Long) { var x = if (v < 0) (v shl 1).inv() else v shl 1; while (x >= 0x20) { sb.append(((0x20 or (x and 0x1f).toInt()) + 63).toChar()); x = x shr 5 }; sb.append((x + 63).toInt().toChar()) }
     for (p in pts) { val la = (p.lat * f).roundToLong(); val lo = (p.lng * f).roundToLong(); put(la - pl); put(lo - pg); pl = la; pg = lo }
     return sb.toString()
@@ -110,6 +114,7 @@ fun peerLine(pts: List<LatLng>, nearM: Double = 15_000.0): List<LatLng> {
     return if (i >= pts.size - 1) near else near + simplifyLine(pts.subList(i, pts.size), 70).drop(1)
 }
 
+/** Vonal egyszerűsítése (Douglas–Peucker). */
 private fun dp(pts: List<LatLng>, tol: Double): List<LatLng> {
     val keep = BooleanArray(pts.size); keep[0] = true; keep[pts.size - 1] = true
     val stack = ArrayDeque<Pair<Int, Int>>(); stack.add(0 to pts.size - 1)
@@ -171,6 +176,7 @@ fun parseValhalla(root: JSONObject): List<NavRoute> {
     return out
 }
 
+/** Valhalla-útvonal feldolgozása (pontok, manőverek, idő, hossz). */
 private fun parseTrip(trip: JSONObject): NavRoute {
     val legs = trip.getJSONArray("legs")
     val pts = ArrayList<LatLng>(); val mans = ArrayList<Maneuver>(); val legEnds = ArrayList<Int>()
@@ -213,6 +219,7 @@ fun parseOsrm(root: JSONObject): List<NavRoute> {
     return (0 until routes.length()).mapNotNull { ri -> runCatching { parseOsrmRoute(routes.getJSONObject(ri)) }.getOrNull() }
 }
 
+/** OSRM-útvonal feldolgozása. */
 private fun parseOsrmRoute(r: JSONObject): NavRoute {
     val pts = ArrayList<LatLng>(); val mans = ArrayList<Maneuver>(); val legEnds = ArrayList<Int>()
     var toll = false; var highway = false
@@ -243,6 +250,7 @@ private fun parseOsrmRoute(r: JSONObject): NavRoute {
 /** OSRM manőver → (Valhalla-típuskód, magyar utasítás). */
 internal fun osrmText(type: String, mod: String, exit: Int, road: String): Pair<Int, String> {
     val on = if (road.isNotEmpty()) " – $road" else ""
+    /** A manőver típusa és iránya (ikonhoz, bemondáshoz). */
     fun turn(): Pair<Int, String> = when (mod) {
         "uturn" -> 12 to "Forduljon vissza$on"
         "sharp right" -> 11 to "Forduljon élesen jobbra$on"; "right" -> 10 to "Forduljon jobbra$on"; "slight right" -> 9 to "Tartson enyhén jobbra$on"
@@ -306,6 +314,7 @@ fun locateOnRoute(r: NavRoute, p: LatLng, hint: Int?): Snap {
     val n = r.points.size - 1
     val range = if (hint == null) 0 until n else (hint - 5).coerceAtLeast(0) until (hint + 200).coerceAtMost(n)
     var best = Snap(0, 0.0, Double.MAX_VALUE)
+    /** A legközelebbi szakasz keresése egy tartományban. */
     fun scan(rg: IntRange) { for (i in rg) { val (d, t) = segDist(p, r.points[i], r.points[i + 1]); if (d < best.off) best = Snap(i, r.cum[i] + (r.cum[i + 1] - r.cum[i]) * t, d) } }
     scan(range)
     if (hint != null && best.off > 60) scan(0 until n)        // elveszett a nyom: teljes keresés
@@ -318,6 +327,7 @@ data class NavProgress(
     val leg: Int, val legRemainingM: Double,
 )
 
+/** Haladás az útvonalon: hátralévő távolság, következő manőver, érkezés. */
 fun progressOn(r: NavRoute, snap: Snap): NavProgress {
     // A következő manőver: az első, amelyik az aktuális pont után kezdődik (a „kezdés” manővert kihagyjuk)
     var next: Int? = null
@@ -362,6 +372,7 @@ fun maneuverZoomWeight(r: NavRoute, pr: NavProgress?, speedMps: Double): Double 
     return w.coerceIn(0.0, 1.0)
 }
 
+/** Az útvonal iránya az adott szakaszon. */
 fun routeBearing(r: NavRoute, seg: Int): Double? {
     val i = seg.coerceIn(0, r.points.size - 2); val from = r.points[i]
     for (j in i + 1 until r.points.size) if (r.cum[j] - r.cum[i] >= 15.0) return bearingDegrees(from, r.points[j])
@@ -386,6 +397,7 @@ fun spokenDist(m: Double): String = when {
     else -> "${(m / 1000).roundToInt()} kilométer múlva"
 }
 
+/** Időtartam szövegesen (óra / perc). */
 fun fmtDuration(s: Double): String {
     val min = (s / 60).roundToInt()
     return if (min < 60) "$min perc" else "${min / 60} óra ${min % 60} perc"

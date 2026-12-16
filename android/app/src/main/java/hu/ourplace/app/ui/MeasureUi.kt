@@ -27,6 +27,7 @@ import kotlinx.coroutines.delay
 /** A mérés jelölései: a felhasználó mondja meg, mi történik valójában – ehhez mérjük a szűrőt. */
 private val LABELS = listOf("still_in" to "Bent állok", "still_out" to "Kint állok", "walk" to "Sétálok", "vehicle" to "Járműben", "none" to "Egyéb")
 
+/** A mérés eltelt ideje (pp:mm). */
 @Composable
 private fun elapsed(st: MeasureState): String {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -35,6 +36,7 @@ private fun elapsed(st: MeasureState): String {
     return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
 }
 
+/** Címke-chipek a mérés jelöléséhez (áll / sétál / …). */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LabelChips(current: String?, onPick: (String) -> Unit) {
@@ -46,6 +48,7 @@ private fun LabelChips(current: String?, onPick: (String) -> Unit) {
     }
 }
 
+/** Piros felvétel-pötty. */
 @Composable
 private fun RecDot() = Box(Modifier.size(10.dp).background(Color(0xFFEF4444), CircleShape))
 

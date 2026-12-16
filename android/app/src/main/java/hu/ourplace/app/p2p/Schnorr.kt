@@ -29,6 +29,7 @@ internal object Secp256k1 {
     private class J(val x: BigInteger, val y: BigInteger, val z: BigInteger)
     private val INF = J(BigInteger.ONE, BigInteger.ONE, BigInteger.ZERO)
 
+    /** Pontduplázás (Jacobi-koordinátákban). */
     private fun dbl(a: J): J {
         if (a.z.signum() == 0 || a.y.signum() == 0) return INF
         val ysq = a.y.multiply(a.y).mod(p)
@@ -40,6 +41,7 @@ internal object Secp256k1 {
         return J(nx, ny, nz)
     }
 
+    /** Pontösszeadás (Jacobi-koordinátákban). */
     private fun add(a: J, b: J): J {
         if (a.z.signum() == 0) return b
         if (b.z.signum() == 0) return a
@@ -70,19 +72,25 @@ internal object Secp256k1 {
 object Schnorr {
     private val n: BigInteger = Secp256k1.n
 
+    /** SHA-256 kivonat. */
     fun sha256(b: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").digest(b)
+    /** Címkézett kivonat (BIP-340). */
     private fun tagged(tag: String, vararg parts: ByteArray): ByteArray {
         val th = sha256(tag.toByteArray(Charsets.UTF_8))
         return sha256(parts.fold(th + th) { a, b -> a + b })
     }
+    /** Szám → 32 bájt (nagy endian, nullákkal kitöltve). */
     private fun b32(x: BigInteger): ByteArray { val r = x.toByteArray().dropWhile { it == 0.toByte() }.toByteArray(); return ByteArray(32 - r.size) + r }
 
+    /** Új titkos kulcs (véletlen, a csoportrendnél kisebb). */
     fun newSecretKey(): ByteArray {
         val rnd = SecureRandom()
         while (true) { val b = ByteArray(32).also { rnd.nextBytes(it) }; val d = BigInteger(1, b); if (d.signum() > 0 && d < n) return b }
     }
+    /** Nyilvános kulcs (x-koordináta, 32 bájt). */
     fun publicKey(sk: ByteArray): ByteArray = b32(Secp256k1.mulG(BigInteger(1, sk)).first)
 
+    /** BIP-340 Schnorr-aláírás (Nostr-eseményekhez). */
     fun sign(sk: ByteArray, msg: ByteArray, aux: ByteArray = ByteArray(32).also { SecureRandom().nextBytes(it) }): ByteArray {
         val d0 = BigInteger(1, sk)
         val p = Secp256k1.mulG(d0)

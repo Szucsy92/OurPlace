@@ -39,6 +39,7 @@ val MEASURE_LABELS = listOf("still_in", "still_out", "walk", "vehicle", "none")
 
 /** Minimális JSON a lapos (beágyazás nélküli) naplósorokhoz: szám, szöveg, logikai érték, null. */
 object Jsonl {
+    /** Egy sor JSON-kódolása (rendezett kulcsokkal). */
     fun encode(m: Map<String, Any?>): String = buildString {
         append('{'); var first = true
         for ((k, v) in m) {
@@ -56,6 +57,7 @@ object Jsonl {
         append('}')
     }
 
+    /** JSON-szöveg escape-elése. */
     private fun StringBuilder.str(s: String) {
         append('"')
         for (c in s) when {
@@ -82,6 +84,7 @@ object Jsonl {
         }.getOrNull()
     }
 
+    /** Egyszerű JSON-olvasó (a mérésnapló sorainak beolvasásához). */
     private class P(val s: String) {
         var i = 0
         fun peek() = s[i]
@@ -119,37 +122,50 @@ object Jsonl {
     }
 }
 
+/** Szám kiolvasása (véges). */
 private fun Map<String, Any?>.d(k: String) = (this[k] as? Number)?.toDouble()?.takeIf { it.isFinite() }
+/** Egész kiolvasása. */
 private fun Map<String, Any?>.l(k: String) = (this[k] as? Number)?.toLong()
+/** Szöveg kiolvasása. */
 private fun Map<String, Any?>.s(k: String) = this[k] as? String
 
 // ───────── Sorok előállítása (a telefonon) ─────────
 
+/** Napló-fejléc (kezdés, app-verzió, eszköz). */
 fun measureMetaLine(start: Long, app: String, device: String): String =
     Jsonl.encode(linkedMapOf("k" to "meta", "v" to MEASURE_VERSION, "start" to start, "app" to app, "device" to device, "anon" to false))
 
+/** Szűrő-alaphelyzet sor. */
 fun measureResetLine(t: Long, seed: LatLng?, seedAt: Long?): String =
     Jsonl.encode(linkedMapOf("k" to "reset", "t" to t, "seedLat" to seed?.lat, "seedLng" to seed?.lng, "seedAt" to seed?.let { seedAt }))
 
+/** Nyers fix sor. */
 fun measureFixLine(t: Long, raw: RawFix, physicallyStill: Boolean?, walking: Boolean?, heading: Double?, intervalMs: Long?): String =
     Jsonl.encode(linkedMapOf("k" to "fix", "t" to t, "lat" to raw.lat, "lng" to raw.lng, "acc" to raw.acc, "spd" to raw.speed, "sacc" to raw.speedAcc,
         "brg" to raw.bearing, "at" to raw.at, "src" to raw.src, "step" to raw.stepping, "still" to physicallyStill, "walk" to walking,
         "head" to heading?.let { round(it * 10) / 10 }, "int" to intervalMs))
 
+/** Szűrt kimenet sor. */
 fun measureOutLine(t: Long, f: FilteredFix, placed: LatLng?): String =
     Jsonl.encode(linkedMapOf("k" to "out", "t" to t, "lat" to f.lat, "lng" to f.lng, "mode" to f.mode, "plat" to placed?.lat, "plng" to placed?.lng))
 
+/** GNSS-állapot sor. */
 fun measureGnssLine(t: Long, used: Int, seen: Int, cn0: Double?): String =
     Jsonl.encode(linkedMapOf("k" to "gnss", "t" to t, "used" to used, "seen" to seen, "cn0" to cn0?.let { round(it * 10) / 10 }))
 
+/** Saját hely pontja sor. */
 fun measureSpotLine(t: Long, p: Place, s: Spot): String =
     Jsonl.encode(linkedMapOf("k" to "spot", "t" to t, "place" to p.id, "spot" to s.id, "lat" to s.lat, "lng" to s.lng, "r" to p.radius,
         "be" to s.bias?.e, "bn" to s.bias?.n, "wifi" to encodeWifiPrint(s.wifi)))
+/** Wi-Fi-keresés sor. */
 fun measureScanLine(t: Long, scan: Map<String, Int>): String = Jsonl.encode(linkedMapOf("k" to "scan", "t" to t, "aps" to encodeScan(scan)))
+/** Wi-Fi-felismerés sor. */
 fun measureWifiLine(t: Long, hit: WifiHit?, best: Double): String =
     Jsonl.encode(linkedMapOf("k" to "wifi", "t" to t, "place" to hit?.placeId, "spot" to hit?.spotId, "score" to round(best * 1000) / 1000))
 
+/** Címke sor. */
 fun measureLabelLine(t: Long, label: String): String = Jsonl.encode(linkedMapOf("k" to "label", "t" to t, "l" to label))
+/** Megállás sor. */
 fun measureStopLine(t: Long): String = Jsonl.encode(linkedMapOf("k" to "stop", "t" to t))
 
 // ───────── Anonimizálás (megosztás előtt) ─────────
@@ -168,12 +184,14 @@ fun anonymizeMeasureLines(lines: List<String>, random: java.util.Random = java.s
     val fake = LatLng(-45 + random.nextDouble() * 90, -170 + random.nextDouble() * 340)
     val cosR = cos(Math.toRadians(origin.lat)); val cosF = cos(Math.toRadians(fake.lat))
     val dt = (30L + random.nextInt(3000)) * 86_400_000L * (if (random.nextBoolean()) 1 else -1)
+    /** Koordináta eltolása (névtelenítés megosztáskor). */
     fun move(la: Double, ln: Double): Pair<Double, Double> {
         val x = (ln - origin.lng) * cosR * M_PER_DEG_LNG; val y = (la - origin.lat) * M_PER_DEG_LAT
         return (fake.lat + y / M_PER_DEG_LAT) to (fake.lng + x / (cosF * M_PER_DEG_LNG))
     }
     // A Wi-Fi-azonosítók (már sózott hash-ek) új, véletlen kulccsal újra-hash-elve: az egyezések megmaradnak, a telefonon tárolt minta nem azonosítható
     val key = ByteArray(16).also { random.nextBytes(it) }
+    /** Azonosító újrakódolása (névtelenítés). */
     fun rehash(id: String) = java.security.MessageDigest.getInstance("SHA-256").run { update(key); digest(id.toByteArray()).take(8).joinToString("") { "%02x".format(it) } }
     return maps.map { src ->
         val m = LinkedHashMap(src)

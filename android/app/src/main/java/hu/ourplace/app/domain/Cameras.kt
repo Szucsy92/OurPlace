@@ -1,4 +1,16 @@
-// Cameras.kt — Fix sebességmérők és sebességhatár az útvonalon (tiszta logika)
+// ══════════════════════════════════════════════════════════════════════════════
+// Cameras.kt — Sebességmérők és sebességhatár (tiszta logika)
+//
+// A beépített és a tanított fix sebességmérők kezelése: melyik esik az útvonalra (irány és oldal szerint),
+// mentés / betöltés (JSON), és a sebességhatár keresése a hossz menti tartományokban.
+//
+// Részei:
+//   • Camera, RouteCamera – mérő és útvonalon lévő mérő
+//   • camerasOnRoute – az útvonalra eső mérők (irány, oldal)
+//   • addCamera, camerasToJson / camerasFromJson – tanítás, mentés
+//   • SpeedSpan, speedLimitAt – sebességhatár a hossz mentén
+// ══════════════════════════════════════════════════════════════════════════════
+
 package hu.ourplace.app.domain
 
 import org.json.JSONArray
@@ -51,6 +63,7 @@ private fun isLeft(r: NavRoute, seg: Int, p: LatLng): Boolean {
 /** Egy mérő az útvonalon: helye és távolsága az útvonal elejétől. */
 data class RouteCamera(val at: LatLng, val along: Double)
 
+/** Két irány különbsége fokban (0–180). */
 fun headingDiff(a: Double, b: Double): Double = abs(((a - b) % 360 + 540) % 360 - 180)
 
 /** Az útvonalra eső, a haladási irányra vonatkozó mérők sorrendben (100 m-en belüli ismétlődés egyszer). */
@@ -72,11 +85,13 @@ fun addCamera(list: List<Camera>, c: Camera): List<Camera> = list.filterNot {
     distanceMeters(it.at, c.at) < 100 && (it.heading == null || c.heading == null || headingDiff(it.heading, c.heading) < 60)
 } + c
 
+/** Tanított mérők exportja JSON-ba. */
 fun camerasToJson(list: List<Camera>): String = JSONObject().put("tipus", "OurPlace tanitott traffipaxok").put("verzio", 1)
     .put("kamerak", JSONArray(list.map { c ->
         JSONObject().put("lat", c.at.lat).put("lng", c.at.lng).put("ido", c.at0).apply { c.heading?.let { put("irany", Math.round(it)) } }
     })).toString()
 
+/** Tanított mérők importja JSON-ból. */
 fun camerasFromJson(text: String): List<Camera> {
     val a = JSONObject(text).getJSONArray("kamerak")
     return (0 until a.length()).map { i -> a.getJSONObject(i).let { o ->
@@ -86,4 +101,5 @@ fun camerasFromJson(text: String): List<Camera> {
 /** Sebességhatár egy útszakaszon (az útvonal elejétől mért méterekben). */
 data class SpeedSpan(val from: Double, val to: Double, val kmh: Int)
 
+/** A sebességhatár az útvonal adott pontján (km/h; ismeretlennél null). */
 fun speedLimitAt(spans: List<SpeedSpan>, along: Double): Int? = spans.firstOrNull { along >= it.from && along < it.to }?.kmh

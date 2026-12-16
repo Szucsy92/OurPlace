@@ -25,6 +25,7 @@ class StillnessDetector(private val onChange: (Boolean) -> Unit) {
     var still = false; private set
     private var stillCandidateAt = 0L
 
+    /** Gyorsulásmérő-minta feldolgozása (járásritmus / mozdulatlanság). */
     fun onSample(now: Long, x: Double, y: Double, z: Double) {
         samples.addLast(now to sqrt(x * x + y * y + z * z))
         while (samples.isNotEmpty() && now - samples.first().first > 3000) samples.removeFirst()
@@ -47,7 +48,9 @@ class StillnessDetector(private val onChange: (Boolean) -> Unit) {
 class StepWindow(private val windowMs: Long = 2500L) {
     private var last = 0L
     private val times = ArrayDeque<Long>()
+    /** Egy lépés rögzítése (az utolsó 5 perc marad meg). */
     fun hit(now: Long) { last = now; times.addLast(now); while (times.isNotEmpty() && now - times.first() > 300_000L) times.removeFirst() }
+    /** Volt-e lépés az időablakon belül. */
     fun active(now: Long) = last != 0L && now - last <= windowMs
     /** Az utóbbi [ms]-ban (legfeljebb 5 perc) érzékelt lépések száma: a gyalog megtehető távolság felső korlátja. */
     fun countSince(now: Long, ms: Long): Int = times.count { now - it <= ms }
@@ -77,6 +80,7 @@ class EnvironmentTracker(private val onMoved: () -> Unit, private val minChannel
         if (changed.size >= minChannels) { changed.clear(); onMoved() }
     }
 
+    /** Alaphelyzet. */
     fun reset() { last.clear(); changed.clear() }
     companion object { const val WIFI = "wifi"; const val CELL = "cell"; const val BLE = "ble" }
 }

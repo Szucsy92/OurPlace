@@ -36,6 +36,7 @@ fun article(word: String): String {
 
 private val REF_START = Regex("^[MmEe]\\s?\\d{1,3}(?=\\D|$)")
 private val LEAD_NUM = Regex("^\\d{1,5}")
+/** Névelő számhoz (a / az: „az 1.”, „a 2.”). */
 private fun numArticle(w: String): String = when { w[0] == '5' -> "az"; w[0] == '1' && (w.length == 1 || w.length == 4) -> "az"; else -> "a" }
 
 /** Sorszámnév: első, második … nyolcadik, utána „9.”; a névelő a kiejtés szerint („az első”, „a második”, „az ötödik”, „a 9.”). */
@@ -87,6 +88,7 @@ fun onRoad(name: String): String? {
 /** „a Fő utca felé”, „az M0 felé” – rag nélkül, minden névvel helyes. */
 fun toward(name: String): String = "${article(name)} ${name.trim()} felé"
 
+/** A manőver célja (utcanév vagy útszám). */
 private fun target(m: Maneuver): String? = m.streetName ?: m.ref
 
 /**
@@ -95,6 +97,7 @@ private fun target(m: Maneuver): String? = m.streetName ?: m.ref
  */
 enum class VoiceMode(val key: String, val label: String) {
     INFO("info", "Informatív"), NORMAL("normal", "Normál"), NAV("nav", "Navigáció");
+    /** A következő hangmód (körbe). */
     fun next() = entries[(ordinal + 1) % entries.size]
     companion object { fun of(k: String?) = entries.firstOrNull { it.key == k } ?: NORMAL }
 }
@@ -142,6 +145,7 @@ fun exitSide(m: Maneuver, prev: Maneuver?): String? {
     return if (!leaving) null else if (right) "jobb" else "bal"
 }
 
+/** Kihajtás-mondat (körforgalom / lehajtó). */
 private fun exitPhrase(m: Maneuver, side: String, names: Boolean): String {
     if (!names) return "hajtson ki a $side oldali kijáraton"
     val n = m.exitNo?.substringBefore(',')?.trim()?.takeWhile { it.isDigit() }.orEmpty()
@@ -175,6 +179,7 @@ private fun bareAction(m: Maneuver): String = when (m.type) {
     else -> "haladjon tovább"
 }
 
+/** Nagy kezdőbetű. */
 fun cap(s: String) = s.replaceFirstChar { it.uppercase() }
 
 /** „Haladjon tovább a Csillagfény utcán 2 kilométert, majd forduljon jobbra a Fő utca felé.” */
@@ -201,6 +206,7 @@ fun continuePhrase(current: Maneuver?, distM: Double, next: Maneuver, sayRoad: B
 /** Ennél messzebbi következő manővert a „haladjon tovább” mondat nem említ. */
 const val FAR_NEXT_M = 3000.0
 
+/** Kilométer szóban (bemondáshoz). */
 private fun kmWords(m: Double): String {
     val k = (m / 500).roundToInt() / 2.0
     return if (m >= 10_000) "${(m / 1000).roundToInt()} kilométer" else (if (k % 1.0 == 0.0) "${k.toInt()}" else "${k.toInt()},5") + " kilométer"

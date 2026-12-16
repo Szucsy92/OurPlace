@@ -13,11 +13,13 @@
 
 package hu.ourplace.app.domain
 
+/** Energia-állapot a naplóban (pontos / takarékos / GPS-szünet / mélyalvás). */
 enum class PowerState(val label: String) {
     OFF("Nem oszt meg, háttérben"), LIVE("Élő (néznek / navigáció / képernyő)"), ECO("Takarékos (mozgás, senki sem néz)"),
     PAUSED("GPS szünet (áll, senki sem néz)"), DEEP("Mélyalvás (CPU szabad)"),
 }
 
+/** Melyik energia-állapotban vagyunk. */
 fun powerStateOf(c: PowerContext, intervalMs: Long, deepSleep: Boolean): PowerState = when {
     deepSleep -> PowerState.DEEP
     !c.sharing && !c.navigating && !c.visible -> PowerState.OFF
@@ -30,6 +32,7 @@ fun powerStateOf(c: PowerContext, intervalMs: Long, deepSleep: Boolean): PowerSt
 /** A szolgáltatás csak pontos módban (látható / navigáció / néző) tartja ébren a CPU-t; takarékos módban alhat. */
 fun wakeLockHeld(c: PowerContext, deepSleep: Boolean) = (c.sharing || c.navigating) && precise(c) && !deepSleep
 
+/** Napi energia-napló: idő állapotonként, küldött üzenetek, ellenőrzések, akku. */
 class PowerStats {
     private val stateMs = LongArray(PowerState.values().size)
     var gpsMs = 0L; private set
@@ -43,8 +46,6 @@ class PowerStats {
     var batteryTo: Int? = null; private set
     private var lastTick = 0L
 
-    fun msIn(s: PowerState) = stateMs[s.ordinal]
-    val observedMs get() = stateMs.sum()
 
     /** Egy mintavétel. Egy minta legfeljebb MAX_TICK_MS-ot számít, a fölötte lévő rész a „nem mért” idő. */
     fun tick(now: Long, state: PowerState, gpsOn: Boolean, wake: Boolean, nav: Boolean, battery: Int?) {
@@ -59,15 +60,19 @@ class PowerStats {
         if (battery != null) { if (batteryFrom == null) batteryFrom = battery; batteryTo = battery }
     }
 
+    /** Küldött helyüzenet számlálása. */
     fun onSent() { sent++ }
+    /** Mélyalvás-ellenőrzés számlálása (találattal). */
     fun onCheck(found: Boolean) { checks++; if (found) hits++ }
 
+    /** Mentéshez. */
     fun toMap(): Map<String, Long> = buildMap {
         PowerState.values().forEach { put("s${it.ordinal}", stateMs[it.ordinal]) }
         put("gps", gpsMs); put("wake", wakeMs); put("nav", navMs); put("gap", gapMs); put("sent", sent.toLong()); put("chk", checks.toLong()); put("hit", hits.toLong())
         put("b0", (batteryFrom ?: -1).toLong()); put("b1", (batteryTo ?: -1).toLong())
     }
 
+    /** Visszatöltés mentésből. */
     fun restore(m: Map<String, Long>) {
         PowerState.values().forEach { stateMs[it.ordinal] = m["s${it.ordinal}"] ?: 0L }
         gpsMs = m["gps"] ?: 0L; wakeMs = m["wake"] ?: 0L; navMs = m["nav"] ?: 0L; gapMs = m["gap"] ?: 0L
@@ -79,6 +84,7 @@ class PowerStats {
     companion object { const val MAX_TICK_MS = 10_000L }
 }
 
+/** Időtartam szövegesen (ó / p). */
 private fun fmtDur(ms: Long): String {
     val m = ms / 60_000; return if (m >= 60) "${m / 60} ó ${m % 60} p" else "$m p"
 }

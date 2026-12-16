@@ -10,7 +10,9 @@ package hu.ourplace.app.domain
 
 const val SHARED_ADDRESS_M = 20.0
 
+/** Címkérés helye (személy, pont, áll-e). */
 data class AddressSpot(val id: String, val at: LatLng, val stopped: Boolean)
+/** Közös címpont (egymás melletti személyek). */
 data class AddressPoint(val at: LatLng, val members: Set<String>)
 
 /** Álló, egymástól 20 m-en belüli személyek (láncban is) közös pontot kapnak: a csoport átlagát.

@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import hu.ourplace.app.location.ReturnOffer
 
+/** Ajánlat a visszaútra (pl. a parkolóhoz): Igen / Nem. */
 @Composable
 fun ReturnOfferCard(offer: ReturnOffer, onYes: () -> Unit, onNo: () -> Unit, modifier: Modifier = Modifier) {
     val min = Math.round(offer.gainS / 60).toInt().coerceAtLeast(1)
@@ -30,4 +31,5 @@ fun ReturnOfferCard(offer: ReturnOffer, onYes: () -> Unit, onNo: () -> Unit, mod
     }
 }
 
+/** Távolság szövegesen (50 m-re / 0,1 km-re kerekítve). */
 private fun fmtKm(m: Double): String = if (m < 1000) "${(Math.round(m / 50.0) * 50).toInt()} m" else "${Math.round(m / 100.0) / 10.0} km"

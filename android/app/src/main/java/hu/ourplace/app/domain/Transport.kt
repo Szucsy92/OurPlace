@@ -10,10 +10,12 @@
 
 package hu.ourplace.app.domain
 
+/** Közlekedési mód (gyalog / kerékpár / autó). */
 enum class TransportMode(val wire: String) {
     WALK("walk"), BIKE("bike"), CAR("car");
     companion object { fun fromWire(v: Any?): TransportMode? = values().firstOrNull { it.wire == v } }
 }
+/** A mód-felismerés állapota (jelenlegi, jelölt, mióta jelölt). */
 data class TransportState(val mode: TransportMode, val candidate: TransportMode?, val candidateAt: Long)
 const val TRANSPORT_HOLD_MS = 7000L
 // Három osztály: GYALOG (séta és futás), KERÉKPÁR = köztes (bicikli, roller, e-roller, minden kerekes, erővel hajtott jármű), AUTÓ.
@@ -78,6 +80,7 @@ fun updateTransport(previous: TransportState, speed: Double?, now: Long, manual:
     return advance(previous, target, now, hold)
 }
 
+/** Váltás a célmódra, ha a jelölt elég ideig tart. */
 private fun advance(previous: TransportState, target: TransportMode, now: Long, hold: Long): TransportState {
     if (target == previous.mode) return previous.copy(candidate = null, candidateAt = now)
     if (target != previous.candidate) return previous.copy(candidate = target, candidateAt = now)

@@ -19,6 +19,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
 
+/** Gyalogos útvonal: pontok és hossz. */
 data class FootRoute(val coords: List<LatLng>, val meters: Double)
 
 /**
@@ -26,6 +27,7 @@ data class FootRoute(val coords: List<LatLng>, val meters: Double)
  * Csak a felhasználó kifejezett kérésére hívjuk (gombnyomás): a két koordináta harmadik félnek kerül átadásra.
  */
 suspend fun lookupFootRoute(from: LatLng, to: LatLng): FootRoute = withContext(Dispatchers.IO) {
+    /** Koordináta „lng,lat” formában (OSRM). */
     fun c(p: LatLng) = String.format(Locale.US, "%.6f,%.6f", p.lng, p.lat)
     val url = "https://routing.openstreetmap.de/routed-foot/route/v1/driving/${c(from)};${c(to)}?overview=full&geometries=geojson&alternatives=false&steps=false"
     val con = URL(url).openConnection() as HttpURLConnection

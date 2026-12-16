@@ -1,4 +1,12 @@
-// RailAlert.kt — Figyelmeztetés az útvonalat keresztező szintbeli vasúti átjáróra navigáció közben
+// ══════════════════════════════════════════════════════════════════════════════
+// RailAlert.kt — Vasúti átjáró figyelmeztetés navigáció közben
+//
+// Navigáció közben az útvonalat keresztező szintbeli vasúti átjárók figyelése: 200 m-nél jelzés (egyszer átjárónként).
+//
+// Részei:
+//   • RailAlert – átjárók letöltése az útvonalhoz, távolság-figyelés, jelzés
+// ══════════════════════════════════════════════════════════════════════════════
+
 package hu.ourplace.app.location
 
 import hu.ourplace.app.data.fetchRailCrossings
@@ -15,6 +23,7 @@ internal object RailNodes {
     private val lock = Mutex()
     private var area: DoubleArray? = null
     private var nodes: List<LatLng> = emptyList()
+    /** Átjárók egy területen (gyorsítótárazva, egyszerre egy letöltés). */
     suspend fun forBox(s: Double, w: Double, n: Double, e: Double): List<LatLng> = lock.withLock {
         val a = area
         if (a == null || s < a[0] || w < a[1] || n > a[2] || e > a[3]) { nodes = fetchRailCrossings(s, w, n, e); area = doubleArrayOf(s, w, n, e) }
@@ -30,8 +39,10 @@ class RailAlert(private val scope: CoroutineScope, private val onNear: () -> Uni
     private var retryAt = 0L
     private val warned = HashSet<LatLng>()
 
+    /** Alaphelyzet (navigáció vége). */
     fun reset() { job?.cancel(); route = null; onRoute = emptyList(); retryAt = 0; warned.clear() }
 
+    /** Haladás az útvonalon: a következő átjáró távolsága, jelzés. */
     fun update(r: NavRoute, along: Double) {
         if (r !== route) { job?.cancel(); route = r; onRoute = emptyList(); retryAt = 0; load(r) }
         else if (retryAt > 0 && System.currentTimeMillis() > retryAt) { retryAt = 0; load(r) }
@@ -39,6 +50,7 @@ class RailAlert(private val scope: CoroutineScope, private val onNear: () -> Uni
         if (c.along - along <= RAIL_NEAR_M && warned.add(c.at)) onNear()
     }
 
+    /** Az útvonalat keresztező átjárók betöltése. */
     private fun load(r: NavRoute) {
         val s = r.points.minOf { it.lat } - .01; val w = r.points.minOf { it.lng } - .01
         val n = r.points.maxOf { it.lat } + .01; val e = r.points.maxOf { it.lng } + .01

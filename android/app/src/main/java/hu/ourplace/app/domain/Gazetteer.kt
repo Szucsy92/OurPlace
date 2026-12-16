@@ -15,6 +15,7 @@ package hu.ourplace.app.domain
 /** Település a táblából. */
 data class Settlement(val name: String, val postcode: String, val at: LatLng)
 
+/** Magyar településjegyzék (GeoNames): irányítószám ↔ település, legközelebbi település. */
 class Gazetteer private constructor(
     private val byPostcode: Map<String, List<Settlement>>,
     private val byName: Map<String, Settlement>,
@@ -24,8 +25,6 @@ class Gazetteer private constructor(
     /** Az irányítószámhoz tartozó település, ha egyértelmű (egy irányítószám több kis faluhoz is tartozhat). */
     fun townFor(postcode: String): Settlement? = byPostcode[postcode]?.let { l -> l.map { baseName(it.name) }.distinct().singleOrNull()?.let { n -> l.first().copy(name = n) } }
 
-    /** Az irányítószámhoz tartozó összes település. */
-    fun townsFor(postcode: String): List<Settlement> = byPostcode[postcode].orEmpty()
 
     /** A ponthoz legközelebbi település (középpontja szerint). */
     fun nearest(p: LatLng): Settlement? = byName.values.minByOrNull { distanceMeters(it.at, p) }

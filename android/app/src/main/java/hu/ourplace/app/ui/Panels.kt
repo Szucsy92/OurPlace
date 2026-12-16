@@ -54,6 +54,7 @@ import hu.ourplace.app.OurPlaceApp
 import hu.ourplace.app.data.LocalProfile
 import hu.ourplace.app.domain.*
 
+/** A szoba színe (ismeretlennél az alapszín). */
 private fun roomColor(c: String?) = parseColor(SELECTION_COLORS[c] ?: SELECTION_COLORS.getValue(DEFAULT_ROOM_COLOR))
 
 // ───────── Profilűrlap (ProfileForm) ─────────
@@ -175,12 +176,14 @@ private val PERMS = listOf(
     PermInfo("battery", "Akkumulátor-kímélés kikapcsolása", "Hogy a telefon ne állítsa le a megosztást, amíg zsebben van.", "battery-charging"),
 )
 
+/** Engedélyek panel: állapotok és kérés gombok. */
 @Composable
 private fun PermissionsPanel(actions: PermissionActions, tick: Int, onAskAddressAgain: () -> Unit, onDone: () -> Unit) {
     val ctx = LocalContext.current; val g = (ctx.applicationContext as OurPlaceApp).graph
     val prefs by g.prefs.collectAsState()
     var requested by remember { mutableStateOf(setOf<String>()) }
     var busyAll by remember { mutableStateOf(false) }
+    /** Egy engedély állapota: granted / limited / denied / ask. */
     fun state(k: String): String = when (k) {
         "location" -> if (Perms.fine(ctx)) "granted" else if (Perms.anyLocation(ctx)) "limited" else if ("location" in requested) "denied" else "prompt"
         "backgroundLocation" -> if (Perms.background(ctx)) "granted" else if (!Perms.anyLocation(ctx)) "prompt" else if (k in requested) "denied" else "prompt"
@@ -190,6 +193,7 @@ private fun PermissionsPanel(actions: PermissionActions, tick: Int, onAskAddress
         "nearby" -> if (Perms.nearby(ctx)) "granted" else if (k in requested) "denied" else "prompt"
         else -> if ((ctx.getSystemService(Context.POWER_SERVICE) as PowerManager).isIgnoringBatteryOptimizations(ctx.packageName)) "granted" else "manual"
     }
+    /** Egy engedély kérése a rendszertől. */
     fun request(k: String) {
         requested = requested + k
         when (k) {
@@ -197,6 +201,7 @@ private fun PermissionsPanel(actions: PermissionActions, tick: Int, onAskAddress
             "camera" -> actions.requestCamera {}; "motion" -> actions.requestMotion(); "nearby" -> actions.requestNearby(); else -> Perms.openBatterySettings(ctx)
         }
     }
+    /** Kérés, vagy ha már elutasította, a rendszerbeállítások megnyitása. */
     fun askOne(k: String) { if (state(k) == "denied") Perms.openSettings(ctx) else if (state(k) == "limited") Perms.openSettings(ctx) else request(k) }
     val states = PERMS.associate { it.key to state(it.key) }
     val allGranted = states.values.all { it == "granted" || it == "manual" }
@@ -285,6 +290,7 @@ private fun JoinPanel(initial: Invitation?, actions: PermissionActions, onJoin: 
 
 // ───────── Megosztás (QR) ─────────
 private data class DlgView(val kind: DialogKind, val view: String, val exit: Boolean, val token: String?)
+/** Meghívó megosztása (link, QR-kód). */
 @Composable
 private fun SharePanel(room: SavedRoom?, onDone: () -> Unit) {
     val ctx = LocalContext.current; val g = (ctx.applicationContext as OurPlaceApp).graph
@@ -331,12 +337,14 @@ private fun SharePanel(room: SavedRoom?, onDone: () -> Unit) {
 
 // ───────── Szobák ─────────
 private data class Member(val deviceId: String, val name: String, val avatar: String?, val color: String, val custom: Boolean, val online: Boolean, val lastSeen: Long)
+/** „Utoljára láttuk” szövegesen (perc / óra / nap). */
 private fun lastSeenText(at: Long, now: Long): String {
     val min = maxOf(0L, (now - at) / 60000).toInt()
     if (min < 1) return "épp most"; if (min < 60) return "$min perce"
     val h = min / 60; if (h < 24) return "$h órája"; return "${h / 24} napja"
 }
 
+/** Szobák panel: szobák, tagok, meghívás, új szoba, csatlakozás. */
 @Composable
 private fun RoomsPanel(onShare: (String) -> Unit, onNew: () -> Unit, onJoin: () -> Unit) {
     val ctx = LocalContext.current; val g = (ctx.applicationContext as OurPlaceApp).graph
@@ -378,6 +386,7 @@ private fun RoomsPanel(onShare: (String) -> Unit, onNew: () -> Unit, onJoin: () 
     }
 }
 
+/** Egy szoba sora a tagokkal és a műveletekkel. */
 @Composable
 private fun RoomRow(room: SavedRoom, peers: Int, members: List<Member>, self: Triple<LocalProfile, String, Boolean>?, onShare: () -> Unit) {
     val ctx = LocalContext.current; val g = (ctx.applicationContext as OurPlaceApp).graph
@@ -445,6 +454,7 @@ private fun RoomRow(room: SavedRoom, peers: Int, members: List<Member>, self: Tr
     }
 }
 
+/** Egy tag sora: avatar, név, állapot, utoljára látva, színválasztó. */
 @Composable
 private fun MemberLine(name: String, avatar: String?, color: String, sub: String?, lastSeen: String?, dot: String, online: Boolean, pickerOpen: Boolean, onPalette: () -> Unit, onForget: (() -> Unit)? = null, onKick: (() -> Unit)? = null) {
     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -460,6 +470,7 @@ private fun MemberLine(name: String, avatar: String?, color: String, sub: String
     }
 }
 
+/** Színválasztó (alapszínek + egyedi). */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ColorPicker(value: String, custom: Boolean, onChange: (String?) -> Unit) {
@@ -552,11 +563,13 @@ private fun SettingsMain(selfColor: String, onRooms: () -> Unit, onNav: () -> Un
     }
 }
 
+/** Nyomvonalak panel: kinek látszódjon a nyomvonala, saját törlése. */
 @Composable
 private fun TrailsPanel(onBack: () -> Unit, onClearSelf: () -> Unit) {
     val ctx = LocalContext.current; val g = (ctx.applicationContext as OurPlaceApp).graph
     val prefs by g.prefs.collectAsState(); val net by g.peers.state.collectAsState(); val profile by g.profile.collectAsState()
     val people = buildList { if (profile != null) add(SELF to profile!!.name); net.people.values.filter { it.sharing }.forEach { add(it.deviceId to it.name) } }
+    /** Látszik-e ennek a személynek a nyomvonala. */
     fun checked(id: String) = prefs.showTrails || id in prefs.trailIds
     BackHeader("Útvonalak", onBack)
     ElasticScroll(Modifier.padding(horizontal = 16.dp), maxHeight = 520.dp) {
@@ -579,6 +592,7 @@ private val STEPS = listOf(0.5, 1.0, 2.0, 5.0)
 private val REASONS = mapOf("kevés fix" to "Még kevés a mérés, várj néhány másodpercet.", "pontatlan" to "A GPS most túl pontatlan (±15 m fölött), várj egy kicsit.",
     "mozgás" to "Mozgást érzékeltem: állj meg a ponton, és tartsd nyugodtan a telefont.", "nagy eltérés" to "Az eltérés 60 m fölött van. Ellenőrizd a kijelölt pontot.")
 
+/** Saját helyek panel: helyek, pontjaik, Wi-Fi-tanítás. */
 @Composable
 private fun PlacesPanel(onBack: () -> Unit, onPick: (Pair<String, String?>) -> Unit) {
     val ctx = LocalContext.current; val g = (ctx.applicationContext as OurPlaceApp).graph
@@ -587,8 +601,11 @@ private fun PlacesPanel(onBack: () -> Unit, onPick: (Pair<String, String?>) -> U
     var open by remember { mutableStateOf<String?>(null) }; var draft by remember { mutableStateOf<String?>(null) }; var confirm by remember { mutableStateOf<String?>(null) }; var step by remember { mutableStateOf(1.0) }
     val tick by produceState(0) { while (true) { kotlinx.coroutines.delay(1500); value += 1 } }
     val place = open?.let { id -> places.firstOrNull { it.id == id } }
+    /** A kiválasztott hely módosítása és mentése. */
     fun patchPlace(f: (Place) -> Place) { val pl = place ?: return; g.savePlaces(places.map { if (it.id == pl.id) f(it) else it }) }
+    /** A hely egy pontjának módosítása. */
     fun patchSpot(id: String, f: (Spot) -> Spot) = patchPlace { p -> p.copy(spots = p.spots.map { if (it.id == id) f(it) else it }) }
+    /** A mostani helyzet (a legutóbbi mérések mediánja). */
     fun here(): LatLng? = medianPoint(g.engine.recentFixes.map { LatLng(it.lat, it.lng) })
     if (place == null) {
         BackHeader("Saját helyek", onBack)

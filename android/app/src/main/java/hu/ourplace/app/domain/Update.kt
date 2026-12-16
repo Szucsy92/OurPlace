@@ -20,9 +20,12 @@ data class AppRelease(val versionCode: Long, val version: String, val apk: Strin
 private val REPO_RE = Regex("^[\\w.-]{1,100}/[\\w.-]{1,100}$")
 private val APK_PATH = Regex("/releases/download/[^/]+/[\\w.-]+\\.apk$")
 
+/** Érvényes „tulajdonos/repó” név-e. */
 fun validRepository(r: String?) = r != null && REPO_RE.matches(r)
+/** Újabb-e a kiadás. */
 fun needsUpdate(installed: Long, latest: Long) = latest > installed
 
+/** Megbízható APK-letöltési cím-e (GitHub). */
 fun validApkUrl(v: String?): Boolean = runCatching {
     val u = URI(v ?: return false)
     u.scheme == "https" && u.host == "github.com" && APK_PATH.containsMatchIn(u.path)
@@ -31,6 +34,7 @@ fun validApkUrl(v: String?): Boolean = runCatching {
 /** „v3.5.7-2026-12-11_0930-42” → „3.5.7”. */
 fun versionFromTag(tag: String): String? = Regex("^v?(\\d+\\.\\d+(\\.\\d+)?)").find(tag)?.groupValues?.get(1)
 
+/** Build-szám a kiadás címkéjéből. */
 fun buildFromTag(tag: String): Long? = Regex("-(\\d+)$").find(tag)?.groupValues?.get(1)?.toLongOrNull()
 
 /** A kiadásból a letölthető APK és a build száma; null, ha nincs APK vagy nem olvasható a címke. */

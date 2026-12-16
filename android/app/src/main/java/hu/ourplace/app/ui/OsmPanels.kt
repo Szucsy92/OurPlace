@@ -76,6 +76,7 @@ fun OsmAddPanel(onBack: () -> Unit) {
     var busy by remember { mutableStateOf(false) }; var dup by remember { mutableStateOf<String?>(null) }; var err by remember { mutableStateOf<String?>(null) }
     val point = base?.let { offsetMeters(it, north, east) }
 
+    /** A hely beküldése az OSM-re (force: a közeli hasonló ellenére is). */
     fun send(force: Boolean) {
         val p = point ?: return
         busy = true; err = null
@@ -149,6 +150,7 @@ fun OsmAddPanel(onBack: () -> Unit) {
     }
 }
 
+/** Méter szövegesen. */
 private fun fmtM(m: Double) = "${Math.abs(m).toInt()} m"
 
 /** Eltolás gombok: fel = észak, le = dél, balra = nyugat, jobbra = kelet. */

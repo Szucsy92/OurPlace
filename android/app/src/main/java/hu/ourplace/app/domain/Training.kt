@@ -40,6 +40,7 @@ data class TrainedRoute(
 
 /** Átmenő pont a tervezőnek (a menetirány a megfelelő pályára illesztéshez), és a csoport helye a megállók között. */
 class ViaPoint(val at: LatLng, val heading: Double?)
+/** Átmenő pontok egy csoportja (melyik megálló előtt). */
 class ViaGroup(val before: Int, val pts: List<ViaPoint>)
 
 /** Mennyi az egyező szakasz (hol kezdődik az új terven, melyik betanítás). */
@@ -55,6 +56,7 @@ fun trainedToJson(list: List<TrainedRoute>): String = JSONArray(list.map { t ->
         .put("pf", t.plannedFrom).put("pe", t.plannedTo)
 }).toString()
 
+/** Betanított útvonalak importja. */
 fun trainedFromJson(text: String): List<TrainedRoute> {
     val a = JSONArray(text); val out = ArrayList<TrainedRoute>()
     for (i in 0 until a.length()) runCatching {
@@ -69,6 +71,7 @@ fun trainedFromJson(text: String): List<TrainedRoute> {
 // ───────── Mérések, mintavétel ─────────
 fun pathLengthM(p: List<LatLng>): Double { var s = 0.0; for (i in 1 until p.size) s += distanceMeters(p[i - 1], p[i]); return s }
 
+/** A vonal iránya az i-edik pontnál. */
 private fun headingAt(p: List<LatLng>, i: Int): Double? {
     if (p.size < 2) return null
     val from = p[i.coerceIn(0, p.size - 1)]
@@ -146,7 +149,9 @@ private fun pts(p: List<LatLng>): String {
     p.forEachIndexed { i, q -> if (i > 0) sb.append(','); sb.append(String.format(Locale.US, "[%.6f,%.6f]", q.lat, q.lng)) }
     return sb.append(']').toString()
 }
+/** ISO-időbélyeg. */
 private fun iso(t: Long): String = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssZ", Locale.US).format(java.util.Date(t))
+/** Export-fejléc mezői. */
 private fun head(t: TrainedRoute) = "\"azonosito\":${JSONObject.quote(t.id)},\"letrehozva\":\"${iso(t.createdAt)}\",\"jarmu\":${JSONObject.quote(t.vehicle)}," +
     "\"uticel\":{\"nev\":${JSONObject.quote(t.destName)},\"lat\":${String.format(Locale.US, "%.6f", t.dest.lat)},\"lng\":${String.format(Locale.US, "%.6f", t.dest.lng)}}"
 

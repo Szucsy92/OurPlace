@@ -34,13 +34,18 @@ internal class RMark {
     var ex by mutableFloatStateOf(HIDDEN); var ey by mutableFloatStateOf(HIDDEN)
 }
 
+/** A rögzítés műveletei (leállítás, mentés, eldobás, elrejtés). */
 class RecActions(val stop: (String) -> Unit, val save: (String) -> Unit, val discard: (String) -> Unit, val hide: (String) -> Unit)
+/** Rögzítés kijelölése a térképen (az n növelése újra kijelöl). */
 class SelectReq(val id: String, val n: Int)
+/** A térkép igazítása egy rögzítés teljes nyomvonalára. */
 class FitReq(val id: String, val n: Int)
 
 private val timeFmt by lazy { SimpleDateFormat("HH:mm", Locale.getDefault()) }
 private val dateTimeFmt by lazy { SimpleDateFormat("yyyy.MM.dd. HH:mm", Locale("hu")) }
+/** Időpont óra:perc formában. */
 fun formatClock(t: Long): String = timeFmt.format(Date(t))
+/** Dátum és időpont. */
 fun formatDateTime(t: Long): String = dateTimeFmt.format(Date(t))
 
 /** Start- és „most / vége” buborék az útvonal két végén. Koppintásra az útvonal adatai nyílnak. */
@@ -56,6 +61,7 @@ internal fun RecPins(r: Recording, mk: RMark, onPin: (TrackPoint) -> Unit) {
     }
 }
 
+/** Rögzítés kezdő- / végpontjának buboréka a térképen. */
 @Composable
 private fun PinBubble(icon: String, label: String, r: Recording, color: Color, x: () -> Float, y: () -> Float, onClick: () -> Unit) {
     Box(Modifier.size(width = 168.dp, height = 46.dp).graphicsLayer {
@@ -75,6 +81,7 @@ private fun PinBubble(icon: String, label: String, r: Recording, color: Color, x
     }
 }
 
+/** Egy statisztika sor (címke + érték). */
 @Composable
 private fun Stat(label: String, value: String) =
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
