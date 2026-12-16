@@ -141,10 +141,13 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
     val recordingIds = remember(allRecs) { allRecs.filter { it.active }.map { it.personId }.toSet() }
     var menuFor by remember { mutableStateOf<String?>(null) }
     val trustedSet by g.trusted.collectAsState()
+    /** Akiknél az automatikus újrakérés leáll (nem csillagozott már / nincs engedélye): csak kézi koppintás kéri újra. */
+    val pullStop = remember { mutableSetOf<String>() }
     // A kérésünkre jött válasz: mi történt a társ telefonján
     LaunchedEffect(Unit) {
         g.peers.askReplies.collect { (dev, st) ->
             val n = g.peers.state.value.people[dev]?.name ?: "Ő"
+            if (st == "ask" || st == "noperm" || st == "nobg") pullStop.add(dev)
             when (st) {
                 "ask" -> g.toast("info", "$n nem csillagozott téged: értesítést kapott a kérésről, ő dönt.")
                 "noperm" -> g.toast("info", "$n telefonján nincs helyengedély, ezért nem tudja elküldeni a helyzetét.")
@@ -264,11 +267,19 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
     }
     // Visszatérés (feloldott zárképernyő / háttérből elővett app): ha még mindig őt követjük, és korábban sikerült lekérni,
     // a lekérés magától újra kimegy, és amint megjön a helyzete, a térkép rá áll (nem kell le- és visszakapcsolni a követést)
-    LaunchedEffect(resumeTick) {
-        if (resumeTick == 0) return@LaunchedEffect
+    // Szabály: amíg egy csillagozott (minket csillagozó) társ ki van jelölve (követjük), és nyitva, bekapcsolt képernyővel nézzük,
+    // a lekérés él – ha bármiért leállt (háttér, zárolás, elveszett kapcsolat, a válasz később érkezett), magától újra kimegy
+    // (15 mp-enként, amíg meg nem jön a helyzete). Kézi koppintás nem kell. Leáll, ha már nem követjük, vagy ő nem engedi.
+    val followId = follow?.id?.takeIf { it != SELF }
+    val followP = followId?.let { net.people[it] }
+    val needPull = followId != null && followP?.sharing != true && (followId in net.trustedBy || followId in pulledOk) && followId !in pullStop
+    LaunchedEffect(followId, needPull, resumeTick) {
+        if (!needPull || followId == null) return@LaunchedEffect
         kotlinx.coroutines.delay(800)                       // a „nézem” állapot előbb álljon be (bekapcsolt képernyő)
-        val f = follow ?: return@LaunchedEffect
-        if (f.id != SELF && f.id in pulledOk && net.people[f.id]?.sharing != true) { askFollow = f.id; g.peers.requestShare(f.id) }
+        while (true) {
+            if (g.engine.isVisible && followId !in pullStop) { askFollow = followId; g.peers.requestShare(followId) }
+            kotlinx.coroutines.delay(15_000)
+        }
     }
     // A követett társ helyzete (újra) megjött – pl. lekérés után: a kamera azonnal rá áll
     val followedHasPos = follow?.let { it.id != SELF && hasPosition(it.id) } == true
@@ -328,7 +339,7 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
     val sharingStatus = if (!self.sharing) "off" else if (self.error != null) "lost" else if (!selfFresh) "search" else "live"
     fun askToShare(dev: String) {
         val p = net.people[dev]
-        askFollow = dev
+        askFollow = dev; pullStop.remove(dev)
         // Alvó telefon is megkapja: a kérés 1 percig a jelentkezésünkben utazik, és felébreszti
         val name = p?.name ?: "Ő"
         // Aki csillagozott minket: nem kérünk engedélyt, egyszerűen lekérjük (a válasza alapján pontosítunk)
