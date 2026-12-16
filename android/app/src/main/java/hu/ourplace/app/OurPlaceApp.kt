@@ -140,6 +140,12 @@ class AppGraph(val app: Application) {
     val meeting = MutableStateFlow(false)
     fun setMeeting(on: Boolean) { meeting.value = on; peers.setMeeting(on) }
 
+    /**
+     * Készenlét: a megosztás ki van kapcsolva, de van csillagozott társ – a szobákban maradunk (GPS nélkül, a CPU alszik), hogy
+     * lekérhessenek. Az indító (init) blokk előtt kell állnia: ott már használjuk.
+     */
+    val standby: StateFlow<Boolean> = combine(engine.state.map { it.sharing }, trusted) { s, t -> !s && t.isNotEmpty() }.stateIn(scope, SharingStarted.Eagerly, false)
+
     // ───────── Indítás ─────────
     init {
         peers.sync(rooms.value, deviceId, profile.value)
@@ -207,8 +213,6 @@ class AppGraph(val app: Application) {
     fun cycleTheme() = updatePrefs { it.copy(colorTheme = hu.ourplace.app.ui.ThemeId.of(it.colorTheme).next().key) }
     // ───────── Lekérhetőség (csillagozott társak) ─────────
     fun setTrusted(dev: String, on: Boolean) { trusted.value = if (on) trusted.value + dev else trusted.value - dev; store.saveTrusted(trusted.value) }
-    /** Készenlét: a megosztás ki van kapcsolva, de van csillagozott társ – a szobákban maradunk (GPS nélkül, a CPU alszik), hogy lekérhessenek. */
-    val standby: StateFlow<Boolean> by lazy { combine(engine.state.map { it.sharing }, trusted) { s, t -> !s && t.isNotEmpty() }.stateIn(scope, SharingStarted.Eagerly, false) }
     /** Az állandó értesítés szövege megosztás nélkül: ki látja épp (lekérés), vagy hogy lekérhető vagy. */
     fun idleText(): String? {
         val by = engine.state.value.pulledBy
