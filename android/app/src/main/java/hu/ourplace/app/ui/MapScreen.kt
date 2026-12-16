@@ -141,6 +141,17 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
     val recordingIds = remember(allRecs) { allRecs.filter { it.active }.map { it.personId }.toSet() }
     var menuFor by remember { mutableStateOf<String?>(null) }
     val trustedSet by g.trusted.collectAsState()
+    // A kérésünkre jött válasz: mi történt a társ telefonján
+    LaunchedEffect(Unit) {
+        g.peers.askReplies.collect { (dev, st) ->
+            val n = g.peers.state.value.people[dev]?.name ?: "Ő"
+            when (st) {
+                "ask" -> g.toast("info", "$n nem csillagozott téged: értesítést kapott a kérésről, ő dönt.")
+                "noperm" -> g.toast("info", "$n telefonján nincs helyengedély, ezért nem tudja elküldeni a helyzetét.")
+                "nobg" -> g.toast("info", "$n telefonján a helyengedély nem „Mindig”: lezárt képernyőnél nem tudja elküldeni a helyzetét.")
+            }
+        }
+    }
     // Helyzetkérés után: amint megjön a helyzete, a térkép rá áll (követés), így a lekérés addig tart, amíg nézzük
     var askFollow by remember { mutableStateOf<String?>(null) }
     var selectReq by remember { mutableStateOf<SelectReq?>(null) }
@@ -319,7 +330,9 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
         val p = net.people[dev]
         askFollow = dev
         // Alvó telefon is megkapja: a kérés 1 percig a jelentkezésünkben utazik, és felébreszti
-        if (g.peers.requestShare(dev)) g.toast("success", "Kérés elküldve ${p?.name ?: "neki"}. Ha engedélyezte a lekérést, pár másodperc múlva látod.")
+        val name = p?.name ?: "Ő"
+        // Aki csillagozott minket: nem kérünk engedélyt, egyszerűen lekérjük (a válasza alapján pontosítunk)
+        if (g.peers.requestShare(dev)) g.toast("success", if (dev in net.trustedBy) "$name helyzetének lekérése…" else "Kérés elküldve. $name még nem csillagozott téged, ezért ő dönt róla.")
         else g.toast("info", "Nem vagy egy szobában sem, ezért nem tudod megkérni.")
     }
     fun toggleFollow(id: String) {
@@ -513,7 +526,7 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
                 recording = SELF in recordingIds, onLongPress = { menuFor = SELF }) { toggleFollow(SELF) } }
             items(remote, key = { it.deviceId }) { p ->
                 PersonCapsule(p.name, p.avatar, p.name, p.color, follow?.id == p.deviceId,
-                    if (!p.online) "warn" else if (!p.sharing) "off" else if (p.at != null && clock - p.at < 15000) "on" else "wait", personStatus(p, clock), recording = p.deviceId in recordingIds, onLongPress = { menuFor = p.deviceId }) { toggleFollow(p.deviceId) }
+                    if (!p.online) "warn" else if (!p.sharing) "off" else if (p.at != null && clock - p.at < 15000) "on" else "wait", if (!p.sharing && p.online && p.deviceId in net.trustedBy) "lekérhető – koppints" else personStatus(p, clock), recording = p.deviceId in recordingIds, onLongPress = { menuFor = p.deviceId }) { toggleFollow(p.deviceId) }
             }
             if (remote.isEmpty()) item { PersonCapsule("Meghívó", null, "+", "", false, "none", "Szoba", invite = true) { dialog = DialogKind.ROOMS } }
         }

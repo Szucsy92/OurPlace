@@ -169,6 +169,9 @@ class Store(context: Context) {
     /** Csillagozott társak (eszközazonosítók): kikapcsolt megosztás mellett is lekérhetik a helyzetünket, amíg néznek. */
     fun loadTrusted(): Set<String> = runCatching { JSONArray(get("trusted") ?: "[]").let { a -> (0 until a.length()).map { a.getString(it) }.toSet() } }.getOrDefault(emptySet())
     fun saveTrusted(t: Set<String>) = put("trusted", JSONArray(t.toList()).toString())
+    /** Akik minket csillagoztak (tőlük jött jelzés). */
+    fun loadTrustedBy(): Set<String> = runCatching { JSONArray(get("trustedBy") ?: "[]").let { a -> (0 until a.length()).map { a.getString(it) }.toSet() } }.getOrDefault(emptySet())
+    fun saveTrustedBy(t: Set<String>) = put("trustedBy", JSONArray(t.toList()).toString())
 
     // ───────── Aláírt gazdai műveletek ─────────
     fun loadControls(): List<RoomControl> = runCatching {

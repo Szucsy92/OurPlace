@@ -148,6 +148,8 @@ class AppGraph(val app: Application) {
 
     // ───────── Indítás ─────────
     init {
+        peers.askResponder = { dev -> onAsk(dev) }
+        peers.setTrustOut(trusted.value)
         peers.sync(rooms.value, deviceId, profile.value)
         engine.setPlaces(places.value)
         scope.launch { engine.state.map { it.sharing }.distinctUntilChanged().collect { on -> if (!on && meeting.value) setMeeting(false) } }
@@ -212,20 +214,26 @@ class AppGraph(val app: Application) {
     /** Színtéma (rejtett: dupla koppintás a fejlécben lévő márkanévre). Az indítóikon a MainActivity.onStop-ban követi. */
     fun cycleTheme() = updatePrefs { it.copy(colorTheme = hu.ourplace.app.ui.ThemeId.of(it.colorTheme).next().key) }
     // ───────── Lekérhetőség (csillagozott társak) ─────────
-    fun setTrusted(dev: String, on: Boolean) { trusted.value = if (on) trusted.value + dev else trusted.value - dev; store.saveTrusted(trusted.value) }
+    fun setTrusted(dev: String, on: Boolean) { trusted.value = if (on) trusted.value + dev else trusted.value - dev; store.saveTrusted(trusted.value); peers.setTrustOut(trusted.value) }
     /** Az állandó értesítés szövege megosztás nélkül: ki látja épp (lekérés), vagy hogy lekérhető vagy. */
     fun idleText(): String? {
         val by = engine.state.value.pulledBy
         if (by.isNotEmpty()) return by.joinToString(", ") { peers.state.value.people[it]?.name ?: "Valaki" } + " épp látja a helyzetedet"
         return if (standby.value) "Lekérhető vagy: a csillagozott társaid megnézhetik, hol vagy" else null
     }
-    private fun onAsk(dev: String) {
-        // Csillagozott társ: kérdés nélkül, amíg nézi (csak ő látja); különben a szokásos kérés
-        if (!engine.state.value.sharing && dev in trusted.value) {
-            engine.setPermissionGranted(hu.ourplace.app.ui.Perms.anyLocation(app))
-            if (engine.pullStart(dev)) { notifyPulled(dev); return }
+    /** Helyzetkérés érkezett: csillagozott társnak kérdés nélkül indul (amíg nézi, csak ő látja); különben a szokásos kérés. */
+    private fun onAsk(dev: String): String {
+        if (engine.state.value.sharing) return "sharing"
+        if (dev in trusted.value) {
+            val perm = hu.ourplace.app.ui.Perms.anyLocation(app)
+            engine.setPermissionGranted(perm)
+            if (!perm) return "noperm"
+            // Háttérből (zárt képernyő, készenlét) a „Mindig” engedély nélkül a GPS nem indulhat
+            if (!engine.isVisible && !hu.ourplace.app.ui.Perms.background(app)) return "nobg"
+            if (engine.pullStart(dev)) { notifyPulled(dev); return "pull" }
         }
         shareRequests.tryEmit(dev); notifyShareAsk(dev)
+        return "ask"
     }
     private fun notifyPulled(dev: String) {
         val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager

@@ -45,6 +45,8 @@ data class PeerState(
     val people: Map<String, RemotePerson> = emptyMap(), val roomPeers: Map<String, Int> = emptyMap(),
     val roomMembers: Map<String, List<String>> = emptyMap(), val roster: Rosters = emptyMap(),
     val avatars: Avatars = emptyMap(), val connectIssues: Int = 0,
+    /** Akik csillagoztak minket (lekérhetjük a helyzetüket engedélykérés nélkül). */
+    val trustedBy: Set<String> = emptySet(),
 )
 
 // ───────── PeerManager ─────────
@@ -58,7 +60,7 @@ class PeerManager(
     private val onShareRequest: (deviceId: String) -> Unit,
 ) {
     private val main = Handler(Looper.getMainLooper())
-    private val _state = MutableStateFlow(PeerState(roster = store.loadRosters(), avatars = store.loadAvatars()))
+    private val _state = MutableStateFlow(PeerState(roster = store.loadRosters(), avatars = store.loadAvatars(), trustedBy = store.loadTrustedBy()))
     val state: StateFlow<PeerState> = _state.asStateFlow()
 
     private class Joined(val room: PeerRoom, val joinedAt: Long = System.currentTimeMillis()) { val peers = mutableSetOf<String>() }
@@ -315,6 +317,7 @@ class PeerManager(
             // amíg a friss GPS-pont meg nem érkezik (1–3 mp)
             else lastLoc?.takeIf { now - it.t <= STALE_INTRO_MS }?.let { j.room.send("loc", it.toJson(), listOf(peerId)) }
         }
+        if (dev != null && dev in trustOut) j.room.send("trust", true, listOf(peerId))
         if (dev != null && pendingAsks.remove(dev) != null) { j.room.send("ask", true, listOf(peerId)); transport.setAsks(pendingAsks.keys.toSet()) }
         if (dev != null && !allowed(dev)) { if (wantsWatch(peerId)) j.room.send("watch", true, listOf(peerId)); return }
         if (meetingOn) j.room.send("meet", true, listOf(peerId))
@@ -386,7 +389,22 @@ class PeerManager(
             }
             "ask" -> {
                 if (peerId !in j.peers || !parseShareRequest(data)) return
-                peerDevice[peerId]?.let(onShareRequest)
+                val dev = peerDevice[peerId] ?: return
+                // A válasz (mi történt) visszamegy a kérőnek: elindult / engedélyt kértünk / már megosztjuk / nincs engedély
+                val st = askResponder?.invoke(dev) ?: run { onShareRequest(dev); "ask" }
+                j.room.send("askr", st, listOf(peerId))
+            }
+            "askr" -> {
+                val dev = peerDevice[peerId] ?: return
+                (data as? String)?.let { askReplies.tryEmit(dev to it) }
+            }
+            "trust" -> {
+                // A társ csillagozott (vagy visszavonta): innen tudjuk, hogy engedélykérés nélkül lekérhetjük
+                val dev = peerDevice[peerId] ?: return
+                val on = data == true
+                val cur = _state.value.trustedBy
+                val next = if (on) cur + dev else cur - dev
+                if (next != cur) { _state.update { it.copy(trustedBy = next) }; store.saveTrustedBy(next) }
             }
             "nav" -> {
                 if (peerId !in j.peers) return
@@ -548,6 +566,18 @@ class PeerManager(
         return sent || joined.isNotEmpty()
     }
     private val pendingAsks = HashMap<String, Long>()
+    // ───────── Csillagok és kérésválaszok ─────────
+    /** A kérés fogadója: visszaadja, mi történt ("pull" | "ask" | "sharing" | "noperm" | "nobg"). */
+    var askResponder: ((String) -> String)? = null
+    /** Válasz a kérésünkre: (eszköz, állapot). */
+    val askReplies = MutableSharedFlow<Pair<String, String>>(extraBufferCapacity = 8)
+    /** Akiket mi csillagoztunk: nekik jelezzük (csatlakozáskor és változáskor). */
+    private var trustOut: Set<String> = emptySet()
+    fun setTrustOut(devs: Set<String>) {
+        val changed = (devs - trustOut) + (trustOut - devs)
+        trustOut = devs
+        for ((token, j) in joined) for (pid in j.peers) { val d = peerDevice[pid] ?: continue; if (d in changed && !isKicked(token, d)) j.room.send("trust", d in devs, listOf(pid)) }
+    }
     // ───────── Elindulás-jelzés ─────────
     /** Társ elindult: (eszköz, név, mikor) – az app értesítést ad róla. */
     val departures = MutableSharedFlow<Triple<String, String, Long>>(extraBufferCapacity = 8)
