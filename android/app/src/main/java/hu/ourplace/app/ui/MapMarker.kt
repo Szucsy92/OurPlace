@@ -4,7 +4,7 @@
 // Egy személy jelölője: profilkép vagy monogram, haladási irány, mögötte „folyékony” buborék.
 //
 // Részei:
-//   • Folyékony buborék – LiquidBlob: körben kilógó, fodrozódó perem; ~2,7 mp-enként kiváló, kiúszó és összemenő
+//   • Folyékony buborék – LiquidBlob: körben vékonyan kilógó, fodrozódó perem; ~2,7 mp-enként kiváló, kiúszó és összemenő
 //     csepp (a keret színével); dropScript: a cseppek jelölőnként eltérő forgatókönyve; gooRadius: a csepp rajzolt
 //     mérete az elmosás + küszöb után is látható legyen
 //   • Jelölő – MapMarker: kör alakú profilkép, keret, irányjelző nyíl
@@ -55,8 +55,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 /** A buborék időtengelye: ennyi másodpercenként kezdődik elölről (a cseppek forgatókönyve is erre szól). */
 private const val BLOB_CYCLE_S = 600f
 
-/** A buborék alapsugara (dp): a 24 dp sugarú jelölő mögül körben ~5–7 dp-s, hullámzó perem látszik ki. */
-private const val BLOB_R0_DP = 29.5f
+/** A buborék alapsugara (dp): a 24 dp sugarú jelölő mögül körben ~2–4,5 dp-s (átlag ~3,5 dp), hullámzó perem látszik ki. */
+private const val BLOB_R0_DP = 26.8f
 
 /** Az elmosás sugara (dp) a metaball-hatáshoz (Android 12+). */
 private const val BLOB_BLUR_DP = 4f
@@ -130,7 +130,7 @@ private fun gooRadius(v: Float, sigma: Float): Float {
 /**
  * Folyékony buborék a jelölő mögött, a jelölő keretének színével (nem halványabb nála).
  *  • Fodrozódás: a jelölő mögül körben kilógó perem folyamatosan hullámzik (három, eltérő sebességgel körbefutó hullám,
- *    együtt legfeljebb ~±1,7 dp) – jól látszik, de nem leng ki nagyot.
+ *    együtt legfeljebb ~±1,1 dp) – vékony, de látható fodrozódás, nem leng ki nagyot.
  *  • Csepegés: átlag ~2,7 mp-enként egy csepp. Előbb a perem kidudorodik arra, a csepp kitüremkedik, nyakat húz és
  *    leválik; ekkor a perem visszacsapódik, és a leválás helyéről két apró fodor fut szét a peremen. A csepp 6–11 dp-re
  *    kiúszik, megáll, és simán összemegy, eltűnik – nem kering, nem tér vissza. Minden harmadik mellől egy apró
@@ -168,7 +168,7 @@ private fun LiquidBlob(color: androidx.compose.ui.graphics.Color, seed: Int, mod
         val n = 96
         for (i in 0 until n) {
             val a = i * (2 * Math.PI / n)
-            var k = 1 + .030 * Math.sin(3 * a + W3 * tm + phase) + .021 * Math.sin(5 * a - W5 * tm + 1.7 + phase) + .008 * Math.sin(8 * a + W8 * tm + .4 + phase)
+            var k = 1 + .021 * Math.sin(3 * a + W3 * tm + phase) + .014 * Math.sin(5 * a - W5 * tm + 1.7 + phase) + .0065 * Math.sin(8 * a + W8 * tm + .4 + phase)
             for (d in active) {
                 val p = (time - d.start) / d.dur.toDouble()
                 val da = angDiff(a, d.ang.toDouble())
