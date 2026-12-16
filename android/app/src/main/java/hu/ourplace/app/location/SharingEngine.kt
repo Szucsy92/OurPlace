@@ -203,7 +203,8 @@ class SharingEngine(
     // ───────── Energia-mód (pontos / takarékos) ─────────
     /** Az utolsó fix szerint tartósan áll-e (a GPS szüneteltetéséhez és a ritkításhoz). */
     private var lastCalm = false
-    private fun powerContext() = PowerContext(visible, _state.value.live, peers().watched.value, lastCalm, navigating)
+    /** A „néznek” csak akkor számít, ha megy is valakihez a helyzetünk: kikapcsolt megosztásnál a nézés nem ébreszt (nincs mit küldeni). */
+    private fun powerContext() = PowerContext(visible, _state.value.live, peers().watched.value && _state.value.live, lastCalm, navigating)
     /** Érzékelők, környezetfelmérés és a szívverés igazítása a módhoz. */
     private fun applyPowerMode() {
         val c = powerContext(); val p = precise(c)
@@ -263,7 +264,7 @@ class SharingEngine(
     fun setSharing(on: Boolean) {
         if (_state.value.sharing == on) return
         // Bekapcsolt megosztás: mindenki kapja (a lekérés feloldódik benne)
-        if (on && _state.value.pulledBy.isNotEmpty()) { _state.update { it.copy(pulledBy = emptySet()) }; pullSeen.clear() }
+        if (on && _state.value.pulledBy.isNotEmpty()) { _state.update { it.copy(pulledBy = emptySet()) }; pullSeen.clear(); pullWatched.clear() }
         peers().audience = null
         _state.update { it.copy(sharing = on, sharingSince = if (on) System.currentTimeMillis() else null) }
         store.savePrefs(store.loadPrefs().copy(sharing = on))
@@ -279,10 +280,13 @@ class SharingEngine(
 
     // ───────── Lekérés: csillagozott társ kéri a helyzetünket, a megosztás ki van kapcsolva ─────────
     private val pullSeen = HashMap<String, Long>()
+    /** Akik a lekérés óta már néztek is: ha ők abbahagyják (háttér / kikapcsolt képernyő), azonnal vége. */
+    private val pullWatched = HashSet<String>()
     private var pullJob: kotlinx.coroutines.Job? = null
     /**
-     * A csillagozott társ lekérte a helyzetünket: amíg nézi, neki (csak neki) pontosan megy; ha már nem nézi (45 mp türelem),
-     * vége, és ő „megosztás leállt” jelzést kap. Bekapcsolt megosztásnál nincs teendő.
+     * A csillagozott társ lekérte a helyzetünket: csak addig megy (neki, csak neki, pontosan), amíg nyitott appal, bekapcsolt
+     * képernyővel nézi. Ha háttérbe teszi, lezárja vagy elnavigál a térképen, azonnal vége (ő „megosztás leállt” jelzést kap);
+     * ha 15 mp alatt el sem kezdi nézni, szintén. Bekapcsolt megosztásnál nincs teendő.
      */
     fun pullStart(dev: String): Boolean {
         val s = _state.value
@@ -294,21 +298,22 @@ class SharingEngine(
         lastSent = 0
         evaluate()
         if (pullJob?.isActive != true) pullJob = scope.launch {
-            while (_state.value.pulledBy.isNotEmpty()) {
-                kotlinx.coroutines.delay(5000)
-                val now = System.currentTimeMillis()
-                for (d in _state.value.pulledBy) {
-                    if (peers().isWatchedBy(d)) pullSeen[d] = now
-                    if (now - (pullSeen[d] ?: 0L) > PULL_GRACE_MS) pullEnd(d)
-                }
-            }
+            while (_state.value.pulledBy.isNotEmpty()) { kotlinx.coroutines.delay(2000); checkPulls() }
         }
         return true
+    }
+    /** Lekérések ellenőrzése: nézi → marad; nézte, de már nem → azonnal vége; még el sem kezdte 15 mp alatt → vége. */
+    private fun checkPulls() {
+        val now = System.currentTimeMillis()
+        for (d in _state.value.pulledBy) {
+            if (peers().isWatchedBy(d)) { pullWatched.add(d); continue }
+            if (d in pullWatched || now - (pullSeen[d] ?: 0L) > PULL_START_MS) pullEnd(d)
+        }
     }
     private fun pullEnd(dev: String) {
         if (dev !in _state.value.pulledBy) return
         _state.update { it.copy(pulledBy = it.pulledBy - dev) }
-        pullSeen.remove(dev)
+        pullSeen.remove(dev); pullWatched.remove(dev)
         peers().endAudience(dev)
         if (_state.value.pulledBy.isEmpty() && !_state.value.sharing) peers().audience = null
         evaluate()
@@ -327,7 +332,13 @@ class SharingEngine(
         // A „nézem”-jelzés változása (valaki megnyitotta / bezárta az appot): pontos ↔ takarékos mód.
         // Nem azonnali indítás: a gráf felépítése közben a peers() még nem hívható.
         // Valaki most kezdett nézni: azonnal megy egy pont (ne a következő küldési időre várjon)
-        scope.launch(Dispatchers.Main) { var was = false; peers().watched.collect { w -> if (w && !was) lastSent = 0; was = w; evaluate() } }
+        scope.launch(Dispatchers.Main) { var was = false; peers().watched.collect { w ->
+            if (w && !was) lastSent = 0
+            was = w
+            // A lekérő abbahagyta a nézést (háttérbe tette / lezárta): a lekérés azonnal leáll, nem vár a következő ellenőrzésig
+            if (!w && _state.value.pulledBy.isNotEmpty()) checkPulls()
+            evaluate()
+        } }
     }
 
     // ───────── Követés indítása / leállítása ─────────

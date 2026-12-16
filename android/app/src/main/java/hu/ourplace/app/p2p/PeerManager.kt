@@ -102,6 +102,8 @@ class PeerManager(
         if (watchingOut == on) return
         watchingOut = on
         transport.setLooking(on)
+        // Háttérbe tett app / kikapcsolt képernyő: a függő helyzetkérések is megszűnnek (csak nyitott appal lehet lekérni)
+        if (!on && (pendingAsks.isNotEmpty() || askedAt.isNotEmpty())) { pendingAsks.clear(); askedAt.clear(); transport.setAsks(emptySet()) }
         sendWatch()
     }
     /** Kiket nézünk valójában (a térképen látszanak / követjük / nyitva a buborékuk); null: mindenkit (nincs térkép). */

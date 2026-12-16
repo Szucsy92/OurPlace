@@ -68,7 +68,7 @@ class WebRtcTransport(
     }
     /** Jelentkezés: néz-e most (w), és ha nem mindenkit, kiket (f) – a mélyalvó társ ebből dönti el, felébredjen-e. */
     private fun hi(selfId: String): JSONObject = JSONObject().put("t", "hi").put("from", selfId).put("w", looking)
-        .apply { if (looking) focus?.let { put("f", JSONArray(it.toList())) }; asks.takeIf { it.isNotEmpty() }?.let { put("a", JSONArray(it.toList())) } }
+        .apply { if (looking) focus?.let { put("f", JSONArray(it.toList())) }; if (looking) asks.takeIf { it.isNotEmpty() }?.let { put("a", JSONArray(it.toList())) } }
     override fun setRelaxed(on: Boolean) {
         if (relaxed == on) return
         relaxed = on
