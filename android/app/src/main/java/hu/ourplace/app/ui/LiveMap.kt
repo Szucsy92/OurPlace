@@ -440,7 +440,7 @@ fun LiveMap(
     val peopleNow by rememberUpdatedState(people); val followNow by rememberUpdatedState(follow); val orientNow by rememberUpdatedState(orientation)
     // Kiket nézünk valójában: aki a képen (vagy a széle közelében) van, akit követünk, vagy akinek a buboréka nyitva.
     // Csak ők kapnak „nézem” jelzést (pontos mód náluk); a képen kívüliek takarékosak maradnak. Másodpercenként frissül.
-    val selectedNow by rememberUpdatedState(selected)
+    val selForFocus by rememberUpdatedState(selected)
     DisposableEffect(Unit) { onDispose { appGraph.peers.setFocus(null) } }
     LaunchedEffect(map) {
         val m = map ?: return@LaunchedEffect
@@ -452,7 +452,7 @@ fun LiveMap(
                 val set = peopleNow.filter { p ->
                     if (p.isSelf) return@filter false
                     val l = p.points.lastOrNull() ?: return@filter false
-                    p.id == followNow?.id || p.id == selectedNow ||
+                    p.id == followNow?.id || p.id == selForFocus ||
                         (l.lat in (b.latitudeSouth - pLat)..(b.latitudeNorth + pLat) && l.lng in (b.longitudeWest - pLng)..(b.longitudeEast + pLng))
                 }.map { it.id }.toSet()
                 if (set != last) { last = set; appGraph.peers.setFocus(set) }
