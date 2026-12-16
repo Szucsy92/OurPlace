@@ -50,9 +50,25 @@ class WebRtcTransport(
     @Volatile private var focus: Set<String>? = null
     override fun setLooking(on: Boolean) { looking = on }
     override fun setFocus(devices: Set<String>?) { focus = devices }
+    @Volatile private var selfDevice: String? = null
+    @Volatile private var asks: Set<String> = emptySet()
+    override fun setSelf(device: String?) { selfDevice = device }
+    override fun setAsks(devices: Set<String>) {
+        val fresh = devices - asks
+        asks = devices
+        if (fresh.isNotEmpty()) main.post { rooms.forEach { it.announceNow(false) } }    // a kérés azonnal kimegy
+    }
+    /** A „hi” engem néz (vagy mindenkit) / tőlem kér helyzetet: azonnal válaszolni kell, nem várva a közvetlen kapcsolatra. */
+    private fun wantsMe(s: JSONObject): Boolean {
+        val me = selfDevice ?: return false
+        fun has(key: String) = s.optJSONArray(key)?.let { a -> (0 until a.length()).any { a.optString(it) == me } } == true
+        if (has("a")) return true
+        if (!s.optBoolean("w", false)) return false
+        return !s.has("f") || has("f")
+    }
     /** Jelentkezés: néz-e most (w), és ha nem mindenkit, kiket (f) – a mélyalvó társ ebből dönti el, felébredjen-e. */
     private fun hi(selfId: String): JSONObject = JSONObject().put("t", "hi").put("from", selfId).put("w", looking)
-        .apply { if (looking) focus?.let { put("f", JSONArray(it.toList())) } }
+        .apply { if (looking) focus?.let { put("f", JSONArray(it.toList())) }; asks.takeIf { it.isNotEmpty() }?.let { put("a", JSONArray(it.toList())) } }
     override fun setRelaxed(on: Boolean) {
         if (relaxed == on) return
         relaxed = on
@@ -274,7 +290,12 @@ class WebRtcTransport(
             val to = s.optString("to", "")
             if (to.isNotEmpty() && to != selfId) return
             when (s.optString("t")) {
-                "hi" -> if (!links.containsKey(from)) {
+                "hi" -> { if (!linked(from)) {
+                    // Gyors ébredés: aki minket néz vagy tőlünk kér, azonnal a reléken kap választ (bemutatkozás + utolsó helyzet),
+                    // a közvetlen kapcsolat közben épül; ha az kész, észrevétlenül átvált rá
+                    if (wantsMe(s) && relayPeers.add(from)) { unlinkedSince[from] = now - RELAY_AFTER_MS; listener.onPeerJoin(from) }
+                }
+                if (!links.containsKey(from)) {
                     if (selfId < from) {
                         // Ha a közvetlen kapcsolat már nem sikerült, ritkábban próbáljuk újra (a tartalék út közben megy)
                         val wait = if (from in relayPeers) RELAY_RETRY_P2P_MS else 0L
@@ -283,7 +304,7 @@ class WebRtcTransport(
                         // Mi várjuk az ajánlatot: azonnal jelentkezünk, hogy a másik fél ne a mi (háttérben ritka) „hi”-nkre várjon
                         lastHiReply = now; signaling.publish(hi(selfId))
                     }
-                }
+                } }
                 "offer" -> if (to == selfId) acceptOffer(from, s.optString("sdp"))
                 "answer" -> if (to == selfId) links[from]?.pc?.setRemoteDescription(NoopSdp(), SessionDescription(SessionDescription.Type.ANSWER, s.optString("sdp")))
             }
@@ -360,7 +381,7 @@ const val RELAY_AFTER_MS = 20_000L
 /** Ennyi ideig él a relés társ az utolsó jele után (háttérben 60 mp-enként jelentkezik). */
 const val RELAY_TTL_MS = 150_000L
 /** Relén át a helyzet legfeljebb ilyen sűrűn megy. */
-const val RELAY_LOC_MS = 10_000L
+const val RELAY_LOC_MS = 3_000L
 /** Relén át a változatlan ismétlődő jelzések (nézem, „Találjanak el”, navigáció) legfeljebb ilyen sűrűn. */
 const val RELAY_REPEAT_MS = 15_000L
 /** Relés társ mellett ilyen időközönként próbáljuk újra a közvetlen kapcsolatot. */

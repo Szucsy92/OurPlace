@@ -40,6 +40,10 @@ interface PeerTransport {
     fun setLooking(on: Boolean) {}
     /** Kiket nézünk (eszközazonosítók; null: mindenkit). */
     fun setFocus(devices: Set<String>?) {}
+    /** Saját eszközazonosító: a „hi”-ban erre néznek / ezt kérik → azonnal a reléken válaszolunk (gyors ébredés). */
+    fun setSelf(device: String?) {}
+    /** Függő helyzetkérések (eszközazonosítók): a „hi” viszi, így az alvó társ is azonnal megkapja. */
+    fun setAsks(devices: Set<String>) {}
     /** Háttér (senki sem néz, nincs navigáció): ritkább jelentkezés, a CPU alhat. */
     fun setRelaxed(on: Boolean) {}
     /** Ébresztéskor: elavult kapcsolatok frissítése, jelentkezés. */

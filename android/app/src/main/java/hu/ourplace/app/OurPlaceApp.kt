@@ -65,6 +65,8 @@ class AppGraph(val app: Application) {
     val profile = MutableStateFlow(store.loadProfile())
     val prefs = MutableStateFlow(store.loadPrefs())
     val personColors = MutableStateFlow(store.loadPersonColors())
+    /** Csillagozott társak: kikapcsolt megosztás mellett is lekérhetik a helyzetünket (amíg néznek). */
+    val trusted = MutableStateFlow(store.loadTrusted())
     val places = MutableStateFlow(store.loadPlaces())
 
     // ───────── OTA-frissítés ─────────
@@ -128,7 +130,7 @@ class AppGraph(val app: Application) {
     // ───────── P2P, helyzetmotor, útvonal-rögzítés ─────────
     private val turn = BuildConfig.TURN_URLS.takeIf { it.isNotBlank() }?.let { TurnConfig(it.split(","), BuildConfig.TURN_USERNAME.ifBlank { null }, BuildConfig.TURN_CREDENTIAL.ifBlank { null }) }
     private val transport by lazy { WebRtcTransport(app, BuildConfig.NOSTR_RELAYS.split(","), turn) }
-    val peers: PeerManager = PeerManager(store, transport, { t, r -> onRoomGone(t, r) }, { dev -> shareRequests.tryEmit(dev); notifyShareAsk(dev) })
+    val peers: PeerManager = PeerManager(store, transport, { t, r -> onRoomGone(t, r) }, { dev -> onAsk(dev) })
     val engine = SharingEngine(app, store, LocationSource(app), { peers }, hu.ourplace.app.data.MeasureRecorder(app))
     /** Útvonal-rögzítés (saját és mások); a „self” kulcs a saját személy azonosítója a térképen. */
     val recorder = TrackRecorder(store, scope, engine.track, peers.state, hu.ourplace.app.ui.SELF)
@@ -145,7 +147,8 @@ class AppGraph(val app: Application) {
         scope.launch { engine.state.map { it.sharing }.distinctUntilChanged().collect { on -> if (!on && meeting.value) setMeeting(false) } }
         // Az előtér-szolgáltatás a megosztás vagy a navigáció idejére fut
         scope.launch {
-            combine(engine.state.map { it.sharing }, navigator.active.map { it != null }) { s, n -> s || n }.distinctUntilChanged().collect { on ->
+            // Készenlétben (lekérhető) is fut: GPS nélkül, a CPU alszik – csak a szobákban maradunk
+            combine(engine.state.map { it.live }, navigator.active.map { it != null }, standby) { s, n, sb -> s || n || sb }.distinctUntilChanged().collect { on ->
                 val i = Intent(app, SharingService::class.java)
                 // Háttérből (pl. a rendszer újraindította a folyamatot) az előtér-szolgáltatás indítása kivételt dobhat: ilyenkor a sticky szolgáltatás úgyis újraindul
                 runCatching { if (on) ContextCompat.startForegroundService(app, i) else app.stopService(i) }
@@ -154,13 +157,14 @@ class AppGraph(val app: Application) {
         // Az állandó értesítés szövege: navigáció közben a következő manőver
         scope.launch {
             var lastAlert = -1
-            combine(navigator.notifText, navigator.navNotif, engine.state.map { it.sharing }.distinctUntilChanged()) { t, n, s -> Triple(t, n, s) }.collect { (t, n, s) ->
-                if (!s && navigator.active.value == null) return@collect
+            combine(navigator.notifText, navigator.navNotif, engine.state.map { it.sharing }.distinctUntilChanged(),
+                combine(engine.state.map { it.pulledBy }.distinctUntilChanged(), standby) { a, b -> a to b }) { t, n, s, _ -> Triple(t, n, s) }.collect { (t, n, s) ->
+                if (!s && navigator.active.value == null && idleText() == null) return@collect
                 // Manőver-bemondásnál jelez (zárképernyő / AOD felvillan) – de csak ha az app nincs előtérben
                 val alert = n != null && n.alert != lastAlert && lastAlert != -1 && !engine.isVisible
                 lastAlert = n?.alert ?: lastAlert
                 val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                runCatching { nm.notify(SharingService.NOTIF_ID, SharingService.notification(app, t, s, n, false)) }
+                runCatching { nm.notify(SharingService.NOTIF_ID, SharingService.notification(app, t, s, n, false, idleText())) }
                 if (alert && n != null) SharingService.turnAlert(app, n, wakeScreen = prefs.value.wakeOnTurn)
                 if (n == null) SharingService.clearTurnAlert(app)
             }
@@ -201,6 +205,33 @@ class AppGraph(val app: Application) {
     fun updatePrefs(f: (hu.ourplace.app.data.Prefs) -> hu.ourplace.app.data.Prefs) { prefs.value = f(prefs.value); store.savePrefs(prefs.value); engine.deepSleepPref = prefs.value.deepSleep }
     /** Színtéma (rejtett: dupla koppintás a fejlécben lévő márkanévre). Az indítóikon a MainActivity.onStop-ban követi. */
     fun cycleTheme() = updatePrefs { it.copy(colorTheme = hu.ourplace.app.ui.ThemeId.of(it.colorTheme).next().key) }
+    // ───────── Lekérhetőség (csillagozott társak) ─────────
+    fun setTrusted(dev: String, on: Boolean) { trusted.value = if (on) trusted.value + dev else trusted.value - dev; store.saveTrusted(trusted.value) }
+    /** Készenlét: a megosztás ki van kapcsolva, de van csillagozott társ – a szobákban maradunk (GPS nélkül, a CPU alszik), hogy lekérhessenek. */
+    val standby: StateFlow<Boolean> by lazy { combine(engine.state.map { it.sharing }, trusted) { s, t -> !s && t.isNotEmpty() }.stateIn(scope, SharingStarted.Eagerly, false) }
+    /** Az állandó értesítés szövege megosztás nélkül: ki látja épp (lekérés), vagy hogy lekérhető vagy. */
+    fun idleText(): String? {
+        val by = engine.state.value.pulledBy
+        if (by.isNotEmpty()) return by.joinToString(", ") { peers.state.value.people[it]?.name ?: "Valaki" } + " épp látja a helyzetedet"
+        return if (standby.value) "Lekérhető vagy: a csillagozott társaid megnézhetik, hol vagy" else null
+    }
+    private fun onAsk(dev: String) {
+        // Csillagozott társ: kérdés nélkül, amíg nézi (csak ő látja); különben a szokásos kérés
+        if (!engine.state.value.sharing && dev in trusted.value) {
+            engine.setPermissionGranted(hu.ourplace.app.ui.Perms.anyLocation(app))
+            if (engine.pullStart(dev)) { notifyPulled(dev); return }
+        }
+        shareRequests.tryEmit(dev); notifyShareAsk(dev)
+    }
+    private fun notifyPulled(dev: String) {
+        val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.createNotificationChannel(NotificationChannel("pulls", "Helyzet-lekérések", NotificationManager.IMPORTANCE_LOW))
+        val name = peers.state.value.people[dev]?.name ?: "Valaki"
+        val open = android.app.PendingIntent.getActivity(app, 0, Intent(app, hu.ourplace.app.ui.MainActivity::class.java), android.app.PendingIntent.FLAG_IMMUTABLE)
+        runCatching { nm.notify("pull".hashCode() xor dev.hashCode(), NotificationCompat.Builder(app, "pulls").setSmallIcon(R.drawable.ic_stat)
+            .setContentTitle("$name lekérte a helyzetedet").setContentText("Amíg nézi, csak ő látja; utána magától leáll.").setContentIntent(open).setAutoCancel(true).build()) }
+    }
+
     fun setPersonColor(id: String, color: String?) { personColors.value = setPersonColor(personColors.value, id, color); store.savePersonColors(personColors.value) }
     fun savePlaces(p: List<Place>) { places.value = p; store.savePlaces(p); engine.setPlaces(p) }
 

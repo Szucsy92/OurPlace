@@ -166,6 +166,9 @@ class Store(context: Context) {
         JSONObject(get("personColors") ?: return emptyMap()).let { o -> o.keys().asSequence().associateWith { o.getString(it) }.filter { isPersonColor(it.value) } }
     }.getOrDefault(emptyMap())
     fun savePersonColors(c: Map<String, String>) = put("personColors", JSONObject(c).toString())
+    /** Csillagozott társak (eszközazonosítók): kikapcsolt megosztás mellett is lekérhetik a helyzetünket, amíg néznek. */
+    fun loadTrusted(): Set<String> = runCatching { JSONArray(get("trusted") ?: "[]").let { a -> (0 until a.length()).map { a.getString(it) }.toSet() } }.getOrDefault(emptySet())
+    fun saveTrusted(t: Set<String>) = put("trusted", JSONArray(t.toList()).toString())
 
     // ───────── Aláírt gazdai műveletek ─────────
     fun loadControls(): List<RoomControl> = runCatching {

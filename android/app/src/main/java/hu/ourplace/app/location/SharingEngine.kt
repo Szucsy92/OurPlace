@@ -40,7 +40,12 @@ data class SelfState(
     val hasStepSensor: Boolean = false,
     /** A Wi-Fi felismert egy saját helyet, és a pont annak kijelölt pontján áll (a GPS helyett). */
     val wifiSnapped: Boolean = false,
-)
+    /** Kikapcsolt megosztás mellett épp lekérte a helyzetünket (csillagozott társak eszközazonosítói): csak ők kapják, amíg néznek. */
+    val pulledBy: Set<String> = emptySet(),
+) {
+    /** Megy-e most a helyzetünk valakihez (bekapcsolt megosztás vagy lekérés). */
+    val live: Boolean get() = sharing || pulledBy.isNotEmpty()
+}
 
 /** A legutóbbi Wi-Fi-felmérés és a felismerés állapota (a Saját helyek panelnek). */
 data class WifiStatus(val scan: Map<String, Int> = emptyMap(), val at: Long = 0, val hit: WifiHit? = null, val bestScore: Double = 0.0)
@@ -198,7 +203,7 @@ class SharingEngine(
     // ───────── Energia-mód (pontos / takarékos) ─────────
     /** Az utolsó fix szerint tartósan áll-e (a GPS szüneteltetéséhez és a ritkításhoz). */
     private var lastCalm = false
-    private fun powerContext() = PowerContext(visible, _state.value.sharing, peers().watched.value, lastCalm, navigating)
+    private fun powerContext() = PowerContext(visible, _state.value.live, peers().watched.value, lastCalm, navigating)
     /** Érzékelők, környezetfelmérés és a szívverés igazítása a módhoz. */
     private fun applyPowerMode() {
         val c = powerContext(); val p = precise(c)
@@ -257,6 +262,9 @@ class SharingEngine(
     }
     fun setSharing(on: Boolean) {
         if (_state.value.sharing == on) return
+        // Bekapcsolt megosztás: mindenki kapja (a lekérés feloldódik benne)
+        if (on && _state.value.pulledBy.isNotEmpty()) { _state.update { it.copy(pulledBy = emptySet()) }; pullSeen.clear() }
+        peers().audience = null
         _state.update { it.copy(sharing = on, sharingSince = if (on) System.currentTimeMillis() else null) }
         store.savePrefs(store.loadPrefs().copy(sharing = on))
         if (!on) peers().sendLocation(null) else { lastSent = 0 }
@@ -267,7 +275,44 @@ class SharingEngine(
     private var navigating = false
     fun setNavigating(on: Boolean) { if (navigating == on) return; navigating = on; if (on) restartWithInterval(ACTIVE_GPS_MS); evaluate() }
 
-    private fun shouldTrack() = granted && (visible || _state.value.sharing || navigating)
+    private fun shouldTrack() = granted && (visible || _state.value.live || navigating)
+
+    // ───────── Lekérés: csillagozott társ kéri a helyzetünket, a megosztás ki van kapcsolva ─────────
+    private val pullSeen = HashMap<String, Long>()
+    private var pullJob: kotlinx.coroutines.Job? = null
+    /**
+     * A csillagozott társ lekérte a helyzetünket: amíg nézi, neki (csak neki) pontosan megy; ha már nem nézi (45 mp türelem),
+     * vége, és ő „megosztás leállt” jelzést kap. Bekapcsolt megosztásnál nincs teendő.
+     */
+    fun pullStart(dev: String): Boolean {
+        val s = _state.value
+        if (s.sharing || !granted) return false
+        pullSeen[dev] = System.currentTimeMillis()
+        if (dev in s.pulledBy) return true
+        _state.update { it.copy(pulledBy = it.pulledBy + dev) }
+        peers().audience = _state.value.pulledBy
+        lastSent = 0
+        evaluate()
+        if (pullJob?.isActive != true) pullJob = scope.launch {
+            while (_state.value.pulledBy.isNotEmpty()) {
+                kotlinx.coroutines.delay(5000)
+                val now = System.currentTimeMillis()
+                for (d in _state.value.pulledBy) {
+                    if (peers().isWatchedBy(d)) pullSeen[d] = now
+                    if (now - (pullSeen[d] ?: 0L) > PULL_GRACE_MS) pullEnd(d)
+                }
+            }
+        }
+        return true
+    }
+    private fun pullEnd(dev: String) {
+        if (dev !in _state.value.pulledBy) return
+        _state.update { it.copy(pulledBy = it.pulledBy - dev) }
+        pullSeen.remove(dev)
+        peers().endAudience(dev)
+        if (_state.value.pulledBy.isEmpty() && !_state.value.sharing) peers().audience = null
+        evaluate()
+    }
 
     /** Követés be/ki és az energia-mód újraszámolása (láthatóság, megosztás, navigáció, néző változásakor). */
     fun evaluate() {
@@ -281,7 +326,8 @@ class SharingEngine(
     init {
         // A „nézem”-jelzés változása (valaki megnyitotta / bezárta az appot): pontos ↔ takarékos mód.
         // Nem azonnali indítás: a gráf felépítése közben a peers() még nem hívható.
-        scope.launch(Dispatchers.Main) { peers().watched.collect { evaluate() } }
+        // Valaki most kezdett nézni: azonnal megy egy pont (ne a következő küldési időre várjon)
+        scope.launch(Dispatchers.Main) { var was = false; peers().watched.collect { w -> if (w && !was) lastSent = 0; was = w; evaluate() } }
     }
 
     // ───────── Követés indítása / leállítása ─────────
@@ -323,7 +369,7 @@ class SharingEngine(
             // Szüneteltetett GPS mellett nem jön fix, ami a módot frissítené: a hosszú állás itt is leváltja az autós / biciklis módot
             transportState = updateTransport(transportState, 0.0, now, s.manualTransport, stillForMs = now - (s.stoppedSince ?: now))
             if (s.transport != transportState.mode) _state.update { it.copy(transport = transportState.mode) }
-            if (s.sharing && now - lastSent >= publishEveryMs(precise(powerContext()), visible, true)) {
+            if (s.live && now - lastSent >= publishEveryMs(precise(powerContext()), visible, true)) {
                 val m = LocationMessage(p.lat, p.lng, now, s.acc, 0.0, s.heading, s.battery?.toDouble(), s.sharingSince, s.stoppedSince ?: now, transportState.mode, visit)
                 lastSent = now; lastLive = m; powerStats.onSent()
                 peers().sendLocation(m)
@@ -404,7 +450,7 @@ class SharingEngine(
         lastCalm = calm
         val ctxP = powerContext(); val isPrecise = precise(ctxP)
         // Élő módban mozgás közben előrejelzéses küldés (DeadReckoning.kt): a fogadó ugyanazt jósolja, mi csak eltérésnél (vagy 5 mp-enként) küldünk
-        val due = next.sharing && (if (isPrecise && !still) shouldSendLive(now, lastSent, lastLive, shown.lat, shown.lng, f.speed, headingState.angle, pm.sharedLine)
+        val due = next.live && (if (isPrecise && !still) shouldSendLive(now, lastSent, lastLive, shown.lat, shown.lng, f.speed, headingState.angle, pm.sharedLine)
                                    else shouldPublishLocation(true, now, lastSent, publishEveryMs(isPrecise, visible, still)))
         if (due) {
             val m = LocationMessage(shown.lat, shown.lng, at, f.acc, f.speed, headingState.angle, next.battery?.toDouble(),

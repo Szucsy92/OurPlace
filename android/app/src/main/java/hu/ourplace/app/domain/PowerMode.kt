@@ -32,6 +32,8 @@ const val MOVING_SPEED = 0.55
 const val ECO_BATCH_MS = 25_000L
 /** A CPU alhat (nem pontos módban): ilyen időközönként egy rövid ébresztés frissíti a relékapcsolatokat. */
 const val KEEPALIVE_MS = 4 * 60_000L
+/** Lekérés: ennyi ideig tart még, miután a lekérő már nem nézi (visszanézhet). */
+const val PULL_GRACE_MS = 45_000L
 /** Ennyi ideig számít „nézőnek” a társ az utolsó jelzése után. */
 const val WATCH_TTL_MS = 20_000L
 

@@ -136,6 +136,9 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
     val recsShown = remember(allRecs, shownIds) { allRecs.filter { it.id in shownIds } }
     val recordingIds = remember(allRecs) { allRecs.filter { it.active }.map { it.personId }.toSet() }
     var menuFor by remember { mutableStateOf<String?>(null) }
+    val trustedSet by g.trusted.collectAsState()
+    // Helyzetkérés után: amint megjön a helyzete, a térkép rá áll (követés), így a lekérés addig tart, amíg nézzük
+    var askFollow by remember { mutableStateOf<String?>(null) }
     var selectReq by remember { mutableStateOf<SelectReq?>(null) }
     var fitReq by remember { mutableStateOf<FitReq?>(null) }
     val recActions = remember { RecActions(
@@ -234,6 +237,12 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
         }
     }
     fun hasPosition(id: String) = mapPeople.any { it.id == id }
+    val askArrived = askFollow?.let { d -> mapPeople.any { it.id == d } } == true
+    LaunchedEffect(askFollow, askArrived) {
+        val d = askFollow ?: return@LaunchedEffect
+        if (askArrived) { follow = FollowReq(d, (follow?.request ?: 0) + 1); askFollow = null }
+        else { kotlinx.coroutines.delay(60_000); askFollow = null }
+    }
     // Újraindítás után folytatott navigáció: a kamera a saját jelölőt követi
     // Áttekintés vége: 5 mp érintés nélkül (vagy bezárásra azonnal) a lista eltűnik, és a kamera visszaugrik a saját buborékra
     LaunchedEffect(stepsTick) {
@@ -289,8 +298,10 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
     val sharingStatus = if (!self.sharing) "off" else if (self.error != null) "lost" else if (!selfFresh) "search" else "live"
     fun askToShare(dev: String) {
         val p = net.people[dev]
-        if (p?.online != true) { g.toast("info", "Ő most nincs online, ezért nem tudod megkérni."); return }
-        if (g.peers.requestShare(dev)) g.toast("success", "Kérés elküldve ${p.name} részére.")
+        askFollow = dev
+        // Alvó telefon is megkapja: a kérés 1 percig a jelentkezésünkben utazik, és felébreszti
+        if (g.peers.requestShare(dev)) g.toast("success", "Kérés elküldve ${p?.name ?: "neki"}. Ha engedélyezte a lekérést, pár másodperc múlva látod.")
+        else g.toast("info", "Nem vagy egy szobában sem, ezért nem tudod megkérni.")
     }
     fun toggleFollow(id: String) {
         openJump = 0   // a felhasználó maga választott: a nyitási ugrás már nem írhatja felül
@@ -557,7 +568,12 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
                     isSelf = id == SELF, recording = id in recordingIds, meeting = meeting, personMeeting = mp?.let { it.meeting && it.online && it.sharing } == true,
                     onRecord = { menuFor = null; toggleRecording(id) }, onMeeting = { menuFor = null; toggleMeeting() },
                     onRouteToHim = { menuFor = null; follow = null; selectReq = SelectReq(id, (selectReq?.n ?: 0) + 1) },
-                    onSaved = { menuFor = null; dialog = DialogKind.TRACKS }, onDismiss = { menuFor = null })
+                    onSaved = { menuFor = null; dialog = DialogKind.TRACKS }, onDismiss = { menuFor = null },
+                    trusted = id in trustedSet, onTrust = if (id == SELF) null else ({
+                        val on = id !in trustedSet; g.setTrusted(id, on); menuFor = null
+                        g.toast("success", if (on) "${mp?.name ?: "Ő"} mostantól lekérheti a helyzetedet: amíg néz, csak ő látja." else "Visszavonva: ${mp?.name ?: "ő"} már nem kérheti le a helyzetedet.")
+                    }),
+                    onAsk = if (id == SELF || mp?.sharing == true) null else ({ menuFor = null; askToShare(id) }))
             }
         }
 

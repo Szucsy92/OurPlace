@@ -88,7 +88,7 @@ class SharingService : Service() {
             if (intent.getBooleanExtra(EXTRA_EXIT, false)) graph.exitRequests.tryEmit(Unit)
             stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(); return START_NOT_STICKY
         }
-        val n = notification(this, graph.navigator.notifText.value, graph.engine.state.value.sharing, graph.navigator.navNotif.value)
+        val n = notification(this, graph.navigator.notifText.value, graph.engine.state.value.sharing, graph.navigator.navNotif.value, idle = graph.idleText())
         if (Build.VERSION.SDK_INT >= 29) startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION) else startForeground(NOTIF_ID, n)
         if (intent?.action == ACTION_PULSE) {
             // Ébresztés mélyalvásból: először csak könnyű ellenőrzés (pár mp, csak a relén hallgatózik). Ha valaki keres, teljes ébredés
@@ -163,7 +163,7 @@ class SharingService : Service() {
          * látszik. [alert]: manőver-bemondás – ilyenkor (ha az app nincs előtérben) a „Navigáció – manőverek” csatornán, hang és
          * rezgés nélkül jelez, így a zárképernyő / Always On Display felvillan vele. Android 16+: „élő értesítésként” kiemelést kér.
          */
-        fun notification(ctx: Context, nav: String?, sharing: Boolean, nn: hu.ourplace.app.location.NavNotif? = null, alert: Boolean = false): android.app.Notification {
+        fun notification(ctx: Context, nav: String?, sharing: Boolean, nn: hu.ourplace.app.location.NavNotif? = null, alert: Boolean = false, idle: String? = null): android.app.Notification {
             val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             nm.createNotificationChannel(NotificationChannel(CHANNEL, "Helymegosztás és navigáció", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) })
             nm.createNotificationChannel(NotificationChannel(CHANNEL_TURN, "Navigáció – manőverek", NotificationManager.IMPORTANCE_HIGH).apply {
@@ -176,7 +176,7 @@ class SharingService : Service() {
             val iconId = nn?.let { ctx.resources.getIdentifier("ic_" + it.icon.replace('-', '_'), "drawable", ctx.packageName) }?.takeIf { it != 0 } ?: R.drawable.ic_stat
             val b = NotificationCompat.Builder(ctx, if (alert && nn != null) CHANNEL_TURN else CHANNEL).setSmallIcon(iconId)
                 .setContentTitle(nn?.title ?: if (nav != null) "OurPlace · navigáció" else "OurPlace")
-                .setContentText(nn?.text ?: nav ?: if (sharing) "A helyzeted meg van osztva a szobáiddal" else "Helymeghatározás")
+                .setContentText(nn?.text ?: nav ?: if (sharing) "A helyzeted meg van osztva a szobáiddal" else idle ?: "Helymeghatározás")
                 .setOngoing(true).setOnlyAlertOnce(!alert).setShowWhen(false).setSilent(!alert)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setCategory(if (nav != null || nn != null) NotificationCompat.CATEGORY_NAVIGATION else NotificationCompat.CATEGORY_SERVICE).setContentIntent(open)

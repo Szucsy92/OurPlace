@@ -120,7 +120,8 @@ class PeerManager(
         if (!watchingOut) return false
         val f = focus ?: return true
         val dev = peerDevice[peerId] ?: return true           // még ismeretlen: inkább nézzük
-        return dev in f
+        // Akitől épp helyzetet kértünk, azt nézzük (még nincs a képen, de a válaszát látni akarjuk)
+        return dev in f || System.currentTimeMillis() - (askedAt[dev] ?: 0L) < ASK_PENDING_MS
     }
     /** A „nézem” állapot kiküldése társanként (igaz / hamis). */
     private fun sendWatch() {
@@ -133,8 +134,10 @@ class PeerManager(
     private fun refreshWatched() {
         val now = System.currentTimeMillis()
         watchers.entries.removeAll { now - it.value > WATCH_TTL_MS }
-        _watched.value = watchers.isNotEmpty()
-        if (watchers.isNotEmpty()) lastWatchedAt = now
+        // Lekérés közben csak a lekérők nézése számít (a többiek úgysem kapják a helyzetet)
+        val any = watchers.keys.any { allowed(it) }
+        _watched.value = any
+        if (any) lastWatchedAt = now
     }
     /** Mikor nézte utoljára valaki a helyzetünket (0: még nem ebben a futásban). */
     @Volatile var lastWatchedAt = 0L
@@ -172,6 +175,7 @@ class PeerManager(
             // Amíg nézzük, 5 mp-enként megerősítjük – csak annak, aki a képen van (a többiek nézése 20 mp alatt lejár)
             if (watchingOut) for ((_, j) in joined) j.peers.filter { wantsWatch(it) }.takeIf { it.isNotEmpty() }?.let { j.room.send("watch", true, it) }
             refreshWatched()
+            if (pendingAsks.entries.removeAll { System.currentTimeMillis() - it.value > ASK_PENDING_MS }) transport.setAsks(pendingAsks.keys.toSet())
             if (latest != null && freshLocation(latest, System.currentTimeMillis()) != null && (!economy || beats % 6 == 0))
                 for ((t, j) in joined) sendToViewers(t, j, "loc", latest.toJson())
             if (meetingOn) for ((t, j) in joined) sendToViewers(t, j, "meet", true)   // az elveszett jelzés pótlása
@@ -221,7 +225,22 @@ class PeerManager(
      * Az átvitel cél nélküli küldése minden nyitott csatornára menne – a kizárt vagy még ismeretlen félre is.
      */
     private fun viewers(token: String, j: Joined): List<String> =
-        j.peers.filter { pid -> peerDevice[pid]?.let { !isKicked(token, it) } == true }
+        j.peers.filter { pid -> peerDevice[pid]?.let { !isKicked(token, it) && allowed(it) } == true }
+
+    // ───────── Lekérés (kikapcsolt megosztás mellett, csillagozott társnak) ─────────
+    /** null: mindenki kapja a helyzetet (bekapcsolt megosztás); különben csak ezek az eszközök (lekérés közben). */
+    @Volatile var audience: Set<String>? = null
+        set(v) { field = v; refreshWatched() }
+    private fun allowed(dev: String) = audience?.contains(dev) ?: true
+    /** Épp nézi-e a helyzetünket ez az eszköz (a lekérés addig tart). */
+    fun isWatchedBy(dev: String): Boolean { refreshWatched(); return watchers.containsKey(dev) }
+    /** A lekérés véget ért ennél a társnál: ő „megosztás leállt” jelzést kap, a többiek lekérése marad. */
+    fun endAudience(dev: String) {
+        for ((token, j) in joined) j.peers.filter { peerDevice[it] == dev && !isKicked(token, dev) }.takeIf { it.isNotEmpty() }?.let { j.room.send("loc", (null as LocationMessage?).toJson(), it) }
+        val left = (audience ?: return) - dev
+        audience = left
+        if (left.isEmpty()) lastLoc = null
+    }
 
     private fun sendToViewers(token: String, j: Joined, action: String, data: Any?) {
         val targets = viewers(token, j)
@@ -231,7 +250,7 @@ class PeerManager(
     // ───────── Szobák: szinkron, belépés, társ érkezése / távozása ─────────
     /** Szobák, saját azonosító és profil összehangolása: hiányzó szobák csatlakoznak, megszűntek kilépnek. */
     fun sync(newRooms: List<SavedRoom>, device: String?, profile: LocalProfile?) {
-        rooms = newRooms; deviceId = device
+        rooms = newRooms; deviceId = device; transport.setSelf(device)
         val oldHello = hello
         hello = if (profile != null && device != null) HelloMessage(device, profile.name, profile.avatar) else null
         if (hello == null) { for (t in joined.keys.toList()) leaveRoom(t, true); return }
@@ -269,8 +288,17 @@ class PeerManager(
 
     /** Az azonosított, nem kizárt társ megkapja a legutóbbi helyzetet és a „Találjanak el” jelzést. */
     private fun introduce(j: Joined, peerId: String) {
-        val a = announcement(lastLoc, System.currentTimeMillis())
-        if (a is Announcement.Send) j.room.send("loc", a.msg.toJson(), listOf(peerId))
+        val now = System.currentTimeMillis()
+        val dev = peerDevice[peerId]
+        if (dev == null || allowed(dev)) {
+            val a = announcement(lastLoc, now)
+            if (a is Announcement.Send) j.room.send("loc", a.msg.toJson(), listOf(peerId))
+            // Gyors ébredés: a régebbi (de fél óránál frissebb) utolsó helyzet is azonnal kimegy – a néző a korával együtt látja,
+            // amíg a friss GPS-pont meg nem érkezik (1–3 mp)
+            else lastLoc?.takeIf { now - it.t <= STALE_INTRO_MS }?.let { j.room.send("loc", it.toJson(), listOf(peerId)) }
+        }
+        if (dev != null && pendingAsks.remove(dev) != null) { j.room.send("ask", true, listOf(peerId)); transport.setAsks(pendingAsks.keys.toSet()) }
+        if (dev != null && !allowed(dev)) { if (wantsWatch(peerId)) j.room.send("watch", true, listOf(peerId)); return }
         if (meetingOn) j.room.send("meet", true, listOf(peerId))
         navOut?.let { if (lastLoc != null) j.room.send("nav", it.toJson(), listOf(peerId)) }
         if (wantsWatch(peerId)) j.room.send("watch", true, listOf(peerId))
@@ -473,16 +501,29 @@ class PeerManager(
     fun forgetRoom(token: String) = updateRoster { dropRoster(it, token) }
     fun forgetMember(token: String, dev: String) = updateRoster { removeMember(it, token, dev) }
 
+    /**
+     * Helyzetkérés: ha elérhető, azonnal megy; ha nem (alszik a telefonja), a kérés 60 mp-ig a jelentkezésünkben („hi”) utazik,
+     * így az alvó telefon is felébred rá, és a kapcsolat felépülésekor megkapja. Igaz: elküldve vagy úton van.
+     */
     fun requestShare(dev: String): Boolean {
+        askedAt[dev] = System.currentTimeMillis()
         var sent = false
         for ((token, j) in joined) {
-            val targets = viewers(token, j).filter { peerDevice[it] == dev }
+            val targets = j.peers.filter { peerDevice[it] == dev && !isKicked(token, dev) }
             if (targets.isEmpty()) continue
             j.room.send("ask", true, targets); sent = true
         }
-        return sent
+        if (!sent) { pendingAsks[dev] = System.currentTimeMillis(); transport.setAsks(pendingAsks.keys.toSet()) }
+        return sent || joined.isNotEmpty()
     }
+    private val pendingAsks = HashMap<String, Long>()
+    private val askedAt = HashMap<String, Long>()
     fun clearTrail(dev: String) = _state.update { s -> s.people[dev]?.let { s.copy(people = s.people + (dev to it.copy(points = clearTrackHistory(it.points)))) } ?: s }
 
     fun shutdown() { main.removeCallbacks(heartbeat); main.removeCallbacks(watchdog); for (t in joined.keys.toList()) leaveRoom(t, true) }
 }
+
+/** Gyors ébredéskor ennél frissebb utolsó helyzet még kimegy (korjelzéssel látszik). */
+const val STALE_INTRO_MS = 30 * 60_000L
+/** Ennyi ideig utazik a helyzetkérés a jelentkezésben, ha a társ épp nem érhető el. */
+const val ASK_PENDING_MS = 60_000L

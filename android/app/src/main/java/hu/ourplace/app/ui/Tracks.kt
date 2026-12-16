@@ -27,6 +27,7 @@ import hu.ourplace.app.domain.*
 fun CapsuleMenu(
     name: String, avatar: String?, color: String, isSelf: Boolean, recording: Boolean, meeting: Boolean, personMeeting: Boolean,
     onRecord: () -> Unit, onMeeting: () -> Unit, onRouteToHim: () -> Unit, onSaved: () -> Unit, onDismiss: () -> Unit,
+    trusted: Boolean = false, onTrust: (() -> Unit)? = null, onAsk: (() -> Unit)? = null,
 ) {
     GlassDialog(onDismiss = onDismiss, maxWidth = 340.dp) {
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, top = 16.dp, end = 48.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -39,6 +40,11 @@ fun CapsuleMenu(
             if (isSelf) MenuItem("map-pin", if (meeting) "Találjanak el: kikapcsolás" else "Találjanak el hozzám",
                 if (meeting) "Most látják, hogy útvonalat kérhetnek hozzád." else "Bekapcsolja a megosztást; a szobatársak a jelölődre koppintva utat kapnak hozzád.", onMeeting, meeting)
             else if (personMeeting) MenuItem("map-pin", "Út hozzá", "Ő kéri, hogy találj rá: megmutatom a legrövidebb utat.", onRouteToHim, true)
+            // Csillag: kikapcsolt megosztásom mellett is lekérheti, hol vagyok – csak ő, és csak amíg nézi
+            if (!isSelf && onTrust != null) MenuItem("star", if (trusted) "Lekérheti a helyzetemet ✓" else "Lekérheti a helyzetemet",
+                if (trusted) "Ha nem osztom meg, akkor is megnézheti, hol vagyok – amíg néz, csak ő látja. Koppints a visszavonáshoz."
+                else "Ha nem osztom meg, akkor is megnézheti, hol vagyok: amíg néz, csak ő látja, utána magától leáll.", onTrust, trusted)
+            if (!isSelf && onAsk != null) MenuItem("locate-fixed", "Helyzetének lekérése", "Ha engem csillagozott, azonnal látod; különben értesítést kap.", onAsk, false)
             MenuItem("list", "Mentett útvonalak", "Dátummal, idővel és profilképpel.", onSaved, false)
         }
     }
