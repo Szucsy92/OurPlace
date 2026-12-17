@@ -999,7 +999,7 @@ fun BubbleHost(key: Any, at: IntOffset, below: Boolean, content: @Composable () 
         val x = (at.x - p.width / 2).coerceIn(minX, maxOf(minX, maxX))
         // Függőlegesen is a térképen belül marad: ha a jelölő kicsúszik felül / alul, a buborék a szélen marad (nem tűnik el)
         val minY = 8.dp.roundToPx(); val maxY = c.maxHeight - 8.dp.roundToPx() - p.height
-        val y = (if (below) at.y + 32.dp.roundToPx() else at.y - 32.dp.roundToPx() - p.height).coerceIn(minY, maxOf(minY, maxY))
+        val y = (if (below) at.y + 36.dp.roundToPx() else at.y - 36.dp.roundToPx() - p.height).coerceIn(minY, maxOf(minY, maxY))
         layout(c.maxWidth, c.maxHeight) { p.place(x, y) }
     }) {
         Box(Modifier.graphicsLayer {
@@ -1181,7 +1181,7 @@ fun BoxScope.HintBubbles(step: Int, onNext: () -> Unit, onSkip: () -> Unit, onDe
         !land && place == "settings" -> { align = Alignment.TopEnd; pad = PaddingValues(end = 12.dp, top = insT + 56.dp); arrowAlign = Alignment.TopEnd; arrowX = (-13.4).dp; arrowY = (-6.4).dp; arrowDeg = 45f }
         // a térkép jobb felső gombjai (iránytű, alatta nap / hold): a buborék balra tőlük, a nyíl jobbra a nap / hold gombra mutat
         !land && place == "mapbtns" -> { align = Alignment.TopEnd; pad = PaddingValues(end = 77.dp, top = insT + 94.dp); arrowAlign = Alignment.TopEnd; arrowX = 6.4.dp; arrowY = 18.4.dp; arrowDeg = 135f }
-        // a saját jelölő a térkép közepén: a buborék fölötte, a kinyíló színválasztó (74 dp sugarú kör) fölött marad, a nyíl lefelé mutat
+        // a saját jelölő a térkép közepén: a buborék fölötte, a kinyíló színválasztó (80 dp sugarú kör) fölött marad, a nyíl lefelé mutat
         !land && place == "marker" -> {
             val mapTop = insT + 58.dp; val mapBottom = fullH - 92.dp - maxOf(15.2.dp, insB + 8.dp)
             val centerY = (mapTop + mapBottom) / 2

@@ -58,8 +58,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 /** A buborék időtengelye: ennyi másodpercenként kezdődik elölről (a cseppek forgatókönyve is erre szól). */
 private const val BLOB_CYCLE_S = 600f
 
-/** A buborék alapsugara (dp): a 24 dp sugarú jelölő mögül körben ~2–4,5 dp-s (átlag ~3,5 dp), hullámzó perem látszik ki. */
-private const val BLOB_R0_DP = 26.8f
+/** A buborék alapsugara (dp): a 27 dp sugarú jelölő mögül körben ~2–4,5 dp-s (átlag ~3,5 dp), hullámzó perem látszik ki. */
+private const val BLOB_R0_DP = 30.1f
 
 /** Az elmosás sugara (dp) a metaball-hatáshoz (Android 12+). */
 private const val BLOB_BLUR_DP = 4f
@@ -232,7 +232,7 @@ private fun LiquidBlob(color: androidx.compose.ui.graphics.Color, seed: Int, mod
 // ───────── Jelölő ─────────
 
 /**
- * Térképjelölő (a webes `.map-avatar`): 48 dp-s kör 3 dp-s személyszínű kerettel, profilképpel, mögötte folyékony
+ * Térképjelölő (a webes `.map-avatar`): 54 dp-s kör (mint a kapszula avatarja) 3 dp-s személyszínű kerettel, profilképpel, mögötte folyékony
  * buborékkal, mozgásirány esetén irányjelző nyíllal. Koppintás: info buborék; hosszú nyomás: színválasztó kör.
  *
  * Compose-rétegként él a térkép fölött (nem GL-szimbólum), ezért:
@@ -246,8 +246,8 @@ internal fun MapMarker(p: MapPerson, s: MState, onLongPress: () -> Unit = {}, on
     val pl = pal
     val bmp = remember(p.avatar) { decodeDataUrl(p.avatar) }
     val color = remember(p.color) { parseColor(p.color) }
-    Box(Modifier.size(74.dp).graphicsLayer {
-        // 74 dp = 48 dp jelölő + 13 dp mindkét oldalon (a webes .heading-arrow inset: -13px)
+    Box(Modifier.size(80.dp).graphicsLayer {
+        // 80 dp = 54 dp jelölő (akkora, mint a kapszula avatarja) + 13 dp mindkét oldalon (a webes .heading-arrow inset: -13px)
         translationX = s.sx - size.width / 2f
         translationY = s.sy - size.height / 2f
         alpha = if (s.sx <= HIDDEN + 1f) 0f else 1f
@@ -261,7 +261,7 @@ internal fun MapMarker(p: MapPerson, s: MState, onLongPress: () -> Unit = {}, on
         // Folyékony buborék a jelölő mögött (minden jelölőn, a keret színével)
         LiquidBlob(color, p.id.hashCode(), Modifier.align(Alignment.Center))
         // Maga a jelölő
-        Box(Modifier.align(Alignment.Center).size(48.dp)
+        Box(Modifier.align(Alignment.Center).size(54.dp)
             .drawBehind { drawCircle(pl.tint.copy(alpha = .12f), radius = size.minDimension / 2f + 0.5.dp.toPx(), style = Stroke(1.dp.toPx())) }
             .shadow(9.dp, CircleShape, ambientColor = pl.shade.copy(alpha = .6f), spotColor = pl.shade.copy(alpha = .6f))
             .clip(CircleShape).background(pl.glassStrong, CircleShape).border(3.dp, color, CircleShape).edgeFade()
@@ -269,7 +269,7 @@ internal fun MapMarker(p: MapPerson, s: MState, onLongPress: () -> Unit = {}, on
             .padding(if (bmp != null) 0.dp else 6.dp),   // a profilkép a keretig ér (nincs kitöltő gyűrű; a keret rárajzolódik)
             contentAlignment = Alignment.Center) {
             if (bmp != null) androidx.compose.foundation.Image(bmp.asImageBitmap(), null, Modifier.fillMaxSize().clip(CircleShape), contentScale = ContentScale.Crop)
-            else ShieldLetter((p.name.ifBlank { "?" }).take(1).uppercase(), color, 48f / 54f)   // kiemelt betű, mint a kapszulán
+            else ShieldLetter((p.name.ifBlank { "?" }).take(1).uppercase(), color, 1f)   // kiemelt betű, ugyanakkora, mint a kapszulán
         }
     }
 }
@@ -307,7 +307,7 @@ internal fun ColorRing(p: MapPerson, s: MState, open: Boolean, onPick: (String) 
                 // Egyenként: a sorrendben későbbiek kicsit később indulnak (és bezáráskor korábban érnek vissza)
                 val local = ((prog.value * span) - i * stagger).coerceIn(0f, 1f)
                 val e = easeOutBack(local)
-                val r = 74.dp.toPx(); val pad = r + 24.dp.toPx()
+                val r = 80.dp.toPx(); val pad = r + 24.dp.toPx()
                 val cx = if (box.width > 0) s.sx.coerceIn(pad, box.width - pad) else s.sx
                 val cy = if (box.height > 0) s.sy.coerceIn(pad, box.height - pad) else s.sy
                 val ang = -Math.PI / 2 + i * 2 * Math.PI / n
@@ -333,6 +333,7 @@ fun Modifier.edgeFade(): Modifier = this.drawWithContent {
     drawContent()
     val r = size.minDimension / 2f
     drawCircle(androidx.compose.ui.graphics.Brush.radialGradient(0f to androidx.compose.ui.graphics.Color.Transparent, .55f to androidx.compose.ui.graphics.Color.Transparent,
-        .85f to androidx.compose.ui.graphics.Color.Black.copy(alpha = .16f), 1f to androidx.compose.ui.graphics.Color.Black.copy(alpha = .48f),
+        .82f to androidx.compose.ui.graphics.Color.Black.copy(alpha = .22f), .94f to androidx.compose.ui.graphics.Color.Black.copy(alpha = .62f),
+        1f to androidx.compose.ui.graphics.Color.Black.copy(alpha = .92f),
         center = center, radius = r), radius = r, center = center)
 }
