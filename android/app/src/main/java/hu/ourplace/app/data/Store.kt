@@ -33,6 +33,7 @@ data class Prefs(
     val sharing: Boolean = false, val showTrails: Boolean = false, val trailIds: List<String> = emptyList(),
     val orientation: String = "north", val mapTheme: String = "dark", val addressConsent: String = "ask",
     val hint: Int = 0,                  // súgóbuborékok: következő lépés (>= összes → kész)
+    val hintVer: Int = 0,               // a súgó változata, amit utoljára elindítottunk (HINTS_VERSION; bővüléskor újra indul)
     val colorTheme: String = "default", // színtéma (ThemeId.key): dupla koppintás a fejlécben lévő márkanévre
     // Navigáció: hangos bemondás, jármű, fizetős utak kerülése, teherautó adatai
     val navVoice: Boolean = true, val vehicle: String = "car", val avoidTolls: Boolean = false,
@@ -102,7 +103,7 @@ class Store(context: Context) {
         val o = JSONObject(get("prefs") ?: return Prefs())
         Prefs(o.optBoolean("sharing"), o.optBoolean("showTrails"),
             o.optJSONArray("trailIds")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList(),
-            o.optString("orientation", "north"), o.optString("mapTheme", "dark"), o.optString("addressConsent", "ask"), o.optInt("hint", 0),
+            o.optString("orientation", "north"), o.optString("mapTheme", "dark"), o.optString("addressConsent", "ask"), o.optInt("hint", 0), o.optInt("hintVer", 0),
             o.optString("colorTheme", "default"), o.optBoolean("navVoice", true), (if (o.optBoolean("vehDefault")) o.optString("vehicle", "car") else "car"), o.optBoolean("avoidTolls"), o.optString("voiceMode", "normal"), o.optBoolean("resumeNav", true), o.optBoolean("overLock", false), o.optBoolean("wakeOnTurn", true), o.optBoolean("deepSleep", false),
             o.optJSONObject("truck")?.let { t -> val d = hu.ourplace.app.domain.TruckSpec()
                 hu.ourplace.app.domain.TruckSpec(t.optDouble("h", d.height), t.optDouble("w", d.width), t.optDouble("l", d.length), t.optDouble("t", d.weight), t.optDouble("a", d.axleLoad), t.optBoolean("hz")) }
@@ -113,7 +114,7 @@ class Store(context: Context) {
     /** Beállítások mentése. */
     fun savePrefs(p: Prefs) = put("prefs", JSONObject().put("sharing", p.sharing).put("showTrails", p.showTrails)
         .put("trailIds", JSONArray(p.trailIds)).put("orientation", p.orientation).put("mapTheme", p.mapTheme)
-        .put("addressConsent", p.addressConsent).put("hint", p.hint).put("colorTheme", p.colorTheme)
+        .put("addressConsent", p.addressConsent).put("hint", p.hint).put("hintVer", p.hintVer).put("colorTheme", p.colorTheme)
         .put("navVoice", p.navVoice).put("vehicle", p.vehicle).put("vehDefault", true).put("avoidTolls", p.avoidTolls).put("voiceMode", p.voiceMode).put("resumeNav", p.resumeNav).put("overLock", p.overLock).put("wakeOnTurn", p.wakeOnTurn).put("deepSleep", p.deepSleep).put("speedWarn", p.speedWarn)
         .put("devCameras", p.devCameras).put("devTraining", p.devTraining)
         .put("truck", JSONObject().put("h", p.truck.height).put("w", p.truck.width).put("l", p.truck.length).put("t", p.truck.weight).put("a", p.truck.axleLoad).put("hz", p.truck.hazmat))

@@ -602,7 +602,8 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
             }
         }
 
-        // ── Súgóbuborékok ──
+        // ── Súgóbuborékok ── (bővült tartalomnál egyszer újra elindul)
+        LaunchedEffect(prefs.hintVer) { if (prefs.hintVer < HINTS_VERSION) g.updatePrefs { it.copy(hint = 0, hintVer = HINTS_VERSION) } }
         if (profile != null && dialog == null && prefs.hint < HINTS.size) HintBubbles(prefs.hint, { g.updatePrefs { it.copy(hint = prefs.hint + 1) } }, { g.updatePrefs { it.copy(hint = HINTS.size) } }, { transportDemo = it })
 
         // ── Útvonaltervező: a billentyűzettel együtt felemelkedő lap ──
@@ -959,14 +960,27 @@ fun PersonBubble(person: MapPerson, people: List<MapPerson>, addressAllowed: Boo
 }
 
 // ───────── Súgóbuborékok (kompakt, üveges, nyíllal) ─────────
+/** Egy súgólépés: rövid szöveg és hogy mire mutat (share, brand, settings, mapbtns, marker, transport, search, address, rail, info = nyíl nélkül). */
 data class Hint(val text: String, val place: String)
+
+/** A súgó változata: ha a tartalom bővül, a már végigment / kihagyott súgó egyszer újra elindul (MapScreen). */
+const val HINTS_VERSION = 2
+
+/** A teljes app rövid bemutatója, a képernyőn fentről lefelé haladva; bármikor kihagyható, a Beállítások → Súgó újraindítja. */
 val HINTS = listOf(
-    Hint("Egy koppintás: megosztás be/ki. Leállítva kíméli az akkut.", "share"),
+    Hint("Duplán a névre koppintva vált a színtéma: zöld, korall, égkék, nap, ibolya.", "brand"),
+    Hint("Egy koppintás: megosztás be/ki. Ha valaki kéri a helyzeted, felül üzenet jön – onnan is bekapcsolhatod.", "share"),
+    Hint("Beállítások: profil, szobák (meghívás QR-kóddal), navigáció, kedvencek, saját helyek. A szám: hány társ van most online.", "settings"),
+    Hint("Iránytű: észak felfelé vagy menetirány. Nap / hold: világos vagy sötét téma.", "mapbtns"),
+    Hint("Koppints egy jelölőre: akku, távolság, cím, mióta áll ott. Hosszan nyomva a színét választod.", "marker"),
     Hint("Közlekedési mód: magától vált, rábökve te is választhatsz.", "transport"),
-    Hint("Cím: csak a megnyitott jelölő helye megy a címkeresőhöz. A Beállításokban kapcsolható.", "address"),
-    Hint("Koppints egy jelölőre: akku, távolság, cím, mióta áll.", "marker"),
-    Hint("Koppints egy személyre a követéshez. Ha nem oszt meg, innen kérheted.", "rail"),
-    Hint("Megosztáskérésnél felül üzenet jön – a „Megosztás” gombbal azonnal bekapcsolod.", "share"),
+    Hint("Útvonaltervező: cím, kedvenc, társ vagy pont a térképen, több megálló, jármű. Más appból megosztott helyet is fogad.", "search"),
+    Hint("Cím: csak a megnyitott jelölő helye megy a címkeresőhöz. Az Engedélyeknél kapcsolható.", "address"),
+    Hint("Koppints egy társra: követed. Ha nem oszt meg, a koppintás lekéri a helyzetét.", "rail"),
+    Hint("Hosszan nyomva egy kapszulát: csillag (kérdés nélkül lekérhet, amíg néz), útvonal rögzítése, „Találjanak el hozzám”, út hozzá, mentett útvonalak.", "rail"),
+    Hint("Ha egy társ elindul, értesítést kapsz az indulás idejével.", "info"),
+    Hint("Navigáció közben: a sebességtáblát hosszan nyomva állítod a túllépés jelzését, az érkezési sávra koppintva látod a lépéseket.", "info"),
+    Hint("Az app magától frissül, amikor nem használod. A súgót a Beállítások → Súgó gombbal bármikor újraindíthatod.", "info"),
 )
 
 /** Bemutató buborékok az első indításnál (lépésenként). */
@@ -987,15 +1001,27 @@ fun BoxScope.HintBubbles(step: Int, onNext: () -> Unit, onSkip: () -> Unit, onDe
     // Elhelyezés és nyíl a webes .hint-* szabályok szerint (álló és fekvő elrendezésben)
     val place = hint.place
     val align: Alignment; val pad: PaddingValues
-    var arrowAlign = Alignment.TopStart; var arrowX = 0.dp; var arrowY = 0.dp; var arrowDeg = 45f
+    var arrowAlign = Alignment.TopStart; var arrowX = 0.dp; var arrowY = 0.dp; var arrowDeg = 45f; var arrow = place != "info"
     when {
+        // a márkanév balra fent; a beállítások gomb jobbra fent (44 dp, a széltől 9 dp)
+        !land && place == "brand" -> { align = Alignment.TopStart; pad = PaddingValues(start = 16.dp, top = insT + 56.dp); arrowAlign = Alignment.TopStart; arrowX = 40.dp; arrowY = (-6.4).dp; arrowDeg = 45f }
+        !land && place == "settings" -> { align = Alignment.TopEnd; pad = PaddingValues(end = 12.dp, top = insT + 56.dp); arrowAlign = Alignment.TopEnd; arrowX = (-13.4).dp; arrowY = (-6.4).dp; arrowDeg = 45f }
+        // a térkép jobb felső gombjai (iránytű, alatta nap / hold): a buborék balra tőlük, a nyíl jobbra a nap / hold gombra mutat
+        !land && place == "mapbtns" -> { align = Alignment.TopEnd; pad = PaddingValues(end = 77.dp, top = insT + 120.dp); arrowAlign = Alignment.TopEnd; arrowX = 6.4.dp; arrowY = 18.4.dp; arrowDeg = 135f }
+        // az útvonaltervező buborék a térkép jobb alsó sarkában (a közlekedés-választó tükörképe)
+        !land && place == "search" -> { align = Alignment.BottomEnd; pad = PaddingValues(end = 16.dp, bottom = 168.dp); arrowAlign = Alignment.BottomEnd; arrowX = (-25.6).dp; arrowY = 6.4.dp; arrowDeg = 225f }
         // a kapszula a fejléc jobb oldalán, a beállítások gomb előtt: a nyíl a közepére mutat
         !land && place == "share" -> { align = Alignment.TopEnd; pad = PaddingValues(end = 16.dp, top = insT + 56.dp); arrowAlign = Alignment.TopEnd; arrowX = (-61).dp; arrowY = (-6.4).dp; arrowDeg = 45f }
         !land && place == "transport" -> { align = Alignment.BottomStart; pad = PaddingValues(start = 16.dp, bottom = 168.dp); arrowAlign = Alignment.BottomStart; arrowX = 25.6.dp; arrowY = 6.4.dp; arrowDeg = 225f }
         !land && place == "rail" -> { align = Alignment.BottomStart; pad = PaddingValues(start = 16.dp, bottom = 120.dp); arrowAlign = Alignment.BottomStart; arrowX = 32.dp; arrowY = 6.4.dp; arrowDeg = 225f }
         !land && place == "address" -> { align = Alignment.BottomCenter; pad = PaddingValues(bottom = 128.dp); arrowAlign = Alignment.BottomCenter; arrowY = 6.4.dp; arrowDeg = 225f }
         !land -> { align = Alignment.TopCenter; pad = PaddingValues(top = (cfg.screenHeightDp * 0.4f).dp); arrowAlign = Alignment.BottomCenter; arrowY = 6.4.dp; arrowDeg = 225f }
-        place == "share" -> { align = Alignment.TopEnd; pad = PaddingValues(top = mT + 4.dp, end = mR + 176.dp + 14.4.dp); arrowAlign = Alignment.TopEnd; arrowX = 6.4.dp; arrowY = 16.dp; arrowDeg = 135f }
+        // fekvő mód: a jobb oldali sávban fentről márkanév, megosztás-kapszula, beállítások (a buborék balra, a nyíl jobbra mutat)
+        place == "brand" -> { align = Alignment.TopEnd; pad = PaddingValues(top = mT, end = mR + 176.dp + 14.4.dp); arrowAlign = Alignment.TopEnd; arrowX = 6.4.dp; arrowY = 16.dp; arrowDeg = 135f }
+        place == "share" -> { align = Alignment.TopEnd; pad = PaddingValues(top = mT + 48.dp, end = mR + 176.dp + 14.4.dp); arrowAlign = Alignment.TopEnd; arrowX = 6.4.dp; arrowY = 16.dp; arrowDeg = 135f }
+        place == "settings" -> { align = Alignment.TopEnd; pad = PaddingValues(top = mT + 100.dp, end = mR + 176.dp + 14.4.dp); arrowAlign = Alignment.TopEnd; arrowX = 6.4.dp; arrowY = 16.dp; arrowDeg = 135f }
+        place == "mapbtns" -> { align = Alignment.TopEnd; pad = PaddingValues(top = mT + 70.dp, end = mR + 256.dp); arrowAlign = Alignment.TopEnd; arrowX = 6.4.dp; arrowY = 18.4.dp; arrowDeg = 135f }
+        place == "search" -> { align = Alignment.BottomEnd; pad = PaddingValues(end = mR + 197.dp, bottom = mB + 73.6.dp); arrowAlign = Alignment.BottomEnd; arrowX = (-30.4).dp; arrowY = 6.4.dp; arrowDeg = 225f }
         place == "transport" -> { align = Alignment.BottomStart; pad = PaddingValues(start = mL + 12.dp, bottom = mB + 73.6.dp); arrowAlign = Alignment.BottomStart; arrowX = 25.6.dp; arrowY = 6.4.dp; arrowDeg = 225f }
         place == "rail" -> { align = Alignment.BottomEnd; pad = PaddingValues(end = mR + 176.dp + 14.4.dp, bottom = mB + 16.dp); arrowAlign = Alignment.BottomEnd; arrowX = 6.4.dp; arrowY = (-38.4).dp; arrowDeg = 135f }
         place == "address" -> { align = Alignment.BottomCenter; pad = PaddingValues(end = 192.dp, bottom = mB + 73.6.dp); arrowAlign = Alignment.BottomCenter; arrowY = 6.4.dp; arrowDeg = 225f }
@@ -1015,9 +1041,9 @@ fun BoxScope.HintBubbles(step: Int, onNext: () -> Unit, onSkip: () -> Unit, onDe
                             Txt(if (st + 1 < HINTS.size) "Tovább ${st + 1}/${HINTS.size}" else "Értem", size = 11.5f, weight = 600, color = pal.primaryForeground) }
                     }
                 }
-                // Nyíl: 0,7 rem-es elforgatott négyzet, csak két éle kerettel (a webes ::before)
+                // Nyíl: 0,7 rem-es elforgatott négyzet, csak két éle kerettel (a webes ::before); az általános tudnivalóknál nincs
                 val edge = pal.glassEdge; val fillC = pal.glassStrong
-                Box(Modifier.align(arrowAlign).offset(arrowX, arrowY).size(11.2.dp).rotate(arrowDeg).drawBehind {
+                if (arrow) Box(Modifier.align(arrowAlign).offset(arrowX, arrowY).size(11.2.dp).rotate(arrowDeg).drawBehind {
                     drawRect(fillC)
                     drawLine(edge, Offset(0f, 0f), Offset(size.width, 0f), 1.dp.toPx()); drawLine(edge, Offset(0f, 0f), Offset(0f, size.height), 1.dp.toPx())
                 })
