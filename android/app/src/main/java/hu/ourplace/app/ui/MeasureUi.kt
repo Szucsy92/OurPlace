@@ -61,12 +61,12 @@ fun MeasureSettings() {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(Modifier.weight(1f)) {
                 Txt("Mérés rögzítése", size = 14f, weight = 600)
-                Txt(if (st.active) "Fut: ${elapsed(st)} · ${st.fixes} fix" else "A helymeghatározás hangolásához. Jelöld közben, mit csinálsz; a térképen is tudod.",
+                Txt(if (st.active) "Fut: ${elapsed(st)} · ${st.fixes} fix" else "Jelöld közben, mit csinálsz",
                     size = 12f, color = pal.mutedForeground, lineHeight = 16f)
             }
             if (st.active) PPButton({ g.engine.stopMeasure(); g.toast("success", "Mérés mentve") }, variant = Variant.Destructive, small = true) { BtnText("Leállítás", it, true) }
             else PPButton({
-                if (g.engine.startMeasure(g.updater.installedVersionName())) g.toast("success", "Mérés indult – jelöld, ha állsz vagy sétálsz")
+                if (g.engine.startMeasure(g.updater.installedVersionName())) g.toast("success", "Mérés indult")
                 else g.toast("error", "A mérés nem indítható")
             }, small = true) { BtnText("Indítás", it, true) }
         }
@@ -82,7 +82,7 @@ fun MeasureSettings() {
                 IconBtn("trash-2", "Törlés", { g.engine.measure.delete(f) }, size = 32.dp)
             }
         }
-        if (st.files.isNotEmpty()) Txt("Megosztáskor a hely és az idő eltolódik (a mozgás méterre pontos marad), így az otthonod nem derül ki.",
+        if (st.files.isNotEmpty()) Txt("Megosztáskor a hely és az idő eltolódik",
             size = 10f, color = pal.mutedForeground, lineHeight = 14f)
     }
 }
@@ -97,7 +97,7 @@ fun MeasureBar(modifier: Modifier) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             RecDot()
             Txt("Mérés ${elapsed(st)} · ${st.fixes} fix", Modifier.weight(1f), size = 12f, weight = 600, maxLines = 1)
-            PPButton({ g.engine.stopMeasure(); g.toast("success", "Mérés mentve (Fejlesztői beállítások → Mérés)") },
+            PPButton({ g.engine.stopMeasure(); g.toast("success", "Mérés mentve") },
                 variant = Variant.Outline, small = true, height = 28.dp) { BtnText("Leállítás", it, true) }
         }
         LabelChips(st.label) { g.engine.measure.label(it) }

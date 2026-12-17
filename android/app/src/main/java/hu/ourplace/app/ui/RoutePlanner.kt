@@ -169,7 +169,7 @@ fun RoutePlannerSheet(people: List<PersonTarget>, compact: Boolean, onCompact: (
         delay(250); searching = true
         // Új gépelés megszakítja az előző keresést: ez nem hiba, nem írjuk ki. A részeredmények azonnal megjelennek.
         runCatching { searchPlaces(nameQuery, me.point) { partial -> hits = partial } }.onSuccess { hits = it }
-            .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; searchErr = it.message?.takeIf { m -> m.any { c -> c in "áéíóöőúüű" } } ?: "A helykereső most nem érhető el. Próbáld újra pár másodperc múlva." }
+            .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; searchErr = it.message?.takeIf { m -> m.any { c -> c in "áéíóöőúüű" } } ?: "A kereső most nem elérhető" }
         searching = false
     }
     /** Megálló hozzáadása az útvonalhoz. */
@@ -247,7 +247,7 @@ fun RoutePlannerSheet(people: List<PersonTarget>, compact: Boolean, onCompact: (
             } else {
                 // ── Gyors választás: Otthon, Munkahely, autó (parkoló), „itt parkolok” ──
                 QuickChips(favs, onGo = { f -> add(f.name, f.pos) }, onAssign = { k -> assign = k; runCatching { fr.requestFocus() } },
-                    onPark = { if (nav.parkHere()) g.toast("success", "Parkoló mentve – innen vissza tudsz navigálni.") else g.toast("warning", "Még nincs meg a helyzeted.") })
+                    onPark = { if (nav.parkHere()) g.toast("success", "Parkoló mentve") else g.toast("warning", "Még nincs helyzet") })
                 if (plan.stops.isEmpty() && assign == null) Column(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     // Gyakori, még nem mentett hely: felajánljuk mentésre
                     frequentCandidate(visits, favs)?.let { v -> FrequentCard(v, onSave = { k -> nav.saveFavorite(k, if (k == FavKind.STAR) v.name else k.label, v.pos); nav.markOffered(v) },
@@ -300,8 +300,8 @@ fun RoutePlannerSheet(people: List<PersonTarget>, compact: Boolean, onCompact: (
                         val best = plan.routes.minOfOrNull { it.timeS } ?: 0.0
                         plan.routes.forEachIndexed { i, r -> RouteCard(r, i, i == plan.selected, best, plan.routes.any { it.engine == "Betanított" }) { nav.selectRoute(i) } }
                         plan.note?.let { Txt(it, size = 11.5f, color = pal.warn, modifier = Modifier.padding(start = 4.dp), lineHeight = 15f) }
-                        if (plan.routes.size == 1 && plan.stops.size == 1) Txt("Nincs jelentősen eltérő másik útvonal.", size = 11f, color = pal.mutedForeground, modifier = Modifier.padding(start = 4.dp))
-                        if (plan.stops.size > 1) Txt("Több megállónál a tervező egy útvonalat ad; a sorrendet húzással módosíthatod.", size = 11f, color = pal.mutedForeground, modifier = Modifier.padding(start = 4.dp), lineHeight = 15f)
+                        if (plan.routes.size == 1 && plan.stops.size == 1) Txt("Nincs más útvonal", size = 11f, color = pal.mutedForeground, modifier = Modifier.padding(start = 4.dp))
+                        if (plan.stops.size > 1) Txt("Húzással átrendezheted", size = 11f, color = pal.mutedForeground, modifier = Modifier.padding(start = 4.dp), lineHeight = 15f)
                     }
                 }
                 Spacer(Modifier.height(10.dp))
@@ -525,8 +525,7 @@ fun NavBanner(a: ActiveNav, modifier: Modifier = Modifier) {
                         val side = when (hu.ourplace.app.domain.arrivalSide(a.route, st.at)) { 1 -> " · jobb oldalon"; -1 -> " · bal oldalon"; else -> "" }
                         Txt(st.name + side, size = 13f, color = pal.mutedForeground, maxLines = 1) } }
                     "reroute" -> Txt("Újratervezés…", size = 18f, weight = 700, display = true)
-                    "off" -> if (a.training) { Txt("Betanítás: saját úton haladsz", size = 16f, weight = 700); Txt("Nem tervezek újra, amíg a gombbal be nem fejezed.", size = 12f, color = pal.mutedForeground) }
-                        else { Txt("Letértél az útvonalról", size = 16f, weight = 700); Txt("Ha nem térsz vissza, újratervezem.", size = 12f, color = pal.mutedForeground) }
+                    "off" -> Txt(if (a.training) "Betanítás: saját út" else "Letértél az útvonalról", size = 16f, weight = 700)
                     else -> {
                         Txt(if (pr != null) fmtDist(pr.distToNext) else "…", size = 24f, weight = 700, mono = true, lineHeight = 28f)
                         val (main, sub) = m?.let { bannerText(it, pr?.next?.let { i -> a.route.maneuvers.getOrNull(i - 1) }) } ?: ("Kövesd az útvonalat" to null)
@@ -652,9 +651,9 @@ fun VoiceModePicker(mode: VoiceMode, onPick: (VoiceMode) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Segmented(VoiceMode.entries, mode, { it.label }, onPick)
         Txt(when (mode) {
-            VoiceMode.INFO -> "Utcák, útszámok, kijárat száma és település is."
-            VoiceMode.NORMAL -> "Az út nevét egyszer mondja, utána csak az irányt és a távot."
-            VoiceMode.NAV -> "Csak az irány: 3 km-nél, 1 km-nél és ott."
+            VoiceMode.INFO -> "Utca, útszám, kijárat, település"
+            VoiceMode.NORMAL -> "Útnév egyszer, utána irány és táv"
+            VoiceMode.NAV -> "Csak irány: 3 km, 1 km, ott"
         }, size = 11f, color = pal.mutedForeground, modifier = Modifier.padding(start = 4.dp))
     }
 }
@@ -670,21 +669,21 @@ fun NavSettingsPanel(onBack: () -> Unit) {
             Row(Modifier.fillMaxWidth().glassInset(16.dp).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Txt("Hangos bemondás", size = 14f, weight = 600)
-                    Txt("A telefon felolvasója mondja az irányokat (ha van magyar hang).", size = 12f, color = pal.mutedForeground, lineHeight = 16f)
+                    Txt("Magyar felolvasóhang kell", size = 12f, color = pal.mutedForeground, lineHeight = 16f)
                 }
                 PPSwitch(prefs.navVoice, { on -> g.updatePrefs { it.copy(navVoice = on) } })
             }
             Row(Modifier.fillMaxWidth().glassInset(16.dp).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Txt("Félbehagyott navigáció folytatása", size = 14f, weight = 600)
-                    Txt("Frissítés vagy bezárás után újraindításkor kérdés nélkül folytatja az utat.", size = 12f, color = pal.mutedForeground, lineHeight = 16f)
+                    Txt("Újraindításkor kérdés nélkül", size = 12f, color = pal.mutedForeground, lineHeight = 16f)
                 }
                 PPSwitch(prefs.resumeNav, { on -> g.updatePrefs { it.copy(resumeNav = on) } })
             }
             Row(Modifier.fillMaxWidth().glassInset(16.dp).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Txt("Zárképernyő felett is", size = 14f, weight = 600)
-                    Txt("Ha az app előtérben volt, a bekapcsoló gombra a zár feloldása nélkül is látszik. Navigáció közben mindig így működik; ez a navigáción kívülre is kiterjeszti. Ilyenkor a telefonod feloldás nélkül is mutatja a térképet.",
+                    Txt("Navigáción kívül is, feloldás nélkül",
                         size = 12f, color = pal.mutedForeground, lineHeight = 16f)
                 }
                 PPSwitch(prefs.overLock, { on -> g.updatePrefs { it.copy(overLock = on) } })
@@ -692,7 +691,7 @@ fun NavSettingsPanel(onBack: () -> Unit) {
             Row(Modifier.fillMaxWidth().glassInset(16.dp).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Txt("Képernyő felkapcsolása manővernél", size = 14f, weight = 600)
-                    Txt("Zárt képernyőnél kanyar, kijárat, körforgalom előtt pár másodpercre felkapcsol: a navigáció (vagy az értesítés a piktogrammal) látszik, utána magától kikapcsol.",
+                    Txt("Kanyar előtt pár másodpercre",
                         size = 12f, color = pal.mutedForeground, lineHeight = 16f)
                 }
                 PPSwitch(prefs.wakeOnTurn, { on -> g.updatePrefs { it.copy(wakeOnTurn = on) } })
@@ -707,10 +706,10 @@ fun NavSettingsPanel(onBack: () -> Unit) {
             }
             Column(Modifier.fillMaxWidth().glassInset(16.dp).padding(12.dp)) {
                 Txt("Teherautó adatai", size = 14f, weight = 600)
-                Txt("Ezekkel kerüli a tervező a magassági, szélességi, tömeg- és behajtási korlátozásokat (az OSM-ben jelölt táblák alapján).", size = 12f, color = pal.mutedForeground, lineHeight = 16f)
+                Txt("A korlátozások elkerüléséhez", size = 12f, color = pal.mutedForeground, lineHeight = 16f)
                 TruckEditor(prefs.truck) { t -> g.updatePrefs { it.copy(truck = t) } }
             }
-            Txt("Útvonal: Valhalla (FOSSGIS), keresés: Photon (komoot), tartalék: Nominatim, hiányzó házszám: Overpass – mind OpenStreetMap-adatokkal. Települések és irányítószámok: GeoNames (CC BY 4.0), a telefonon. A tervezéskor a megállók és a helyzeted ezekhez a szolgáltatókhoz kerül.",
+            Txt("Valhalla (FOSSGIS), Photon (komoot), Nominatim, Overpass – © OpenStreetMap. GeoNames (CC BY 4.0). Tervezéskor a megállók és a helyzeted ezekhez kerül.",
                 size = 11f, color = pal.mutedForeground, lineHeight = 15f)
         }
     }
@@ -740,7 +739,7 @@ fun FavoritesPanel(onBack: () -> Unit) {
     BackHeader("Kedvenc helyek", onBack)
     ElasticScroll(Modifier.padding(horizontal = 16.dp), maxHeight = dlgMax(560.dp, 100.dp)) {
         Column(Modifier.fillMaxWidth().padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (favs.isEmpty()) Txt("Még nincs mentett hely. Az útvonaltervezőben az Otthon / Munkahely gombbal, a megálló csillagával vagy az „Itt parkolok” gombbal menthetsz.",
+            if (favs.isEmpty()) Txt("Még nincs mentett hely",
                 size = 12f, color = pal.mutedForeground, lineHeight = 16f)
             favs.sortedBy { it.kind.ordinal }.forEach { f ->
                 Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {

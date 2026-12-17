@@ -116,7 +116,7 @@ private suspend fun fastRoutes(stops: List<LatLng>, o: RouteOptions, alternates:
         if (gain < 60 || other.timeS > best.timeS * 0.97) return@withContext main
         // Nagy különbségnél (≥ 3 perc és ≥ 10 %) az OSRM útja a javasolt; kisebbnél csak alternatívaként jelenik meg
         if (gain >= 180 && other.timeS <= best.timeS * 0.9) {
-            fallbackNote = "A javasolt útvonalat a második tervező (OSRM) találta gyorsabbnak, ${Math.round(gain / 60)} perccel; a fő tervező változatai alatta vannak."
+            fallbackNote = "OSRM: ${Math.round(gain / 60)} perccel gyorsabb"
             listOf(other) + main
         } else main + other
     } finally { second?.cancel() }
@@ -124,22 +124,21 @@ private suspend fun fastRoutes(stops: List<LatLng>, o: RouteOptions, alternates:
 
 /** A fő tervezés: Valhalla (kétszer próbálva), hálózati hibánál az OSRM tartalék. */
 private suspend fun primaryRoutes(stops: List<LatLng>, o: RouteOptions, alternates: Int, heading: Double?): List<NavRoute> {
-    var netErr: Exception? = null
     for (attempt in 0 until 2) {
         try { fallbackNote = null; return valhalla(stops, o, alternates, heading) }
-        catch (e: java.io.IOException) { netErr = e; if (attempt == 0) kotlinx.coroutines.delay(800) }
+        catch (e: java.io.IOException) { if (attempt == 0) kotlinx.coroutines.delay(800) }
     }
     // A Valhalla nem érhető el (időtúllépés, hálózati hiba): tartalék
     try {
         val r = osrm(stops, o, alternates > 0 && stops.size == 2)
         fallbackNote = when {
-            o.vehicle == Vehicle.TRUCK -> "A fő tervező most nem érhető el: autós útvonal, a teherautó-korlátozások NINCSENEK figyelembe véve."
-            else -> "A fő tervező most nem érhető el: tartalék útvonaltervezővel számolva."
+            o.vehicle == Vehicle.TRUCK -> "Tartalék tervező: teherautó-korlátozások NÉLKÜL"
+            else -> "Tartalék tervezővel"
         }
         return r
     } catch (e: Exception) {
         if (e is kotlinx.coroutines.CancellationException) throw e
-        error("Az útvonaltervező most nem érhető el. Ellenőrizd a netet, és próbáld újra." + if (netErr != null) "" else "")
+        error("A tervező most nem elérhető")
     }
 }
 
@@ -172,9 +171,9 @@ private fun valhalla(stops: List<LatLng>, o: RouteOptions, alternates: Int, head
             // A Valhalla hibaüzenete (pl. „No path could be found”): érthető magyar szöveggé
             val msg = runCatching { JSONObject(text).optString("error") }.getOrNull().orEmpty()
             error(when {
-                msg.contains("path", true) -> "Ezzel a járművel és beállításokkal nincs útvonal."
-                msg.contains("location", true) || msg.contains("edge", true) -> "Egy pont túl messze van az úthálózattól."
-                else -> "Az útvonaltervező hibát adott ($code)."
+                msg.contains("path", true) -> "Nincs útvonal ezzel a járművel"
+                msg.contains("location", true) || msg.contains("edge", true) -> "Egy pont túl messze van az úttól"
+                else -> "Tervezési hiba ($code)"
             })
         }
         // A leggyorsabb legyen a javasolt (egyenlő időnél a rövidebb); a többi alternatíva utána
@@ -213,7 +212,7 @@ private val searchCache = object : LinkedHashMap<String, List<PlaceHit>>(32, .75
 }
 /** Egyszerre legfeljebb 2 kérés a keresőszolgáltatóhoz (a sok párhuzamos kérést a Photon elutasíthatja). */
 private val geoSlots = kotlinx.coroutines.sync.Semaphore(2)
-private const val SEARCH_DOWN = "A helykereső most nem érhető el. Próbáld újra pár másodperc múlva."
+private const val SEARCH_DOWN = "A kereső most nem elérhető"
 /** Találat azonosítója a duplikátumok kiszűréséhez. */
 private fun hitKey(h: PlaceHit) = "${norm(h.title)}|${norm(h.subtitle ?: "")}"
 

@@ -160,7 +160,7 @@ class AppGraph(val app: Application) {
                     val silent = !manual && updater.silentPossible(r.versionCode)
                     availableUpdate.value = r; updateDismissed.value = silent; updateCheck.value = "idle"
                     if (silent) {
-                        if (updater.firstAnnounce(r.versionCode)) toast("info", "Új verzió: v${r.version} – bezáráskor magától települ")
+                        if (updater.firstAnnounce(r.versionCode)) toast("info", "Új verzió: v${r.version}")
                         if (updateStatus.value != "downloading") scope.launch {
                             updateStatus.value = "downloading"; updatePercent.value = null
                             updateStatus.value = if (fetchApk(r) { updatePercent.value = it } != null) "ready" else "idle"
@@ -312,8 +312,8 @@ class AppGraph(val app: Application) {
     /** Az állandó értesítés szövege megosztás nélkül: ki látja épp (lekérés), vagy hogy lekérhető vagy. */
     fun idleText(): String? {
         val by = engine.state.value.pulledBy
-        if (by.isNotEmpty()) return by.joinToString(", ") { peers.state.value.people[it]?.name ?: "Valaki" } + " épp látja a helyzetedet"
-        return if (standby.value) "Lekérhető vagy: a csillagozott társaid megnézhetik, hol vagy" else null
+        if (by.isNotEmpty()) return by.joinToString(", ") { peers.state.value.people[it]?.name ?: "Valaki" } + " látja a helyzeted"
+        return if (standby.value) "Lekérhető vagy" else null
     }
     /** Helyzetkérés érkezett: csillagozott társnak kérdés nélkül indul (amíg nézi, csak ő látja); különben a szokásos kérés. */
     private fun onAsk(dev: String): String {
@@ -360,16 +360,16 @@ class AppGraph(val app: Application) {
     fun joinRoom(token: String, name: String?, color: String?, ownerKey: String?) {
         val existing = rooms.value.firstOrNull { it.token == token }
         when {
-            existing?.owner == true -> toast("info", "Ez a te szobád: ugyanarról az eszközről nem veheted fel magad tagként.")
+            existing?.owner == true -> toast("info", "Ez a saját szobád")
             store.loadControls().any { it.kind == "kick" && it.token == token && it.target == deviceId } ->
-                toast("error", "Ebből a szobából a létrehozó eltávolított, ezért nem csatlakozhatsz újra.")
+                toast("error", "Ebből a szobából eltávolítottak")
             existing != null -> if (existing.ownerKey == null && ownerKey != null) {
                 setRooms(rooms.value.map { if (it.token == token && it.ownerKey == null) it.copy(ownerKey = ownerKey) else it })
-                toast("success", "A gazda kulcsa hozzáadva: a szoba törlése és az eltávolítások mostantól hozzád is megérkeznek.")
-            } else toast("info", "Ebben a szobában már benne vagy.")
+                toast("success", "Gazdakulcs hozzáadva")
+            } else toast("info", "Már benne vagy")
             else -> {
                 setRooms(addRoom(rooms.value, SavedRoom(token, name?.takeIf { it.isNotBlank() } ?: "Meghívott szoba", false, System.currentTimeMillis(), color?.takeIf { isRoomColor(it) } ?: DEFAULT_ROOM_COLOR, ownerKey)))
-                toast("success", "Csatlakoztál. Amint a többiek is online vannak, látjátok egymást.")
+                toast("success", "Csatlakoztál")
             }
         }
     }
@@ -381,7 +381,7 @@ class AppGraph(val app: Application) {
         if (r.owner && r.ownerPrivateKey != null && r.ownerKey != null) peers.sendControl(signRoomControl(token, RoomAuthority(r.ownerKey, r.ownerPrivateKey), "close", null))
         peers.forgetRoom(token)
         setRooms(removeRoom(rooms.value, token))
-        toast("success", if (r.owner) (if (r.ownerPrivateKey != null) "A szoba törölve." else "A régi szobát eltávolítottam erről a készülékről.") else "Kiléptél a szobából.")
+        toast("success", if (r.owner) "Szoba törölve" else "Kiléptél a szobából")
     }
     /** Tag kizárása a szobából (gazdaként, aláírt művelettel). */
     fun kick(token: String, dev: String) {
@@ -393,7 +393,7 @@ class AppGraph(val app: Application) {
     private fun onRoomGone(token: String, reason: String) {
         val room = rooms.value.firstOrNull { it.token == token }
         setRooms(removeRoom(rooms.value, token)); closedRooms.tryEmit(token to reason)
-        if (room != null && !room.owner) toast("info", if (reason == "kicked") "A létrehozó eltávolított ${article(room.name)} „${room.name}” szobából." else "${cap(article(room.name))} „${room.name}” szobát a létrehozója törölte.")
+        if (room != null && !room.owner) toast("info", if (reason == "kicked") "Eltávolítottak: „${room.name}”" else "„${room.name}” megszűnt")
     }
 
     // ───────── Értesítés ─────────
@@ -408,7 +408,7 @@ class AppGraph(val app: Application) {
         val open = android.app.PendingIntent.getActivity(app, 0, Intent(app, hu.ourplace.app.ui.MainActivity::class.java), android.app.PendingIntent.FLAG_IMMUTABLE)
         runCatching {
             nm.notify("departure".hashCode() xor dev.hashCode(), NotificationCompat.Builder(app, "departures").setSmallIcon(R.drawable.ic_stat)
-                .setContentTitle("$name elindult").setContentText("$hm-kor elhagyta a helyet, ahol eddig állt. Koppints, ha meg szeretnéd nézni.")
+                .setContentTitle("$name elindult").setContentText(hm)
                 .setWhen(at).setShowWhen(true).setContentIntent(open).setAutoCancel(true).build())
         }
     }
@@ -419,7 +419,7 @@ class AppGraph(val app: Application) {
         nm.createNotificationChannel(NotificationChannel("asks", "Megosztáskérések", NotificationManager.IMPORTANCE_HIGH))
         val name = peers.state.value.people[dev]?.name ?: "Valaki"
         val open = android.app.PendingIntent.getActivity(app, 0, Intent(app, hu.ourplace.app.ui.MainActivity::class.java), android.app.PendingIntent.FLAG_IMMUTABLE)
-        nm.notify(dev.hashCode(), NotificationCompat.Builder(app, "asks").setSmallIcon(R.drawable.ic_stat).setContentTitle("Megosztást kér")
-            .setContentText("$name szeretné látni a helyzetedet").setContentIntent(open).setAutoCancel(true).build())
+        nm.notify(dev.hashCode(), NotificationCompat.Builder(app, "asks").setSmallIcon(R.drawable.ic_stat).setContentTitle("$name kéri a helyzeted")
+            .setContentIntent(open).setAutoCancel(true).build())
     }
 }

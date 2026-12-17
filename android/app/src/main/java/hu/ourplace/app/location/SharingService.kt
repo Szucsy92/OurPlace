@@ -187,7 +187,7 @@ class SharingService : Service() {
             nm.createNotificationChannel(android.app.NotificationChannel("resume", "Folytatás", NotificationManager.IMPORTANCE_DEFAULT))
             val open = PendingIntent.getActivity(ctx, 0, Intent(ctx, hu.ourplace.app.ui.MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
             runCatching { nm.notify(9, androidx.core.app.NotificationCompat.Builder(ctx, "resume").setSmallIcon(hu.ourplace.app.R.drawable.ic_stat)
-                .setContentTitle("OurPlace: koppints a folytatáshoz").setContentText("A megosztás / lekérhetőség a telefon újraindítása után megnyitásra vár.")
+                .setContentTitle("Koppints a folytatáshoz")
                 .setContentIntent(open).setAutoCancel(true).build()) }
         }
         fun notification(ctx: Context, nav: String?, sharing: Boolean, nn: hu.ourplace.app.location.NavNotif? = null, alert: Boolean = false, idle: String? = null): android.app.Notification {
@@ -195,15 +195,16 @@ class SharingService : Service() {
             nm.createNotificationChannel(NotificationChannel(CHANNEL, "Helymegosztás és navigáció", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) })
             nm.createNotificationChannel(NotificationChannel(CHANNEL_TURN, "Navigáció – manőverek", NotificationManager.IMPORTANCE_HIGH).apply {
                 setShowBadge(false); setSound(null, null); enableVibration(false); lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
-                description = "Kanyar, kijárat, körforgalom előtt felvillan a zárképernyőn / Always On Display-en (hang nélkül; a bemondás a hangszóróból szól)."
+                description = "Kanyar előtt felvillan a zárképernyőn"
             })
             val open = PendingIntent.getActivity(ctx, 0, Intent(ctx, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
             fun action(label: String, exit: Boolean) = NotificationCompat.Action.Builder(0, label, PendingIntent.getService(ctx, if (exit) 2 else 1,
                 Intent(ctx, SharingService::class.java).setAction(ACTION_STOP).putExtra(EXTRA_EXIT, exit), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)).build()
             val iconId = nn?.let { ctx.resources.getIdentifier("ic_" + it.icon.replace('-', '_'), "drawable", ctx.packageName) }?.takeIf { it != 0 } ?: R.drawable.ic_stat
             val b = NotificationCompat.Builder(ctx, if (alert && nn != null) CHANNEL_TURN else CHANNEL).setSmallIcon(iconId)
-                .setContentTitle(nn?.title ?: if (nav != null) "OurPlace · navigáció" else "OurPlace")
-                .setContentText(nn?.text ?: nav ?: if (sharing) "A helyzeted meg van osztva a szobáiddal" else idle ?: "Helymeghatározás")
+                // Csak a lényeg: navigációnál a manőver, különben egyetlen sor („Megosztod a helyzeted”, „Lekérhető vagy”)
+                .setContentTitle(nn?.title ?: if (nav != null) "Navigáció" else if (sharing) "Megosztod a helyzeted" else idle ?: "Helymeghatározás")
+                .setContentText(nn?.text ?: nav)
                 .setOngoing(true).setOnlyAlertOnce(!alert).setShowWhen(false).setSilent(!alert)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setCategory(if (nav != null || nn != null) NotificationCompat.CATEGORY_NAVIGATION else NotificationCompat.CATEGORY_SERVICE).setContentIntent(open)

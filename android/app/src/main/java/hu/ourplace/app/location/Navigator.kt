@@ -130,13 +130,13 @@ class Navigator(
     /** A traffipax-gomb: a mostani helyet és haladási irányt mérőként menti. */
     fun teachCamera() {
         val p = engine.state.value.point
-        if (p == null) { toast("warning", "Még nincs meg a helyzeted, a mérőt nem tudtam menteni."); return }
+        if (p == null) { toast("warning", "Még nincs helyzet"); return }
         val a = _active.value
         val heading = engine.travelCourse() ?: a?.let { n -> n.progress?.let { routeBearing(n.route, it.snap.seg) } }
         if (saveCameras(addCamera(_learnedCams.value, Camera(p, heading, System.currentTimeMillis())))) {
             engine.logNote("Kamera tanítva itt: ${"%.5f".format(p.lat)}, ${"%.5f".format(p.lng)}")
-            cameras.taught(p); toast("success", "Traffipax mentve (összesen ${_learnedCams.value.size}).")
-        } else toast("error", "A mérőt nem sikerült menteni.")
+            cameras.taught(p); toast("success", "Traffipax mentve")
+        } else toast("error", "Nem sikerült menteni")
     }
     /** Egy tanított mérő törlése. */
     fun removeCamera(c: Camera) { saveCameras(_learnedCams.value - c) }
@@ -315,7 +315,7 @@ class Navigator(
             offerAsks++
             val offer = ReturnOffer(gain, enterM); _offer.value = offer
             val min = Math.round(gain / 60).toInt()
-            cues.tryEmit(NavCue("route", "Vissza az autópályára? Kb. $min perccel gyorsabb.")); say("Visszamenjek az autópályára? Körülbelül $min perccel gyorsabb lenne.")
+            cues.tryEmit(NavCue("route", "Autópálya: $min perccel gyorsabb")); say("Visszamenjek az autópályára? Körülbelül $min perccel gyorsabb lenne.")
             delay(45_000)
             if (_offer.value === offer) { _offer.value = null; offerNotBefore = System.currentTimeMillis() + 180_000 }
         }
@@ -343,12 +343,12 @@ class Navigator(
     /** Útvonal-tanítás indítása (a ténylegesen megtett út rögzítése). */
     private fun startTraining() {
         val a = _active.value
-        if (a == null || a.arrived) { toast("warning", "Az útvonal betanítása navigáció közben indítható: előbb indíts egy útvonalat."); return }
+        if (a == null || a.arrived) { toast("warning", "Előbb indíts navigációt"); return }
         val dest = a.legStops.lastOrNull() ?: return
         trainPlanned = a.route; trainDest = dest; trainVeh = a.vehicle
         _train.value = TrainState(listOfNotNull(engine.state.value.point), System.currentTimeMillis())
         _active.update { it?.copy(training = true) }
-        toast("info", "Betanítás elindult: haladj a saját utadon, a gombbal fejezheted be.")
+        toast("info", "Betanítás elindult")
     }
 
     /** A betanítás vége: a megtett út, az eredeti terv és az úticél mentése (a navigáció leállásakor / megérkezéskor is). */
@@ -358,13 +358,13 @@ class Navigator(
         val r = trainPlanned; val dest = trainDest; trainPlanned = null; trainDest = null
         if (r == null || dest == null) return
         val len = pathLengthM(t.points)
-        if (t.points.size < 3 || len < 150) { toast("warning", "A betanított szakasz túl rövid, nem mentettem el."); return }
+        if (t.points.size < 3 || len < 150) { toast("warning", "Túl rövid, nem mentve"); return }
         val from = locateOnRoute(r, t.points.first(), null).seg; val to = locateOnRoute(r, t.points.last(), null).seg
         val now = System.currentTimeMillis()
         val tr = TrainedRoute(UUID.randomUUID().toString(), now, dest.name, dest.at, trainVeh.key, r.points, r.timeS, r.lengthM,
             t.points, len, (now - t.startedAt) / 1000.0, from, to)
         _trained.value = (listOf(tr) + _trained.value).take(MAX_TRAINED); store.saveTrained(_trained.value)
-        toast("success", "Útvonal betanítva: ${dest.name} (${fmtDist(len)}). A következő tervezésnél ezt ajánlom.")
+        toast("success", "Útvonal betanítva: ${dest.name}")
     }
     /** Egy betanított útvonal törlése. */
     fun removeTrained(id: String) { _trained.value = _trained.value.filterNot { it.id == id }; store.saveTrained(_trained.value) }
@@ -446,7 +446,7 @@ class Navigator(
         val st = _plan.value.stops
         if (st.isEmpty()) { _plan.update { it.copy(routes = emptyList(), busy = false, error = null) }; return }
         val me = engine.state.value.point
-        if (me == null) { _plan.update { it.copy(routes = emptyList(), busy = false, error = "Még nincs meg a helyzeted – kapcsold be a helymeghatározást.") }; return }
+        if (me == null) { _plan.update { it.copy(routes = emptyList(), busy = false, error = "Kapcsold be a helymeghatározást") }; return }
         _plan.update { it.copy(busy = true, error = null) }
         planJob = scope.launch {
             delay(250)                                    // gyors egymás utáni változásoknál csak egyszer kérdezünk
@@ -524,7 +524,7 @@ class Navigator(
                 // Az autópályáról való lehajtás (nem gyors úton megyünk már): autópálya nélkül tervezünk tovább, és csak később, ha megéri, kérdezünk vissza
                 if (!avoidMotorway && wasOnMotorway(a) && (speed ?: 0.0) < 27.0 && a.route.hasHighway) {
                     avoidMotorway = true; offerCheckPos = p; offerNotBefore = now + 90_000
-                    cues.tryEmit(NavCue("route", "Letértél az autópályáról: autópálya nélkül tervezek tovább."))
+                    cues.tryEmit(NavCue("route", "Autópálya nélkül tovább"))
                 }
                 reroute(p); return
             }
@@ -688,7 +688,7 @@ class Navigator(
         val a = _active.value ?: return
         lastReroute = System.currentTimeMillis()
         _active.value = a.copy(rerouting = true)
-        cues.tryEmit(NavCue("route", "Útvonal újratervezése…")); say("Útvonal újratervezése.")
+        cues.tryEmit(NavCue("route", "Újratervezés…")); say("Útvonal újratervezése.")
         scope.launch {
             // Menetirány csak a GPS-ből (az iránytű a telefon tájolása – tartóban / zsebben rossz irányba kényszerítené az útvonalat)
             val heading = engine.travelCourse()
@@ -761,7 +761,7 @@ class Navigator(
                     start()
                     cues.tryEmit(NavCue("navigation", "Navigáció folytatása: ${stops.last().name}"))
                 }
-                .onFailure { e -> if (e !is CancellationException) { engine.setNavigating(false); cues.tryEmit(NavCue("x", "A navigáció nem folytatható: ${e.message ?: "hiba"}")) } }
+                .onFailure { e -> if (e !is CancellationException) { engine.setNavigating(false); cues.tryEmit(NavCue("x", "A navigáció nem folytatható")) } }
         } else if (saved != null) store.clearNavResume()
     }
 

@@ -93,18 +93,15 @@ fun TrainedPanel(onBack: () -> Unit) {
     fun copy(label: String, text: String) {
         runCatching { (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText(label, text)) }
             .onSuccess { g.toast("success", "$label másolva") }
-            .onFailure { g.toast("error", "Nem sikerült a vágólapra másolni (túl nagy lehet az útvonal).") }
+            .onFailure { g.toast("error", "Nem sikerült másolni") }
     }
     BackHeader("Betanítások és traffipaxok", onBack)
     ElasticScroll(Modifier.padding(horizontal = 16.dp), maxHeight = dlgMax(560.dp, 100.dp)) {
         Column(Modifier.fillMaxWidth().padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Txt("Navigáció közben a térkép jobb alsó gombjával tanítható: addig rögzítjük, merre haladsz, amíg újra rá nem koppintasz. " +
-                "Ugyanehhez az úticélhoz a következő tervezésnél, ha a terv áthalad a betanított szakasz elején, ezt ajánljuk elsőként; " +
-                "a tervező saját útja alternatíva marad. Minden bejegyzés az úticélt, az eredeti tervezett és a betanított útvonalat is tartalmazza; csak ezen a telefonon tároljuk.",
-                size = 12f, color = pal.mutedForeground, lineHeight = 16f)
+            Txt("A betanított utat ajánlja elsőként ugyanahhoz az úticélhoz. Csak ezen a telefonon.", size = 12f, color = pal.mutedForeground, lineHeight = 16f)
             val cams by g.navigator.learnedCameras.collectAsState()
             Txt("Tanított traffipaxok (${cams.size})", size = 13f, weight = 600)
-            if (cams.isEmpty()) Txt("Még nincs mentett traffipax. A térképen a kamera gombbal rögzíthetsz.", size = 12f, color = pal.mutedForeground)
+            if (cams.isEmpty()) Txt("Még nincs mentett traffipax", size = 12f, color = pal.mutedForeground)
             if (cams.isNotEmpty()) TextBtn("Mind másolása", { copy("Traffipaxok", g.navigator.camerasExport()) }, Modifier.fillMaxWidth(), variant = Variant.Outline, small = true, icon = "copy")
             cams.asReversed().forEach { c ->
                 Row(Modifier.fillMaxWidth().glassInset().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {

@@ -10,6 +10,7 @@
 //   • Megosztás-kapcsoló (dinamikus kapszula, pulzálással)
 //   • Közlekedés-választó
 //   • Személykapszula
+//   • Kapszula-fény (körbefutó fénycsík lekéréskor / koppintáskor, kijelölő keret)
 //   • Térképes pont-kijelölés
 //   • Személy-buborék
 //   • Súgóbuborékok
@@ -67,6 +68,7 @@ import hu.ourplace.app.data.lookupAddress
 import hu.ourplace.app.domain.*
 import hu.ourplace.app.p2p.RemotePerson
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.text.Collator
 import java.util.Locale
@@ -133,6 +135,14 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
     var resumeTick by remember { mutableIntStateOf(0) }
     /** Akiknek a lekérése ebben a munkamenetben sikerült (megjött a helyzetük): visszatéréskor csak őket kérjük újra (mást nem zavarunk). */
     val pulledOk = remember { mutableSetOf<String>() }
+    /** Akinek a helyzetét épp lekérjük (a kapszuláján addig fut a fény, amíg meg nem jön a jelölője). */
+    var askFollow by remember { mutableStateOf<String?>(null) }
+    /** Kapszula-fény: koppintásonként (és sikeres lekérésnél) egy körbefutás – kapszulánként számláló. */
+    val sweeps = remember { mutableStateMapOf<String, Int>() }
+    /** Egy körbefutás a kapszulán (koppintás: a folyamat elindult; siker: utána a kijelölés). */
+    fun sweep(id: String) { sweeps[id] = (sweeps[id] ?: 0) + 1 }
+    /** A saját helyzetünket keressük (a saját kapszulán addig fut a fény, amíg meg nem jön; legfeljebb 30 mp). */
+    var selfSearch by remember { mutableStateOf(false) }
     var openAt by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val lifeOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
     DisposableEffect(lifeOwner) {
@@ -154,22 +164,20 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
     LaunchedEffect(Unit) {
         g.peers.askReplies.collect { (dev, st) ->
             val n = g.peers.state.value.people[dev]?.name ?: "Ő"
-            if (st == "ask" || st == "noperm" || st == "nobg") pullStop.add(dev)
+            if (st == "ask" || st == "noperm" || st == "nobg") { pullStop.add(dev); if (askFollow == dev) askFollow = null }   // a kapszula fénye leáll
             when (st) {
-                "ask" -> g.toast("info", "$n nem csillagozott téged: értesítést kapott a kérésről, ő dönt.")
-                "noperm" -> g.toast("info", "$n telefonján nincs helyengedély, ezért nem tudja elküldeni a helyzetét.")
-                "nobg" -> g.toast("info", "$n telefonján a helyengedély nem „Mindig”: lezárt képernyőnél nem tudja elküldeni a helyzetét.")
+                "ask" -> g.toast("info", "$n jóváhagyására vár")
+                "noperm" -> g.toast("info", "$n: nincs helyengedély")
+                "nobg" -> g.toast("info", "$n: a helyengedély nem „Mindig”")
             }
         }
     }
-    // Helyzetkérés után: amint megjön a helyzete, a térkép rá áll (követés), így a lekérés addig tart, amíg nézzük
-    var askFollow by remember { mutableStateOf<String?>(null) }
     var selectReq by remember { mutableStateOf<SelectReq?>(null) }
     var fitReq by remember { mutableStateOf<FitReq?>(null) }
     val recActions = remember { RecActions(
         stop = { id -> g.recorder.stop(id); fitReq = FitReq(id, (fitReq?.n ?: 0) + 1) },
-        save = { id -> g.recorder.save(id); g.toast("success", "Útvonal mentve a listába.") },
-        discard = { id -> g.recorder.discard(id); g.toast("success", "Útvonal törölve.") },
+        save = { id -> g.recorder.save(id); g.toast("success", "Útvonal mentve") },
+        discard = { id -> g.recorder.discard(id); g.toast("success", "Útvonal törölve") },
         hide = { id -> g.recorder.hide(id) }) }
     val selfTrack by g.engine.track.collectAsState()
     var compassRot by remember { mutableFloatStateOf(0f) }
@@ -209,7 +217,7 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
                 // Egy sima webcím, amiben nincs hely (pl. fiók-megerősítés): a böngészőnek adjuk, nem hibaüzenet
                 val bare = txt.trim()
                 if (Regex("^https?://\\S+$").matches(bare)) openInBrowser(ctx, android.net.Uri.parse(bare))
-                else g.toast("warning", "Ebből a linkből nem olvasható ki hely.")
+                else g.toast("warning", "A linkben nincs hely")
                 return@collect
             }
             if (g.navigator.active.value == null) g.navigator.openPlanner()      // előbb az alapértelmezett jármű, utána a megálló (különben a régi járművel tervezne)
@@ -231,14 +239,14 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
     LaunchedEffect(permTick, dialog) {
         if (dialog != null || !Perms.anyLocation(ctx) || Perms.fine(ctx) || preciseNags >= 2) return@LaunchedEffect
         preciseNags++
-        toasts.add(ToastMsg("warning", "Csak hozzávetőleges a helyzeted", "A „Pontos hely” ki van kapcsolva, ezért a jelölőd akár több száz métert is tévedhet.",
+        toasts.add(ToastMsg("warning", "Hozzávetőleges helyzet", "Kapcsold be a „Pontos hely”-et",
             "Pontosítás" to { if (preciseAsked) Perms.openSettings(ctx) else { preciseAsked = true; actions.requestLocation() } }, 12000))
     }
     LaunchedEffect(Unit) { g.toasts.collect { toasts.add(it) } }
     LaunchedEffect(Unit) { g.shareRequests.collect { dev ->
         val who = g.peers.state.value.people[dev]?.name ?: "Egy szobatársad"
-        if (g.engine.state.value.sharing) toasts.add(ToastMsg("info", "$who kérte a helyzetedet – a megosztás már be van kapcsolva."))
-        else toasts.add(ToastMsg("info", "$who szeretné látni, merre vagy", "Egy koppintással bekapcsolhatod a megosztást.", "Megosztás" to { g.engine.setPermissionGranted(Perms.anyLocation(ctx)); g.engine.setSharing(true) }, 15000))
+        // Bekapcsolt megosztásnál nincs teendő (már látja): nem szólunk
+        if (!g.engine.state.value.sharing) toasts.add(ToastMsg("info", "$who kéri a helyzeted", null, "Megosztás" to { g.engine.setPermissionGranted(Perms.anyLocation(ctx)); g.engine.setSharing(true) }, 15000))
     } }
     val askAddress = dialog == null && prefs.addressConsent == "ask" && !addressAskHidden && profile != null
     LaunchedEffect(askAddress) { if (askAddress) { delay(30000); addressAskHidden = true } }
@@ -272,7 +280,7 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
     val askArrived = askFollow?.let { d -> mapPeople.any { it.id == d } } == true
     LaunchedEffect(askFollow, askArrived) {
         val d = askFollow ?: return@LaunchedEffect
-        if (askArrived) { pulledOk.add(d); follow = FollowReq(d, (follow?.request ?: 0) + 1); askFollow = null }
+        if (askArrived) { pulledOk.add(d); follow = FollowReq(d, (follow?.request ?: 0) + 1); askFollow = null; sweep(d) }
         else { kotlinx.coroutines.delay(60_000); askFollow = null }
     }
     // Visszatérés (feloldott zárképernyő / háttérből elővett app): ha még mindig őt követjük, és korábban sikerült lekérni,
@@ -283,11 +291,13 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
     val followId = follow?.id?.takeIf { it != SELF }
     val followP = followId?.let { net.people[it] }
     val needPull = followId != null && followP?.sharing != true && (followId in net.trustedBy || followId in pulledOk) && followId !in pullStop
+    // A futó lekérés frissítése (amíg látszik a jelölője) nem indít fényt, és a térképet sem rántja vissza rá
+    val followShown by rememberUpdatedState(followId != null && hasPosition(followId))
     LaunchedEffect(followId, needPull, resumeTick) {
         if (!needPull || followId == null) return@LaunchedEffect
         kotlinx.coroutines.delay(800)                       // a „nézem” állapot előbb álljon be (bekapcsolt képernyő)
         while (true) {
-            if (g.engine.isVisible && followId !in pullStop) { askFollow = followId; g.peers.requestShare(followId) }
+            if (g.engine.isVisible && followId !in pullStop) { if (!followShown) askFollow = followId; g.peers.requestShare(followId) }
             kotlinx.coroutines.delay(15_000)
         }
     }
@@ -325,6 +335,12 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
     // Nyitási ugrás: előbb pontosít (acc ≤ 25 m, friss fix), csak utána ugrik rám, vagy a követett személyre. 8 mp után a hozzávetőleges
     // fixre is odaugrik, de a pontosabb fixet még 25 mp-ig megvárja, és arra finomít. Érintésre / kapszulaválasztásra azonnal leáll.
     val selfHas = hasPosition(SELF); val followHas = follow?.let { hasPosition(it.id) } == true
+    // Saját helyzet keresése (a saját kapszulára koppintva, ha még nincs): amint megjön, egy kör és kijelölés; 30 mp után a fény leáll
+    LaunchedEffect(selfSearch, selfHas) {
+        if (!selfSearch) return@LaunchedEffect
+        if (selfHas) { selfSearch = false; sweep(SELF); follow = FollowReq(SELF, (follow?.request ?: 0) + 1); return@LaunchedEffect }
+        delay(30_000); selfSearch = false
+    }
     LaunchedEffect(openJump, clock, self.at, self.acc, selfHas, followHas, follow?.id) {
         if (openJump == 0) return@LaunchedEffect
         val now = System.currentTimeMillis(); val waited = now - openAt
@@ -353,19 +369,20 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
         askFollow = dev; pullStop.remove(dev)
         // Alvó telefon is megkapja: a kérés 1 percig a jelentkezésünkben utazik, és felébreszti
         val name = p?.name ?: "Ő"
-        // Aki csillagozott minket: nem kérünk engedélyt, egyszerűen lekérjük (a válasza alapján pontosítunk)
-        if (g.peers.requestShare(dev)) g.toast("success", if (dev in net.trustedBy) "$name helyzetének lekérése…" else "Kérés elküldve. $name még nem csillagozott téged, ezért ő dönt róla.")
-        else g.toast("info", "Nem vagy egy szobában sem, ezért nem tudod megkérni.")
+        // Aki csillagozott minket: nem kérünk engedélyt, egyszerűen lekérjük – üzenet helyett a kapszulán körbefutó fény jelzi
+        if (g.peers.requestShare(dev)) { if (dev !in net.trustedBy) g.toast("info", "Kérés elküldve: $name") }
+        else { askFollow = null; g.toast("info", "Nincs közös szoba") }
     }
     /** Kapszula koppintás: követés be / ki; ha nincs helyzete, lekérés. */
     fun toggleFollow(id: String) {
         openJump = 0   // a felhasználó maga választott: a nyitási ugrás már nem írhatja felül
+        sweep(id)      // minden koppintásra egy körbefutás: a folyamat elindult
         // Követjük, de nincs helyzete (a lekérés háttérbe tételkor leállt): a koppintás újra lekér, nem a követést kapcsolja ki
         if (follow?.id == id && (id == SELF || hasPosition(id))) { follow = null; return }
         if (!hasPosition(id)) {
             if (id == SELF) {
                 if (self.error == "denied") dialog = DialogKind.PERMISSIONS
-                else { g.engine.setPermissionGranted(Perms.anyLocation(ctx)); g.engine.evaluate(); g.toast("info", "Újra keresem a helyzetedet. Ellenőrizd, hogy a telefon helymeghatározása be van-e kapcsolva.") }
+                else { g.engine.setPermissionGranted(Perms.anyLocation(ctx)); g.engine.evaluate(); selfSearch = true }   // a fény addig fut, amíg meg nem jön
             } else askToShare(id)   // Koppintás a kapszulán: azonnal lekérjük (csillagozott társnál pár mp múlva látszik, és rá áll a térkép)
             return
         }
@@ -379,11 +396,11 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
     }
     /** „Találjanak el hozzám” kapcsoló. */
     fun toggleMeeting() {
-        if (meeting) { g.setMeeting(false); g.toast("info", "Kikapcsoltam: már nem kérhetnek utat hozzád."); return }
+        if (meeting) { g.setMeeting(false); g.toast("info", "Találjanak el hozzám: ki"); return }
         if (!self.sharing && !Perms.anyLocation(ctx)) { dialog = DialogKind.PERMISSIONS; return }
         if (!self.sharing) setSharing(true)
         g.setMeeting(true)
-        g.toast("success", "Bekapcsolva: a szobatársak a jelölődre koppintva útvonalat kapnak hozzád.")
+        g.toast("success", "Találjanak el hozzám: be")
     }
     /** Egy személy nyomvonalának rögzítése be / ki. */
     fun toggleRecording(id: String) {
@@ -394,11 +411,7 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
         else { val rp = remote.firstOrNull { it.deviceId == id } ?: return; name = rp.name; avatar = rp.avatar; color = rp.color }
         val cur = mapPeople.firstOrNull { it.id == id }?.points?.lastOrNull()
         g.recorder.start(id, name, avatar, color, cur)
-        when {
-            id == SELF && !self.sharing -> g.toast("info", "Rögzítés elindult. Zárolt képernyőnél csak bekapcsolt megosztással megy tovább.")
-            id != SELF && cur == null -> g.toast("info", "$name most nem oszt meg helyzetet: a rögzítés az első pontnál kezdődik.")
-            else -> g.toast("success", "Rögzítés elindult: $name")
-        }
+        g.toast("success", if (id == SELF) "Rögzítés elindult" else "Rögzítés elindult: $name")
     }
     /** Navigáció indítása a kiválasztott útvonalon. */
     fun startNav() {
@@ -445,8 +458,8 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
                     onNavigateTo = { p ->
                         val last = p.points.lastOrNull()
                         when {
-                            g.navigator.active.value != null -> g.toast("info", "Már fut egy navigáció: előbb állítsd le.")
-                            last == null -> g.toast("warning", "${p.name} helyzete még nem ismert.")
+                            g.navigator.active.value != null -> g.toast("info", "Már fut egy navigáció")
+                            last == null -> g.toast("warning", "${p.name} helyzete még nem ismert")
                             else -> {
                                 // Új terv: egyetlen úticél, a személy mostani helye; a jármű a tervezőben választható, onnan indítható
                                 g.navigator.clearPlan(); g.navigator.openPlanner()
@@ -529,7 +542,7 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
                 // Mérés: jelölés egy koppintással (a célkereszt alatt nem látszik)
                 if (pickTarget == null && navActive == null && !pickNav) MeasureBar(Modifier.align(Alignment.TopStart).padding(top = 12.dp, start = 12.dp, end = 64.dp).fillMaxWidth())
                 // Térképes kijelölés: úticél a tervezőhöz
-                if (pickNav) PickOverlay({ pickNav = false; plannerOpen = true }, "Told a térképet úgy, hogy a célkereszt az úticélon legyen, majd koppints az „Ide” gombra.") {
+                if (pickNav) PickOverlay({ pickNav = false; plannerOpen = true }, "Állítsd a célkeresztet az úticélra") {
                     centerRef.value?.invoke()?.let { c -> g.navigator.addStop("Pont a térképen", LatLng(c.latitude, c.longitude)) }
                     pickNav = false; plannerOpen = true
                 }
@@ -540,7 +553,7 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
                         val places = g.places.value
                         g.savePlaces(places.map { p -> if (p.id != t.first) p else if (t.second == null) p.copy(spots = p.spots + newSpot(LatLng(c.latitude, c.longitude), "Pont ${p.spots.size + 1}"))
                             else p.copy(spots = p.spots.map { s -> if (s.id == t.second) s.copy(lat = c.latitude, lng = c.longitude, bias = null, learnedAt = null, samples = 0) else s }) })
-                    } else g.toast("warning", "A térkép még nem áll készen.")
+                    } else g.toast("warning", "A térkép még nem kész")
                     pickTarget = null; dialog = DialogKind.SETTINGS; settingsView = "places"
                 } }
             }
@@ -553,12 +566,13 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
         val railContent: LazyListScope.() -> Unit = {
             if (profile != null) item { PersonCapsule("Én", profile!!.avatar, profile!!.name, selfColor, follow?.id == SELF,
                 if (selfFresh) "on" else if (self.error != null) "warn" else "wait", if (meeting) "Találj meg!" else if (self.at != null) kmh(self.speed) else "",
-                recording = SELF in recordingIds, onLongPress = { menuFor = SELF }) { toggleFollow(SELF) } }
+                recording = SELF in recordingIds, loading = selfSearch, sweep = sweeps[SELF] ?: 0, onLongPress = { menuFor = SELF }) { toggleFollow(SELF) } }
             items(remote, key = { it.deviceId }) { p ->
                 PersonCapsule(p.name, p.avatar, p.name, p.color, follow?.id == p.deviceId,
-                    if (!p.online) "warn" else if (!p.sharing) "off" else if (p.at != null && clock - p.at < 15000) "on" else "wait", if (!p.sharing && p.online && p.deviceId in net.trustedBy) "lekérhető – koppints" else personStatus(p, clock), recording = p.deviceId in recordingIds, onLongPress = { menuFor = p.deviceId }) { toggleFollow(p.deviceId) }
+                    if (!p.online) "warn" else if (!p.sharing) "off" else if (p.at != null && clock - p.at < 15000) "on" else "wait", if (!p.sharing && p.online && p.deviceId in net.trustedBy) "lekérhető" else personStatus(p, clock), recording = p.deviceId in recordingIds,
+                    loading = askFollow == p.deviceId && !hasPosition(p.deviceId), sweep = sweeps[p.deviceId] ?: 0, onLongPress = { menuFor = p.deviceId }) { toggleFollow(p.deviceId) }
             }
-            if (remote.isEmpty()) item { PersonCapsule("Meghívó", null, "+", "", false, "none", "Szoba", invite = true) { dialog = DialogKind.ROOMS } }
+            if (remote.isEmpty()) item { PersonCapsule("Meghívó", null, "+", "", false, "none", "Szoba", invite = true, sweep = sweeps["invite"] ?: 0) { sweep("invite"); dialog = DialogKind.ROOMS } }
         }
         val onSettings = { settingsView = "main"; dialog = DialogKind.SETTINGS }
         val insBottom = with(density) { WindowInsets.safeDrawing.getBottom(this).toDp() }
@@ -636,9 +650,9 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
                     onJournal = if (id == SELF) ({ menuFor = null; dialog = DialogKind.JOURNAL }) else null,
                     trusted = id in trustedSet, onTrust = if (id == SELF) null else ({
                         val on = id !in trustedSet; g.setTrusted(id, on); menuFor = null
-                        g.toast("success", if (on) "${mp?.name ?: "Ő"} mostantól lekérheti a helyzetedet: amíg néz, csak ő látja." else "Visszavonva: ${mp?.name ?: "ő"} már nem kérheti le a helyzetedet.")
+                        g.toast("success", if (on) "${mp?.name ?: "Ő"} lekérheti a helyzeted" else "${mp?.name ?: "Ő"} már nem kérheti le")
                     }),
-                    onAsk = if (id == SELF || mp?.sharing == true) null else ({ menuFor = null; askToShare(id) }))
+                    onAsk = if (id == SELF || mp?.sharing == true) null else ({ menuFor = null; sweep(id); askToShare(id) }))
             }
         }
 
@@ -782,23 +796,29 @@ fun TransportControl(mode: TransportMode?, own: Boolean, manual: Boolean, demo: 
 }
 
 // ───────── Személykapszula ─────────
+/**
+ * Személykapszula. [active]: kijelölt (követett) – a teljes kapszula körül derengő keret. [loading]: folyamatban (lekérés,
+ * saját helyzet keresése) – a kapszula körvonalán körbefutó fény, amíg tart. [sweep]: minden növelés egy körbefutás (koppintás,
+ * sikeres lekérés); utána – ha kijelölt – a keret.
+ */
 @Composable
 fun PersonCapsule(name: String, avatar: String?, fallback: String, color: String, active: Boolean, dot: String, status: String, invite: Boolean = false,
-                  recording: Boolean = false, onLongPress: (() -> Unit)? = null, onClick: () -> Unit) {
+                  recording: Boolean = false, loading: Boolean = false, sweep: Int = 0, onLongPress: (() -> Unit)? = null, onClick: () -> Unit) {
     var pressed by remember { mutableStateOf(false) }
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     val c = if (color.startsWith("#")) parseColor(color) else pal.mutedForeground
     val shape = CircleShape
-    Row(Modifier.width(176.dp).height(72.dp).scale(if (pressed) .97f else 1f)
+    val glow = rememberCapsuleSweep(loading, sweep)
+    Row(Modifier.width(176.dp).height(72.dp).scale(if (pressed) .97f else 1f).capsuleGlow(active, glow, SignalGreen)
         .shadow(11.dp, shape, ambientColor = pal.shade.copy(.45f), spotColor = pal.shade.copy(.45f))
         .clip(shape).background(pal.glassBg, shape).background(if (active) SignalGreen.copy(alpha = .12f) else Color.Transparent, shape).topHighlight(.08f)
-        .then(if (invite) Modifier.dashedBorder(pal.glassEdge) else Modifier.border(1.dp, if (active) SignalGreen.copy(alpha = .55f) else pal.glassEdge, shape))
+        .then(if (invite) Modifier.dashedBorder(pal.glassEdge) else Modifier.border(1.dp, pal.glassEdge, shape))
         .pointerInput(Unit) { detectTapGestures(onPress = { pressed = true; tryAwaitRelease(); pressed = false }, onTap = { onClick() },
             onLongPress = { onLongPress?.let { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); it() } }) }
         .padding(start = 8.dp, end = 14.dp, top = 5.dp, bottom = 5.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.6.dp)) {
         Box {
-            CapsuleAvatar(fallback, avatar, c, 54.dp, plus = invite, glow = active)
+            CapsuleAvatar(fallback, avatar, c, 54.dp, plus = invite)
             // Piros pont: éppen rögzítjük az útvonalát
             if (recording) Box(Modifier.align(Alignment.TopEnd).size(14.dp).background(Color(0xFFEF4444), CircleShape).border(2.dp, pal.glassStrong, CircleShape))
         }
@@ -810,13 +830,97 @@ fun PersonCapsule(name: String, avatar: String?, fallback: String, color: String
     }
 }
 
-/** Kapszula-avatar: profilkép vagy monogram a személy színével. */
+// ───────── Kapszula-fény: körbefutó fénycsík és kijelölő keret ─────────
+/** Egy körbefutás ideje (ms). */
+private const val SWEEP_MS = 1100
+/** A körbefutás állapota: hol tart a fénycsík (0..1 a körvonalon), és fut-e most. */
+class CapsuleSweep(val progress: Animatable<Float, AnimationVector1D>, val running: State<Boolean>)
+
+/**
+ * A körbefutás vezérlése: [sweep] minden növelésére egy kör; amíg [loading], folyamatosan körbefut. A megkezdett kör mindig
+ * végigér (nincs ugrás): ha közben új kört kértek (pl. megjött a lekért helyzet), még egy teljes kör jön, utána a fény megáll –
+ * sikertelen lekérésnél csak a megkezdett kör fut le. A görgetéssel újra megjelenő kapszula a régi köröket nem játssza le.
+ */
 @Composable
-fun CapsuleAvatar(name: String, avatar: String?, color: Color, size: androidx.compose.ui.unit.Dp, plus: Boolean = false, glow: Boolean = false) {
+fun rememberCapsuleSweep(loading: Boolean, sweep: Int): CapsuleSweep {
+    val prog = remember { Animatable(0f) }
+    val running = remember { mutableStateOf(false) }
+    val loadingNow by rememberUpdatedState(loading)
+    val sweepNow by rememberUpdatedState(sweep)
+    LaunchedEffect(Unit) {
+        var played = sweepNow
+        while (true) {
+            snapshotFlow { sweepNow > played || loadingNow }.first { it }
+            running.value = true
+            do {
+                played = sweepNow
+                prog.snapTo(0f); prog.animateTo(1f, tween(SWEEP_MS, easing = LinearEasing))
+            } while (loadingNow || sweepNow > played)
+            running.value = false
+        }
+    }
+    return remember { CapsuleSweep(prog, running) }
+}
+
+/** A kapszula körvonala (pirula): felül a bal ív végétől indul, az óramutató járásával. [inset]: ennyivel beljebb (px). */
+private fun capsulePath(w: Float, h: Float, inset: Float): Path {
+    val l = inset; val t = inset; val rt = w - inset; val b = h - inset
+    val r = (b - t) / 2f
+    return Path().apply {
+        moveTo(l + r, t)
+        lineTo(rt - r, t)
+        arcTo(androidx.compose.ui.geometry.Rect(rt - 2 * r, t, rt, b), -90f, 180f, false)
+        lineTo(l + r, b)
+        arcTo(androidx.compose.ui.geometry.Rect(l, t, l + 2 * r, b), 90f, 180f, false)
+        close()
+    }
+}
+
+/**
+ * A fény rajzolása a kapszula fölé (a kapszulán kívülre is dereng): futás közben a körvonalon haladó fénycsík elhalványuló
+ * csóvával és fénylő fejjel; nyugalomban, ha [active], a teljes kapszulát körbefogó derengő keret. Csak rajzol (nincs
+ * újrakomponálás): a fénycsík helyzetét a rajzolás olvassa.
+ */
+fun Modifier.capsuleGlow(active: Boolean, s: CapsuleSweep, color: Color): Modifier = this.then(androidx.compose.ui.draw.drawWithCache {
+    val inset = 1.dp.toPx()
+    val path = capsulePath(size.width, size.height, inset)
+    val pm = PathMeasure().apply { setPath(path, false) }
+    val len = pm.length
+    val piece = Path()
+    val layers = listOf(12.dp.toPx() to .10f, 6.dp.toPx() to .28f, 2.6.dp.toPx() to 1f)        // derengés → mag
+    /** A körvonal egy darabja [a, b] között (távolság a kezdettől; a 0-n átnyúló darab két részben). */
+    fun segment(a: Float, b: Float) {
+        piece.reset()
+        if (a < 0f) { pm.getSegment(a + len, len, piece, true); pm.getSegment(0f, b, piece, true) }
+        else pm.getSegment(a, b, piece, true)
+    }
+    onDrawWithContent {
+        drawContent()
+        if (s.running.value) {
+            val head = s.progress.value * len
+            val tail = len * .38f; val n = 10
+            for (i in 0 until n) {
+                val a = head - tail + tail * i / n; val b = head - tail + tail * (i + 1) / n
+                segment(a, b)
+                val k = Math.pow((i + 1).toDouble() / n, 1.6).toFloat()
+                for ((w, al) in layers) drawPath(piece, color.copy(alpha = al * k), style = Stroke(w, cap = StrokeCap.Round))
+            }
+            val p = pm.getPosition(if (head >= len) len - .01f else head)
+            drawCircle(color.copy(alpha = .30f), 9.dp.toPx(), p)
+            drawCircle(color, 3.6.dp.toPx(), p)
+            drawCircle(Color.White.copy(alpha = .85f), 1.6.dp.toPx(), p)
+        } else if (active) {
+            for ((w, al) in listOf(11.dp.toPx() to .08f, 6.dp.toPx() to .20f, 2.dp.toPx() to .85f)) drawPath(path, color.copy(alpha = al), style = Stroke(w))
+        }
+    }
+})
+
+/** Kapszula-avatar: profilkép vagy monogram a személy színével (a kijelölés a teljes kapszula körül dereng: capsuleGlow). */
+@Composable
+fun CapsuleAvatar(name: String, avatar: String?, color: Color, size: androidx.compose.ui.unit.Dp, plus: Boolean = false) {
     val bmp = remember(avatar) { decodeDataUrl(avatar) }
-    // aktív (követett) állapot: 2 px-es zöld gyűrű + derengés (a webes .capsule[data-state="on"] .capsule-avatar)
-    Box(Modifier.size(size).then(if (glow) Modifier.shadow(14.dp, CircleShape, ambientColor = pal.glow, spotColor = pal.glow).border(2.dp, SignalGreen.copy(alpha = .35f), CircleShape) else Modifier)) {
-        Box(Modifier.fillMaxSize().padding(if (glow) 2.dp else 0.dp).clip(CircleShape).background(pal.surfaceStrong, CircleShape)
+    Box(Modifier.size(size)) {
+        Box(Modifier.fillMaxSize().clip(CircleShape).background(pal.surfaceStrong, CircleShape)
             .then(if (plus) Modifier.dashedBorder(pal.mutedForeground, 3.dp) else Modifier.border(3.dp, color, CircleShape)), contentAlignment = Alignment.Center) {
             when {
                 plus -> LIcon("plus", size = 24.dp, tint = pal.mutedForeground)
@@ -834,7 +938,7 @@ fun decodeDataUrl(url: String?): android.graphics.Bitmap? = runCatching {
 
 // ───────── Térképes pont-kijelölés (célkereszt) ─────────
 @Composable
-fun BoxScope.PickOverlay(onCancel: () -> Unit, text: String = "Told a térképet úgy, hogy a célkereszt a valódi helyed legyen, majd koppints az „Ide” gombra.", onConfirm: () -> Unit) {
+fun BoxScope.PickOverlay(onCancel: () -> Unit, text: String = "Állítsd a célkeresztet a helyedre", onConfirm: () -> Unit) {
     Box(Modifier.align(Alignment.Center).size(40.dp)) {
         Box(Modifier.align(Alignment.Center).width(2.dp).fillMaxHeight().background(Color(0xFFEF4444)))
         Box(Modifier.align(Alignment.Center).height(2.dp).fillMaxWidth().background(Color(0xFFEF4444)))
@@ -889,7 +993,7 @@ fun PersonBubble(person: MapPerson, people: List<MapPerson>, addressAllowed: Boo
     val last = person.points.lastOrNull(); val own = self?.points?.lastOrNull()
     // Gyorsítótárból azonnal: újranyitáskor / ugyanott nincs villanás és felesleges kérés
     var address by remember { mutableStateOf(spot?.let { hu.ourplace.app.data.cachedAddress(it.at.lat, it.at.lng, radius) }) }
-    var done by remember { mutableStateOf(address != null) }; var err by remember { mutableStateOf<String?>(null) }
+    var done by remember { mutableStateOf(address != null) }
     var addrAt by remember { mutableStateOf<LatLng?>(spot?.at?.takeIf { address != null }) }
     var lastQuery by remember { mutableStateOf<Triple<Double, Double, Long>?>(null) }
     var failed by remember { mutableStateOf(false) }
@@ -910,11 +1014,11 @@ fun PersonBubble(person: MapPerson, people: List<MapPerson>, addressAllowed: Boo
                     lastQuery = Triple(p.lat, p.lng, now); queriedMembers = s.members
                     try {
                         val a = hu.ourplace.app.data.lookupAddress(p.lat, p.lng, radiusNow)
-                        failed = false; err = null; address = a; addrAt = LatLng(p.lat, p.lng); done = true
+                        failed = false; address = a; addrAt = LatLng(p.lat, p.lng); done = true
                     } catch (e: kotlinx.coroutines.CancellationException) { throw e
                     } catch (e: Exception) {
                         // Átmeneti hibánál a közelről (≤150 m) származó korábbi cím marad látható; „nincs adat” esetén nem próbálkozunk újra ugyanott
-                        failed = e !is hu.ourplace.app.data.NoAddress; err = e.message ?: "hiba"; done = true
+                        failed = e !is hu.ourplace.app.data.NoAddress; done = true
                         val at = addrAt
                         if (e is hu.ourplace.app.data.NoAddress || at == null || distanceMeters(at, LatLng(p.lat, p.lng)) > 150) address = null
                     }
@@ -931,7 +1035,7 @@ fun PersonBubble(person: MapPerson, people: List<MapPerson>, addressAllowed: Boo
             if (!person.isSelf) { Txt("·", size = 11f); Txt(if (distance == null) "–" else if (distance < 1000) "${Math.round(distance)} m" else "%.1f km".format(Locale.US, distance / 1000).replace('.', ','), size = 11f) }
         }
         if (addressAllowed) {
-            Txt(address?.title ?: if (done) "Cím nem elérhető${err?.let { " ($it)" } ?: ""}" else "Cím keresése…", size = 12f, weight = 600, maxLines = 1, align = TextAlign.Center, lineHeight = 16f, modifier = Modifier.padding(vertical = 3.dp))
+            Txt(address?.title ?: if (done) "Cím nem elérhető" else "Cím keresése…", size = 12f, weight = 600, maxLines = 1, align = TextAlign.Center, lineHeight = 16f, modifier = Modifier.padding(vertical = 3.dp))
             address?.near?.let { Txt(it, size = 11f, color = pal.mutedForeground, align = TextAlign.Center) }
         } else PPButton(onAllow, variant = Variant.Ghost, small = true, height = 24.dp) { LIcon("map-pin", size = 12.dp, tint = it); Spacer(Modifier.width(4.dp)); BtnText("Cím lekérése", it, true) }
         // „Találjanak el hozzám”: a személy kéri, hogy rátaláljunk – a legrövidebb út hozzá az ő színével rajzolódik
@@ -944,12 +1048,12 @@ fun PersonBubble(person: MapPerson, people: List<MapPerson>, addressAllowed: Boo
                 if (route != null && !route.road) {
                     PPButton(onRoad, Modifier.padding(top = 4.dp), variant = Variant.Outline, small = true, height = 24.dp, enabled = !roadBusy) {
                         LIcon("footprints", size = 12.dp, tint = it); Spacer(Modifier.width(4.dp)); BtnText(if (roadBusy) "Keresem…" else "Gyalogút", it, true) }
-                    Txt("Az útkereséshez a két pont egy külső szerverre kerül.", size = 10f, color = pal.mutedForeground, align = TextAlign.Center, lineHeight = 13f, modifier = Modifier.padding(top = 3.dp))
+                    Txt("Külső útvonalszerverrel", size = 10f, color = pal.mutedForeground, align = TextAlign.Center, lineHeight = 13f, modifier = Modifier.padding(top = 3.dp))
                 }
                 // Koppintás a kártyán / a gombon: navigáció a személyhez (jármű választása, majd indítás a tervezőben)
                 PPButton(onNavigate, Modifier.padding(top = 4.dp), small = true, height = 28.dp) {
                     LIcon("navigation", size = 12.dp, tint = it); Spacer(Modifier.width(4.dp)); BtnText("Navigáció hozzá", it, true) }
-                if (roadFailed) Txt("Az útvonal most nem érhető el.", size = 10f, color = pal.mutedForeground, align = TextAlign.Center)
+                if (roadFailed) Txt("Útvonal nem elérhető", size = 10f, color = pal.mutedForeground, align = TextAlign.Center)
             }
         }
         // ── Tartózkodás: hol és mióta van, honnan jött; úton: mióta és honnan indult (bármely helyen; mentett helyen a nevével) ──
@@ -999,19 +1103,19 @@ const val HINTS_VERSION = 2
 
 /** A teljes app rövid bemutatója, a képernyőn fentről lefelé haladva; bármikor kihagyható, a Beállítások → Súgó újraindítja. */
 val HINTS = listOf(
-    Hint("Duplán a névre koppintva vált a színtéma: zöld, korall, égkék, nap, ibolya.", "brand"),
-    Hint("Egy koppintás: megosztás be/ki. Ha valaki kéri a helyzeted, felül üzenet jön – onnan is bekapcsolhatod.", "share"),
-    Hint("Beállítások: profil, szobák (meghívás QR-kóddal), navigáció, kedvencek, saját helyek. A szám: hány társ van most online.", "settings"),
-    Hint("Iránytű: észak felfelé vagy menetirány. Nap / hold: világos vagy sötét téma.", "mapbtns"),
-    Hint("Koppints egy jelölőre: akku, távolság, cím, hol és mióta van, vagy mióta úton. Hosszan nyomva a színét választod.", "marker"),
-    Hint("Közlekedési mód: magától vált, rábökve te is választhatsz.", "transport"),
-    Hint("Útvonaltervező: cím, kedvenc, társ vagy pont a térképen, több megálló, jármű. Más appból megosztott helyet is fogad.", "search"),
-    Hint("Cím: csak a megnyitott jelölő helye megy a címkeresőhöz. Az Engedélyeknél kapcsolható.", "address"),
-    Hint("Koppints egy társra: követed. Ha nem oszt meg, a koppintás lekéri a helyzetét.", "rail"),
-    Hint("Hosszan nyomva egy kapszulát: csillag (kérdés nélkül lekérhet, amíg néz), útvonal rögzítése, „Találjanak el hozzám”, út hozzá, mentett útvonalak. A sajátodon legalul a Napló: hol voltál, mennyi ideig, mennyit utaztál.", "rail"),
-    Hint("Ha egy társ elindul, értesítést kapsz az indulás idejével.", "info"),
-    Hint("Navigáció közben: a sebességtáblát hosszan nyomva állítod a túllépés jelzését, az érkezési sávra koppintva látod a lépéseket.", "info"),
-    Hint("Az app magától frissül, amikor nem használod. A súgót a Beállítások → Súgó gombbal bármikor újraindíthatod.", "info"),
+    Hint("Dupla koppintás a néven: színtéma", "brand"),
+    Hint("Megosztás be/ki", "share"),
+    Hint("Beállítások. A szám: hány társ online", "settings"),
+    Hint("Iránytű: észak vagy menetirány. Nap/hold: világos vagy sötét", "mapbtns"),
+    Hint("Jelölőre koppintva: adatok. Hosszan nyomva: szín", "marker"),
+    Hint("Közlekedési mód: magától vált, vagy válassz", "transport"),
+    Hint("Útvonaltervező: cím, kedvenc, társ, több megálló", "search"),
+    Hint("Cím: csak a megnyitott jelölő helye megy a keresőhöz", "address"),
+    Hint("Koppints egy társra: követed, vagy lekéred a helyzetét", "rail"),
+    Hint("Hosszan nyomva: csillag, rögzítés, mentett utak; a sajátodon a Napló", "rail"),
+    Hint("Ha egy társ elindul, értesítést kapsz", "info"),
+    Hint("Navigációnál: sebességtábla hosszan – határjelzés; érkezési sáv – lépések", "info"),
+    Hint("Magától frissül. Súgó: Beállítások → Súgó", "info"),
 )
 
 /**

@@ -174,7 +174,7 @@ fun JournalPanel() {
     /** Ugrás egy időszakra (lefúrásnál a visszalépéshez megjegyezve). */
     fun go(p: JPeriod, keep: Boolean) { if (keep) stack.add(period); period = p }
 
-    PanelHeader("Napló", "Hol voltál, mennyi ideig, mennyit utaztál. Csak ezen a telefonon.")
+    PanelHeader("Napló", "Csak ezen a telefonon")
     Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Segmented(JLevel.values().toList(), period.level, ::levelName, { lv ->
             stack.clear()
@@ -213,11 +213,9 @@ fun JournalPanel() {
             val pk = peek
             val shown = pk ?: period
             val totals = remember(rows, shown) { journalTotals(rows, shown.from, shown.to) }
-            if (pk != null) Txt("${titleOf(pk, today).let { (a, b) -> if (pk.level == JLevel.WEEK && b != null) b else a }} – hosszan nyomva; koppints a lebontáshoz", size = 11f, color = pal.mutedForeground)
-            if (totals.total == 0L) Txt(if (shown.to <= dataStart) "Erről az időszakról nincs adat: a napló ${short(dayOf(dataStart, zone))} óta rögzít." else "Még nincs adat erre az időszakra.",
-                size = 12.5f, color = pal.mutedForeground, lineHeight = 17f)
+            if (pk != null) Txt(titleOf(pk, today).let { (a, b) -> if (pk.level == JLevel.WEEK && b != null) b else a }, size = 11f, color = pal.mutedForeground)
+            if (totals.total == 0L) Txt("Nincs adat", size = 12.5f, color = pal.mutedForeground)
             else Breakdown(totals, c)
-            if (period.from < dataStart && period.to > dataStart && totals.total > 0) Txt("A napló ${short(dayOf(dataStart, zone))} ${clock(dataStart, dayOf(dataStart, zone), zone)} óta rögzít.", size = 11f, color = pal.mutedForeground)
 
             // ── Részletek: napnál idővonal, hosszabb időszaknál helyek és utazás ──
             if (period.level == JLevel.DAY) {
@@ -242,9 +240,6 @@ fun JournalPanel() {
             // ── Lábléc: adatvédelem, törlés ──
             var confirm by remember { mutableStateOf(false) }
             Divider()
-            Txt("A napló csak ezen a telefonon van, senkinek sem megy el. A helyek neve: mentett hely, különben település; utcanév, ha a címek engedélyezve vannak. " +
-                "Kikapcsolt megosztásnál ritkább a mérés, ezért ott a rövid megállások kimaradhatnak, a távolság pedig légvonalbeli („~”).",
-                size = 11f, color = pal.mutedForeground, lineHeight = 15f)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (confirm) {
                     TextBtn("Mégsem", { confirm = false }, variant = Variant.Outline, small = true)
@@ -371,11 +366,10 @@ private fun RowItem(r: JRow, p: JPeriod, trips: List<JTrip>, zone: ZoneId, c: JC
             Txt(title, size = 13.5f, weight = 600, maxLines = 2, lineHeight = 17f)
             Txt("$time · ${span(end - start)}", size = 11.5f, color = pal.mutedForeground, maxLines = 1)
             if (trip != null) {
-                val parts = listOfNotNull(trip.distM.takeIf { it >= 50 }?.let { (if (trip.estimated) "~" else "") + dist(it) + if (trip.estimated) " légvonalban" else "" },
+                val parts = listOfNotNull(trip.distM.takeIf { it >= 50 }?.let { (if (trip.estimated) "~" else "") + dist(it) },
                     modesLine(trip.modes).takeIf { it.isNotEmpty() }, trip.via.takeIf { it.isNotEmpty() }?.let { "át: " + it.take(6).joinToString(", ") })
                 if (parts.isNotEmpty()) Txt(parts.joinToString(" · "), size = 11.5f, color = pal.mutedForeground, lineHeight = 15f)
             }
-            if (r.kind == JKind.NODATA) Txt("A telefon ki volt kapcsolva, vagy nem futott a mérés.", size = 11.5f, color = pal.mutedForeground, lineHeight = 15f)
         }
     }
 }
@@ -403,7 +397,6 @@ private fun TravelCard(t: JTravelSum, c: JColors) {
             Txt(span(t.ms) + (if (t.distM >= 50) " · " + (if (t.estimated) "~" else "") + dist(t.distM) else ""), size = 13.5f, weight = 600)
             modesLine(t.modes).takeIf { it.isNotEmpty() }?.let { Txt(it, size = 11.5f, color = pal.mutedForeground) }
             if (t.via.isNotEmpty()) Txt("Települések: " + t.via.take(10).joinToString(", ") + (if (t.via.size > 10) " …" else ""), size = 11.5f, color = pal.mutedForeground, lineHeight = 15f)
-            if (t.estimated) Txt("Ahol nem volt mérés (kikapcsolt megosztás), a távolság légvonalban számít.", size = 11f, color = pal.mutedForeground, lineHeight = 15f)
         }
     }
 }

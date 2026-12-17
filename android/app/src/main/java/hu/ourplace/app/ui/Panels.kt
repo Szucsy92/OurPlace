@@ -66,7 +66,7 @@ fun ProfileForm(initial: LocalProfile?, submitLabel: String, color: String = SEL
     var name by remember { mutableStateOf(initial?.name ?: "") }
     var avatar by remember { mutableStateOf(initial?.avatar) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { u ->
-        if (u != null) { val a = avatarFromUri(ctx, u); if (a != null) avatar = a else g.toast("error", "Ezt a képet nem sikerült betölteni.") } }
+        if (u != null) { val a = avatarFromUri(ctx, u); if (a != null) avatar = a else g.toast("error", "A kép nem tölthető be") } }
     @Composable fun body() = Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(Modifier.size(54.dp).clip(CircleShape).background(pal.surfaceStrong, CircleShape).border(3.dp, parseColor(color), CircleShape)
@@ -116,14 +116,14 @@ fun DialogHost(
             Column {
                 when {
                     v.exit && v.kind == DialogKind.WELCOME -> {
-                        PanelHeader("Kilépsz az alkalmazásból?", "A helymegosztás leáll. A térkép használatához meg kell adnod a nevedet.")
+                        PanelHeader("Kilépsz?", "A megosztás leáll")
                         Row(Modifier.fillMaxWidth().padding(20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
                             TextBtn("Mégsem", { onExitConfirm(false) }, variant = Variant.Outline)
                             TextBtn("Kilépés", onExit, variant = Variant.Destructive, icon = "log-out")
                         }
                     }
                     v.kind == DialogKind.WELCOME -> ProfileForm(null, "Kezdés", title = "Üdv az OurPlace-ben",
-                        description = "Nincs regisztráció és nincs jelszó. A neved és a képed csak ezen a telefonon tárolódik, és csak a szobatársaid látják.") { p ->
+                        description = "Nincs regisztráció. A neved és a képed csak a szobatársaid látják.") { p ->
                         g.saveProfile(p); onDialog(if (g.store.permissionsAsked) (if (pendingJoin != null) DialogKind.JOIN else null) else DialogKind.PERMISSIONS)
                     }
                     v.kind == DialogKind.PERMISSIONS -> PermissionsPanel(actions, permTick, onAskAddressAgain = { g.updatePrefs { it.copy(addressConsent = "ask") }; onDialog(null) }, onDone = {
@@ -158,7 +158,7 @@ fun DialogHost(
         // Csak a verzió és a build száma; a telepítési engedélyhez kell egy rövid útmutatás
         PanelHeader("Új frissítés elérhető", listOfNotNull(
             if (u.version.isNotEmpty()) "v${u.version} · build ${u.versionCode}" else "build ${u.versionCode}",
-            if (updStatus == "permission") "Engedélyezd a telepítést a megnyílt beállításokban, majd koppints a Telepítésre." else null,
+            if (updStatus == "permission") "Engedélyezd a telepítést, majd koppints a Telepítésre" else null,
         ).joinToString("\n"))
         if (updStatus == "downloading") Box(Modifier.padding(horizontal = 20.dp)) { ProgressLine((updPct ?: 0) / 100f) }
         Row(Modifier.fillMaxWidth().padding(20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
@@ -171,13 +171,13 @@ fun DialogHost(
 // ───────── Engedélyek ─────────
 private data class PermInfo(val key: String, val label: String, val hint: String, val icon: String)
 private val PERMS = listOf(
-    PermInfo("location", "Pontos helyzet", "A saját pozíciód a térképen. A rendszerablakban válaszd a „Pontos” lehetőséget.", "map-pin"),
-    PermInfo("backgroundLocation", "Helyzet lezárt képernyőnél", "A megnyíló beállításokban: Engedélyek → Hely → Mindig engedélyezés.", "lock-keyhole"),
-    PermInfo("notifications", "Értesítések", "Jelzi, ha a megosztás a háttérben is fut.", "bell"),
-    PermInfo("camera", "Kamera", "A szobák QR-kódjának beolvasásához.", "camera"),
-    PermInfo("motion", "Mozgásérzékelés", "A lépésérzékelővel pontosabban megkülönböztetjük, ha sétálsz, és nem téveszt meg a GPS-zaj. Nem hagyja el a telefont.", "footprints"),
-    PermInfo("nearby", "Közeli eszközök", "Wi-Fi, mobilcella és Bluetooth-környezet változásából gyorsabban észleljük az indulást. Az azonosítók csak a telefonon, hash-ként élnek.", "radar"),
-    PermInfo("battery", "Akkumulátor-kímélés kikapcsolása", "Hogy a telefon ne állítsa le a megosztást, amíg zsebben van.", "battery-charging"),
+    PermInfo("location", "Pontos helyzet", "Válaszd a „Pontos”-at", "map-pin"),
+    PermInfo("backgroundLocation", "Helyzet lezárt képernyőnél", "Hely → „Mindig engedélyezés”", "lock-keyhole"),
+    PermInfo("notifications", "Értesítések", "Háttérben futás jelzése", "bell"),
+    PermInfo("camera", "Kamera", "QR-kód beolvasása", "camera"),
+    PermInfo("motion", "Mozgásérzékelés", "Séta felismerése (csak a telefonon)", "footprints"),
+    PermInfo("nearby", "Közeli eszközök", "Gyorsabb indulásészlelés (csak a telefonon)", "radar"),
+    PermInfo("battery", "Akkumulátor-kímélés kikapcsolása", "Hogy ne álljon le a háttérben", "battery-charging"),
 )
 
 /** Engedélyek panel: állapotok és kérés gombok. */
@@ -215,7 +215,7 @@ private fun PermissionsPanel(actions: PermissionActions, tick: Int, onAskAddress
         val next = PERMS.firstOrNull { state(it.key) == "prompt" && it.key !in requested }
         if (next == null) busyAll = false else request(next.key)
     }
-    PanelHeader("Engedélyek", "Hogy az OurPlace rendesen működjön, ezekhez kér hozzáférést. Semmi nem kerül központi helyre.")
+    PanelHeader("Engedélyek", "Nincs központi szerver")
     ElasticScroll(Modifier.padding(horizontal = 20.dp), maxHeight = dlgMax(420.dp, 150.dp)) {
         val land = isLandscapeLayout()
         val permRow: @Composable (PermInfo, Modifier) -> Unit = { info, mod ->
@@ -224,7 +224,7 @@ private fun PermissionsPanel(actions: PermissionActions, tick: Int, onAskAddress
                 Box(Modifier.size(40.dp).indicator(granted), contentAlignment = Alignment.Center) { LIcon(info.icon, size = 20.dp, tint = if (granted) pal.primary else pal.foreground) }
                 Column(Modifier.weight(1f)) {
                     Txt(info.label, size = 14f, weight = 600, lineHeight = 20f)
-                    Txt(if (st == "limited") "Most csak hozzávetőleges. Koppints a Pontosításra, és kapcsold be a „Pontos hely”-et." else info.hint, size = 12f, color = pal.mutedForeground, lineHeight = 16f)
+                    Txt(if (st == "limited") "Hozzávetőleges – kapcsold be a „Pontos hely”-et" else info.hint, size = 12f, color = pal.mutedForeground, lineHeight = 16f)
                 }
                 if (granted) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) { StatusDot("on"); Txt("Kész", size = 11f, color = pal.mutedForeground) }
                 else PPButton({ askOne(info.key) }, variant = if (denied) Variant.Outline else Variant.Default, small = true, enabled = !busyAll) {
@@ -264,20 +264,20 @@ private fun JoinPanel(initial: Invitation?, actions: PermissionActions, onJoin: 
     val name = parsed?.name ?: initial?.name
     val avail by g.availableUpdate.collectAsState()
     PanelHeader(if (initial != null) "Meghívást kaptál" else "Csatlakozás szobához",
-        if (initial != null) "Csatlakozol ${article(initial.name ?: "meghívott")} „${initial.name ?: "meghívott"}” szobához? Ott kölcsönösen láthatjátok egymást, ha bekapcsoljátok a megosztást." else "Olvasd be a QR-kódot, vagy írd be a kapott kódot, illetve linket.")
+        if (initial != null) "Csatlakozol ${article(initial.name ?: "meghívott")} „${initial.name ?: "meghívott"}” szobához?" else "QR-kód, kód vagy link")
     val land = isLandscapeLayout()
     ElasticScroll(Modifier.padding(horizontal = 20.dp), maxHeight = dlgMax(480.dp, 100.dp)) {
         Column(Modifier.padding(bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(if (land) 8.dp else 12.dp)) {
             if (scanning) Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                QrScanner({ text -> scanning = false; if (parseRoomInput(text) != null) value = text else g.toast("error", "Ez a QR-kód nem OurPlace-meghívó.") }, Modifier.fillMaxWidth(if (land) 0.4f else 1f)) }
+                QrScanner({ text -> scanning = false; if (parseRoomInput(text) != null) value = text else g.toast("error", "Nem OurPlace-meghívó") }, Modifier.fillMaxWidth(if (land) 0.4f else 1f)) }
             PillInput(value, { value = it }, "ABCDE-FGHJK-…", max = 400)
             val scanBtn: @Composable (Modifier) -> Unit = { m -> PPButton({ if (scanning) scanning = false else actions.requestCamera { scanning = true } }, m.fillMaxWidth(), variant = Variant.Outline) { c ->
                 LIcon(if (scanning) "scan-line" else "camera", size = 16.dp, tint = c); Spacer(Modifier.width(6.dp)); BtnText(if (scanning) "Beolvasás leállítása" else "QR-kód beolvasása", c) } }
             val updBtn: @Composable (Modifier) -> Unit = { m -> PPButton({ g.updateDismissed.value = false; g.startUpdate() }, m.fillMaxWidth()) { BtnText(if (g.updateStatus.value == "ready") "Frissítés telepítése" else "Frissítés letöltése", it) } }
             val warn = parsed != null && parsed.ownerKey == null && !(parsed.token == initial?.token && initial.ownerKey != null)
             val warnText: @Composable () -> Unit = {
-                Txt("Gazdakulcs nélkül a szoba törlése és az eltávolítások nem érkeznek meg hozzád. Olvasd be a QR-kódot, vagy másold be a teljes megosztott kódot.", size = 12f, color = pal.mutedForeground, align = TextAlign.Center, lineHeight = 16f, modifier = Modifier.fillMaxWidth()) }
-            val joinBtn: @Composable (Modifier) -> Unit = { m -> PPButton({ val p = parsed; if (p != null) onJoin(p.token, name, p.color ?: initial?.color, p.ownerKey ?: if (p.token == initial?.token) initial.ownerKey else null) else g.toast("error", "Ez nem érvényes szobakód vagy link.") },
+                Txt("Hiányzik a gazdakulcs: használd a QR-kódot vagy a teljes kódot", size = 12f, color = pal.mutedForeground, align = TextAlign.Center, lineHeight = 16f, modifier = Modifier.fillMaxWidth()) }
+            val joinBtn: @Composable (Modifier) -> Unit = { m -> PPButton({ val p = parsed; if (p != null) onJoin(p.token, name, p.color ?: initial?.color, p.ownerKey ?: if (p.token == initial?.token) initial.ownerKey else null) else g.toast("error", "Érvénytelen kód vagy link") },
                 m.fillMaxWidth(), enabled = parsed != null) { BtnText(if (avail != null) "Csatlakozás frissítés nélkül" else "Csatlakozás", it) } }
             val rejectBtn: @Composable (Modifier) -> Unit = { m -> PPButton(onReject, m.fillMaxWidth(), variant = Variant.Ghost) { BtnText("Elutasítás", it) } }
             if (land) {
@@ -324,7 +324,7 @@ private fun SharePanel(room: SavedRoom?, onDone: () -> Unit) {
                 PPButton({ ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, "OurPlace-meghívó")
                     .putExtra(Intent.EXTRA_TEXT, "Szobakód: $shareCode"), null)) }, Modifier.weight(1f), small = true, height = bh) { c -> LIcon("share-2", size = 16.dp, tint = c); Spacer(Modifier.width(6.dp)); BtnText("Küldés", c, true) }
             }
-            Txt("Csak az látja a helyzetedet, akinek ezt elküldöd. Bármikor törölheted a szobát.", size = 10f, color = pal.mutedForeground, align = TextAlign.Center, lineHeight = 12.5f)
+            Txt("Csak az lát, akinek elküldöd", size = 10f, color = pal.mutedForeground, align = TextAlign.Center, lineHeight = 12.5f)
         }
     }
     if (land) {
@@ -357,7 +357,7 @@ private fun RoomsPanel(onShare: (String) -> Unit, onNew: () -> Unit, onJoin: () 
     val list: @Composable (Modifier) -> Unit = { m ->
         ElasticScroll(m.padding(horizontal = 16.dp), maxHeight = dlgMax(520.dp, 130.dp)) {
             Column(Modifier.padding(top = 16.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (rooms.isEmpty()) Txt("Még nincs szobád. Hozz létre egyet, és küldd el a QR-kódot annak, akivel kölcsönösen látni szeretnétek egymást.", size = 14f, color = pal.mutedForeground,
+                if (rooms.isEmpty()) Txt("Még nincs szobád", size = 14f, color = pal.mutedForeground,
                     modifier = Modifier.fillMaxWidth().glassInset().padding(16.dp))
                 for (room in rooms) {
                     val online = net.roomMembers[room.token] ?: emptyList()
@@ -372,7 +372,7 @@ private fun RoomsPanel(onShare: (String) -> Unit, onNew: () -> Unit, onJoin: () 
         // Fekvő mód: balra a lista, jobbra a két művelet egymás alatt (a webes data-panel="rooms" rács)
         Row(Modifier.fillMaxWidth().fillMaxHeight()) {
             Column(Modifier.weight(1f).fillMaxHeight()) {
-                PanelHeader("Szobák", "Csak az lát téged, akinek elküldöd a szobád kódját vagy QR-kódját.", compact = true)
+                PanelHeader("Szobák", "Csak az lát, akinek elküldöd a kódot", compact = true)
                 list(Modifier.weight(1f))
             }
             Column(Modifier.width(184.dp).fillMaxHeight().padding(top = 56.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically)) {
@@ -381,7 +381,7 @@ private fun RoomsPanel(onShare: (String) -> Unit, onNew: () -> Unit, onJoin: () 
             }
         }
     } else {
-        PanelHeader("Szobák", "Csak az lát téged, akinek elküldöd a szobád kódját vagy QR-kódját.", compact = true)
+        PanelHeader("Szobák", "Csak az lát, akinek elküldöd a kódot", compact = true)
         list(Modifier)
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             PPButton(onNew, Modifier.weight(1f), small = true) { c -> LIcon("plus", size = 16.dp, tint = c); Spacer(Modifier.width(6.dp)); BtnText("Új szoba", c, true) }
@@ -433,7 +433,7 @@ private fun RoomRow(room: SavedRoom, peers: Int, members: List<Member>, self: Tr
                     IconBtn(if (room.owner) "trash-2" else "log-out", "Törlés", { confirm = true }, tint = pal.destructive)
                 }
                 if (confirm) Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
-                    Txt(if (room.owner) "Törlöd a szobát? A kapcsolódó tagok értesülnek." else "Kilépsz a szobából?", Modifier.weight(1f), size = 12f)
+                    Txt(if (room.owner) "Törlöd a szobát?" else "Kilépsz a szobából?", Modifier.weight(1f), size = 12f)
                     TextBtn("Mégse", { confirm = false }, variant = Variant.Outline, small = true)
                     TextBtn(if (room.owner) "Törlés" else "Kilépés", { g.deleteOrLeave(room.token); confirm = false }, variant = Variant.Destructive, small = true)
                 }
@@ -450,7 +450,7 @@ private fun RoomRow(room: SavedRoom, peers: Int, members: List<Member>, self: Tr
                     }
                 }
                 kickAsk?.let { m -> Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
-                    Txt("Biztosan eltávolítod ${m.name}-t a szobából?", Modifier.weight(1f), size = 12f)
+                    Txt("Eltávolítod: ${m.name}?", Modifier.weight(1f), size = 12f)
                     TextBtn("Mégse", { kickAsk = null }, variant = Variant.Outline, small = true)
                     TextBtn("Eltávolítás", { g.kick(room.token, m.deviceId); kickAsk = null }, variant = Variant.Destructive, small = true) } }
             }
@@ -530,25 +530,24 @@ private fun SettingsMain(selfColor: String, onRooms: () -> Unit, onNav: () -> Un
             runCatching { ctx.startActivity(android.content.Intent(if (android.os.Build.VERSION.SDK_INT >= 31) android.provider.Settings.ACTION_APP_OPEN_BY_DEFAULT_SETTINGS
                 else android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkg).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
                 .onFailure { ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkg).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
-            g.toast("info", "Alapértelmezett megnyitás → Link hozzáadása: pipáld be mindet")
+            g.toast("info", "Link hozzáadása: pipáld be mindet")
         }
         // Mélyalvás álló helyzetben: alapból ki; 30% alatt (töltés nélkül) magától is él
         val prefs by g.prefs.collectAsState()
         Row(Modifier.fillMaxWidth().glassInset().padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(Modifier.weight(1f)) {
                 Txt("Mélyalvás álló helyzetben", size = 14f, weight = 600)
-                Txt("Ha 10 perce állsz és senki sem néz, a telefon teljesen elalszik; 2 percenként (ha nemrég néztek, percenként) pár másodpercre körbenéz, és ha valaki keresi a helyedet, azonnal felébred. " +
-                    "A társak addig a legutóbbi helyedet látják. 30% alatt töltés nélkül kikapcsolt állásban is működik.", size = 12f, color = pal.mutedForeground, lineHeight = 16f)
+                Txt("10 perc állás után alszik, ha senki sem néz (30% alatt magától)", size = 12f, color = pal.mutedForeground, lineHeight = 16f)
             }
             PPSwitch(prefs.deepSleep, { on -> g.updatePrefs { it.copy(deepSleep = on) } })
         }
         Row(Modifier.fillMaxWidth().glassInset().padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(Modifier.weight(1f)) {
                 Txt("Frissítés", size = 14f, weight = 600)
-                Txt(when { check == "checking" -> "Keresés…"; check == "latest" -> "A legújabb verzió van telepítve."; check == "error" -> "A frissítések most nem érhetők el."
-                    avail != null && (updStatus == "ready" || updStatus == "permission") -> "v${avail!!.version} · build ${avail!!.versionCode} letöltve, telepítésre kész." +
-                        (if (g.updater.silentPossible(avail!!.versionCode)) " Magától települ, amikor nem használod az appot." else "")
-                    avail != null -> "Új verzió érhető el (v${avail!!.version} · build ${avail!!.versionCode})."; else -> "Új verzió keresése a GitHub kiadásai között." }, size = 12f, color = pal.mutedForeground, lineHeight = 16f)
+                Txt(when { check == "checking" -> "Keresés…"; check == "latest" -> "Naprakész"; check == "error" -> "Most nem elérhető"
+                    avail != null && (updStatus == "ready" || updStatus == "permission") -> "v${avail!!.version} · build ${avail!!.versionCode} letöltve" +
+                        (if (g.updater.silentPossible(avail!!.versionCode)) " · bezáráskor települ" else "")
+                    avail != null -> "Új verzió: v${avail!!.version} · build ${avail!!.versionCode}"; else -> "Új verzió keresése" }, size = 12f, color = pal.mutedForeground, lineHeight = 16f)
             }
             if (avail != null && check != "checking") PPButton({ g.updateDismissed.value = true; g.startUpdate() }, small = true, enabled = updStatus != "downloading") { BtnText(when (updStatus) { "downloading" -> "Letöltés…${updPct?.let { " $it%" } ?: ""}"; "ready", "permission" -> "Telepítés"; else -> "Letöltés" }, it, true) }
             else PPButton({ g.checkForUpdate(true) }, variant = Variant.Outline, small = true, enabled = check != "checking") { BtnText("Keresés", it, true) }
@@ -602,8 +601,8 @@ private fun TrailsPanel(onBack: () -> Unit, onClearSelf: () -> Unit) {
 
 // ───────── Saját helyek ─────────
 private val STEPS = listOf(0.5, 1.0, 2.0, 5.0)
-private val REASONS = mapOf("kevés fix" to "Még kevés a mérés, várj néhány másodpercet.", "pontatlan" to "A GPS most túl pontatlan (±15 m fölött), várj egy kicsit.",
-    "mozgás" to "Mozgást érzékeltem: állj meg a ponton, és tartsd nyugodtan a telefont.", "nagy eltérés" to "Az eltérés 60 m fölött van. Ellenőrizd a kijelölt pontot.")
+private val REASONS = mapOf("kevés fix" to "Kevés mérés, várj", "pontatlan" to "Pontatlan GPS, várj",
+    "mozgás" to "Állj meg, tartsd nyugodtan", "nagy eltérés" to "60 m fölötti eltérés: nézd meg a pontot")
 
 /** Saját helyek panel: helyek, pontjaik, Wi-Fi-tanítás. */
 @Composable
@@ -624,7 +623,7 @@ private fun PlacesPanel(onBack: () -> Unit, onPick: (Pair<String, String?>) -> U
         BackHeader("Saját helyek", onBack)
         ElasticScroll(Modifier.padding(horizontal = 16.dp), maxHeight = 560.dp) {
             Column(Modifier.padding(vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Txt("Add meg, hol vagy valójában egy helyen belül, és az app megtanulja, mennyit téved ott a telefon. Ha egy pontnál a Wi-Fi-t is megtanítod, bent a pont ott marad akkor is, ha a GPS elcsúszik (pl. a szomszédba). Az adatok csak ezen a telefonon maradnak.", size = 12f, color = pal.mutedForeground, lineHeight = 16f)
+                Txt("Tanítsd meg, hol állsz valójában: ott pontosabb lesz a helyed. Csak ezen a telefonon.", size = 12f, color = pal.mutedForeground, lineHeight = 16f)
                 for (p in places) Row(Modifier.fillMaxWidth().glassInset().clickable { open = p.id }.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Box(Modifier.width(24.dp), contentAlignment = Alignment.Center) { if (p.icon.isNotEmpty()) Txt(p.icon, size = 18f) else LIcon("map-pin", size = 16.dp) }
                     Column(Modifier.weight(1f)) { Txt(p.name, size = 14f, weight = 600, maxLines = 1); Txt("${p.spots.size} pont · ${p.spots.count { it.bias != null }} tanult · ${p.spots.count { it.wifi.isNotEmpty() }} Wi-Fi" + if (wifi.hit?.placeId == p.id) " · itt vagy" else "", size = 12f, color = pal.mutedForeground) }
@@ -654,7 +653,7 @@ private fun PlacesPanel(onBack: () -> Unit, onPick: (Pair<String, String?>) -> U
                     Box(Modifier.weight(1f)) { PillInput(place.name, { v -> patchPlace { it.copy(name = v) } }, "Név", max = 60) }
                 }
                 PillInput(place.note, { v -> patchPlace { it.copy(note = v) } }, "Megjegyzés (nem kötelező)", max = 200)
-                Txt("A korrekció hatóköre: ${"%.0f".format(place.radius)} m a tanult ponttól", size = 12f, color = pal.mutedForeground)
+                Txt("Hatókör: ${"%.0f".format(place.radius)} m", size = 12f, color = pal.mutedForeground)
                 PPSlider(place.radius.toFloat(), { v -> patchPlace { it.copy(radius = v.toDouble()) } }, MIN_RADIUS.toFloat()..MAX_RADIUS.toFloat())
             }
             for (s in place.spots) {
@@ -665,8 +664,8 @@ private fun PlacesPanel(onBack: () -> Unit, onPick: (Pair<String, String?>) -> U
                         Box(Modifier.weight(1f)) { PillInput(s.label, { v -> patchSpot(s.id) { it.copy(label = v) } }, "Pont neve (pl. ágy, konyhapult)", max = 60) }
                         IconBtn("trash-2", "Pont törlése", { patchPlace { p -> p.copy(spots = p.spots.filter { it.id != s.id }) } }, size = 36.dp)
                     }
-                    Txt(if (s.bias != null && expected != null) "Tanult: a telefon itt ${describeVector(LatLng(s.lat, s.lng), expected)} tér el (${s.samples} mérésből)." else "Még nem tanult. Állj a ponton, és nyomd meg a Tanulást.", size = 12f, color = pal.mutedForeground, lineHeight = 16f)
-                    if (h != null) Txt("A telefon most ${describeVector(LatLng(s.lat, s.lng), h)} mutat a kijelölt ponttól.", size = 12f, color = pal.mutedForeground, lineHeight = 16f)
+                    Txt(if (s.bias != null && expected != null) "Tanult eltérés: ${describeVector(LatLng(s.lat, s.lng), expected)}" else "Még nem tanult", size = 12f, color = pal.mutedForeground, lineHeight = 16f)
+                    if (h != null) Txt("Most: ${describeVector(LatLng(s.lat, s.lng), h)}", size = 12f, color = pal.mutedForeground, lineHeight = 16f)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         PPButton({ onPick(place.id to s.id) }, Modifier.weight(1f), variant = Variant.Outline, small = true) { c -> LIcon("crosshair", size = 16.dp, tint = c); Spacer(Modifier.width(6.dp)); BtnText("Kijelölés", c, true) }
                         PPButton({
@@ -693,17 +692,17 @@ private fun PlacesPanel(onBack: () -> Unit, onPick: (Pair<String, String?>) -> U
                     val score = if (s.wifi.isEmpty() || fresh == null) null else wifiScore(s.wifi, fresh)
                     val recognised = wifi.hit?.placeId == place.id && wifi.hit?.spotId == s.id
                     Txt(when {
-                        s.wifi.isEmpty() -> "Wi-Fi: még nincs tanítva. Állj ezen a ponton, és tanítsd meg: így bent a pont itt marad, ha a GPS elcsúszik."
-                        score == null -> "Wi-Fi: ${s.wifi.size} hálózat tanulva. Most nincs friss Wi-Fi-felmérés."
-                        else -> "Wi-Fi: ${s.wifi.size} hálózat tanulva. Most ${Math.round(score * 100)}% egyezés" + if (recognised) " – felismerve, a pont itt áll." else "."
+                        s.wifi.isEmpty() -> "Wi-Fi: nincs tanítva"
+                        score == null -> "Wi-Fi: ${s.wifi.size} hálózat"
+                        else -> "Wi-Fi: ${s.wifi.size} hálózat · ${Math.round(score * 100)}%" + if (recognised) " · felismerve" else ""
                     }, size = 12f, color = if (recognised) pal.primary else pal.mutedForeground, lineHeight = 16f)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         PPButton({
                             val scan = g.engine.freshWifiScan()
                             when {
-                                scan == null -> g.toast("warning", "Nincs friss Wi-Fi-felmérés. Kapcsold be a Wi-Fi-t vagy a Wi-Fi-keresést, és várj fél percet.")
-                                scan.size < WIFI_MIN_COMMON -> g.toast("warning", "Itt túl kevés Wi-Fi-hálózat látszik a felismeréshez.")
-                                else -> { patchSpot(s.id) { it.copy(wifi = learnWifi(it.wifi, scan)) }; g.toast("success", "Wi-Fi megtanulva (${scan.size} hálózat). 2–3 ismétlés pár perc különbséggel pontosítja.") }
+                                scan == null -> g.toast("warning", "Nincs Wi-Fi-felmérés: kapcsold be a Wi-Fi-t")
+                                scan.size < WIFI_MIN_COMMON -> g.toast("warning", "Túl kevés Wi-Fi-hálózat")
+                                else -> { patchSpot(s.id) { it.copy(wifi = learnWifi(it.wifi, scan)) }; g.toast("success", "Wi-Fi megtanulva (${scan.size} hálózat)") }
                             } }, Modifier.weight(1f), small = true) { c -> LIcon("radar", size = 16.dp, tint = c); Spacer(Modifier.width(6.dp)); BtnText("Wi-Fi tanítása itt", c, true) }
                         if (s.wifi.isNotEmpty()) PPButton({ patchSpot(s.id) { it.copy(wifi = emptyMap()) } }, variant = Variant.Ghost, small = true) { BtnText("Törlés", it, true) }
                     }
@@ -711,7 +710,7 @@ private fun PlacesPanel(onBack: () -> Unit, onPick: (Pair<String, String?>) -> U
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 PPButton({ onPick(place.id to null) }, Modifier.weight(1f), variant = Variant.Outline, small = true) { c -> LIcon("plus", size = 16.dp, tint = c); Spacer(Modifier.width(6.dp)); BtnText("Pont a térképen", c, true) }
-                PPButton({ val h = here(); if (h == null) g.toast("warning", "Még nincs mérésem. Várj, amíg a GPS fixál.") else patchPlace { p -> p.copy(spots = p.spots + newSpot(h, "Pont ${p.spots.size + 1}")) } }, Modifier.weight(1f), variant = Variant.Outline, small = true) { c ->
+                PPButton({ val h = here(); if (h == null) g.toast("warning", "Még nincs helyzet") else patchPlace { p -> p.copy(spots = p.spots + newSpot(h, "Pont ${p.spots.size + 1}")) } }, Modifier.weight(1f), variant = Variant.Outline, small = true) { c ->
                     LIcon("map-pin", size = 16.dp, tint = c); Spacer(Modifier.width(6.dp)); BtnText("Pont itt", c, true) }
             }
             if (confirm == place.id) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

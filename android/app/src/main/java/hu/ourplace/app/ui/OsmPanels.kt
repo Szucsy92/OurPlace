@@ -52,10 +52,8 @@ fun DevPanel(onBack: () -> Unit, onAdd: () -> Unit, onTrained: () -> Unit, onTra
     ElasticScroll(Modifier.padding(horizontal = 16.dp), maxHeight = dlgMax(600.dp, 100.dp)) {
         Column(Modifier.padding(vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             // Térképes eszközök: a gombok csak bekapcsolva látszanak; a már felvett adatokat kikapcsolva is használja az app
-            DevSwitch("Traffipaxok megadása", "Kamera gomb a térkép jobb alsó sarkában: koppintásra ott veszi fel a traffipaxot, ahol éppen vagy. " +
-                "A már felvett traffipaxokra kikapcsolva is figyelmeztet.", prefs.devCameras) { on -> g.updatePrefs { it.copy(devCameras = on) } }
-            DevSwitch("Útvonalak betanítása", "Sapka gomb a térképen navigáció közben: addig rögzíti, merre haladsz, amíg újra rá nem koppintasz. " +
-                "A már betanított utakat kikapcsolva is ajánlja a tervező.", prefs.devTraining) { on -> g.updatePrefs { it.copy(devTraining = on) } }
+            DevSwitch("Traffipaxok megadása", "Kamera gomb a térképen", prefs.devCameras) { on -> g.updatePrefs { it.copy(devCameras = on) } }
+            DevSwitch("Útvonalak betanítása", "Sapka gomb navigáció közben", prefs.devTraining) { on -> g.updatePrefs { it.copy(devTraining = on) } }
             DevNav("Betanítások és traffipaxok${if (trainedN + camN > 0) " (${trainedN + camN})" else ""}", "graduation-cap", onTrained)
             // Élő nyomvonalak a térképen (hibakereséshez: GPS-ugrálás, autós útra illesztés látható nyoma)
             DevNav("Nyomvonalak a térképen${if (prefs.showTrails || prefs.trailIds.isNotEmpty()) " (be)" else ""}", "route", onTrails)
@@ -63,21 +61,18 @@ fun DevPanel(onBack: () -> Unit, onAdd: () -> Unit, onTrained: () -> Unit, onTra
             Column(Modifier.fillMaxWidth().glassInset().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Txt("Új hely felvétele az OpenStreetMap-be", size = 14f, weight = 600)
                 if (st.user != null) {
-                    Txt("Bejelentkezve: ${st.user}. A beküldött helyek a te neveddel kerülnek a közös térképre.", size = 12f, color = pal.mutedForeground, lineHeight = 16f)
+                    Txt("Bejelentkezve: ${st.user}", size = 12f, color = pal.mutedForeground, lineHeight = 16f)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         TextBtn("Új hely beküldése", onAdd, icon = "send")
                         TextBtn("Kijelentkezés", { g.osm.logout() }, variant = Variant.Outline)
                     }
                 } else {
-                    Txt("Lépj be a saját OSM-fiókoddal: a böngészőben megnyílik az OSM bejelentkezés, utána visszahoz ide. " +
-                        "Az OurPlace saját OSM-alkalmazás-azonosítóját használja; csak akkor írd át, ha sajátot regisztráltál.",
-                        size = 12f, color = pal.mutedForeground, lineHeight = 16f)
                     PillInput(clientId, { clientId = it }, "Client ID (alapból az OurPlace-é)", max = 120, onDone = { g.osm.setClientId(clientId) })
                     TextBtn(if (st.busy) "Bejelentkezés…" else "Bejelentkezés OSM-fiókkal", { g.osm.setClientId(clientId); g.osm.login(ctx) },
                         enabled = clientId.isNotBlank() && !st.busy, icon = "log-in")
                 }
                 st.error?.let { Txt(it, size = 12f, color = pal.destructive, lineHeight = 16f) }
-                Txt("Amit beküldesz, nyilvános és mindenkinek látszik. Csak nyilvános adatot (név, hivatalos cím) adj meg.", size = 11f, color = pal.mutedForeground, lineHeight = 15f)
+                Txt("Nyilvános: mindenki látja", size = 11f, color = pal.mutedForeground, lineHeight = 15f)
             }
             // Mérés (helymeghatározás hangolása)
             MeasureSettings()
@@ -139,7 +134,7 @@ fun OsmAddPanel(onBack: () -> Unit) {
                 .onSuccess { id ->
                     // Azonnal kereshető legyen nálad is: kedvencként elmentjük
                     g.navigator.saveFavorite(FavKind.STAR, name.ifBlank { "$street $house".trim() }, p)
-                    g.toast("success", "Beküldve (OSM pont #$id). Pár perc–pár nap, mire a keresőkben is megjelenik.")
+                    g.toast("success", "Beküldve (#$id)")
                     onBack()
                 }
                 .onFailure { err = it.message ?: "Nem sikerült beküldeni." }
@@ -153,7 +148,7 @@ fun OsmAddPanel(onBack: () -> Unit) {
             // Hely és finomhangolás
             Column(Modifier.fillMaxWidth().glassInset().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Txt("Hely", size = 14f, weight = 600)
-                if (point == null) Txt("Még nincs helyzeted – várj a GPS-re.", size = 12f, color = pal.mutedForeground)
+                if (point == null) Txt("Még nincs helyzet", size = 12f, color = pal.mutedForeground)
                 else {
                     Txt(String.format(Locale.US, "%.6f, %.6f", point.lat, point.lng) + (me.acc?.let { " · GPS ±${it.toInt()} m" } ?: ""), size = 12f, color = pal.mutedForeground)
                     Txt(if (north == 0.0 && east == 0.0) "Ahol most állsz." else
@@ -189,7 +184,7 @@ fun OsmAddPanel(onBack: () -> Unit) {
             }
             dup?.let { d ->
                 Column(Modifier.fillMaxWidth().glassInset().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Txt("A közelben már van hasonló nevű hely: „$d”. Ha ugyanaz, inkább ne küldd be újra.", size = 12f, lineHeight = 16f)
+                    Txt("Már van hasonló a közelben: „$d”", size = 12f, lineHeight = 16f)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         TextBtn("Mégis beküldöm", { dup = null; send(true) }, variant = Variant.Destructive, small = true)
                         TextBtn("Mégsem", { dup = null }, variant = Variant.Outline, small = true)

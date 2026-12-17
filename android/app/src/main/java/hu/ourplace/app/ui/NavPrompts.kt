@@ -24,7 +24,7 @@ fun ReturnOfferCard(offer: ReturnOffer, onYes: () -> Unit, onNo: () -> Unit, mod
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Column(Modifier.weight(1f)) {
             Txt("Vissza az autópályára?", size = 14f, weight = 700, lineHeight = 18f)
-            Txt("Kb. $min perccel gyorsabb, ${fmtKm(offer.enterM)} múlva a felhajtó.", size = 12f, color = pal.mutedForeground, lineHeight = 15f)
+            Txt("$min perccel gyorsabb · felhajtó ${fmtKm(offer.enterM)} múlva", size = 12f, color = pal.mutedForeground, lineHeight = 15f)
         }
         PPButton(onNo, variant = Variant.Ghost, small = true) { BtnText("Nem", it, true) }
         PPButton(onYes, Modifier.indicator(true), variant = Variant.Ghost, small = true) { BtnText("Igen", pal.primary, true) }
