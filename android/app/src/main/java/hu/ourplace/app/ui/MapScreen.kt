@@ -489,11 +489,14 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
                 // Útvonaltervező buborék (jobbra lent) / navigáció közben az érkezés és a vezérlők
                 if (navActive == null && !pickNav) SearchBubble(plan.stops.isNotEmpty(), { g.navigator.openPlanner(); plannerOpen = true; if (plan.stops.isNotEmpty() && plan.routes.isEmpty()) g.navigator.replan() },
                     Modifier.align(Alignment.BottomEnd).padding(bottom = 16.dp + mapInBottom, end = 12.dp))
-                // Útvonal betanítása: jobbra lent, az útvonaltervező buborék / a navigációs sáv (érkezés, hátralévő km) fölött
+                // Útvonal betanítása / traffipax megadása (fejlesztői kapcsolókkal, alapból rejtve): jobbra lent, az útvonaltervező
+                // buborék / a navigációs sáv (érkezés, hátralévő km) fölött. A futó betanítás kikapcsolt kapcsolónál is leállítható.
                 if (!plannerOpen && !pickNav) {
                     val barH = if (navActive != null) maxOf(56.dp, with(density) { navPanelRect.height.toDp() }) + 12.dp else 48.dp + 16.dp
-                    TrainButton(training != null, { g.navigator.toggleTraining() }, Modifier.align(Alignment.BottomEnd).padding(bottom = barH + 8.dp + mapInBottom, end = 12.dp))
-                    CameraButton({ g.navigator.teachCamera() }, Modifier.align(Alignment.BottomEnd).padding(bottom = barH + 8.dp + 48.dp + 8.dp + mapInBottom, end = 12.dp))
+                    val showTrain = prefs.devTraining || training != null
+                    if (showTrain) TrainButton(training != null, { g.navigator.toggleTraining() }, Modifier.align(Alignment.BottomEnd).padding(bottom = barH + 8.dp + mapInBottom, end = 12.dp))
+                    if (prefs.devCameras) CameraButton({ g.navigator.teachCamera() },
+                        Modifier.align(Alignment.BottomEnd).padding(bottom = barH + 8.dp + (if (showTrain) 48.dp + 8.dp else 0.dp) + mapInBottom, end = 12.dp))
                 }
                 // Letérés után: „Vissza az autópályára?” – csak ha az gyorsabb (a betanítás gomb fölött)
                 if (navActive != null) returnOffer?.let { o ->

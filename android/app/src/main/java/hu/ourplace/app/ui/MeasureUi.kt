@@ -52,7 +52,7 @@ private fun LabelChips(current: String?, onPick: (String) -> Unit) {
 @Composable
 private fun RecDot() = Box(Modifier.size(10.dp).background(Color(0xFFEF4444), CircleShape))
 
-/** Beállítások → Mérés: indítás/leállítás, jelölés, a felvételek megosztása (anonimizálva) és törlése. */
+/** Fejlesztői beállítások → Mérés: indítás/leállítás, jelölés, a felvételek megosztása (anonimizálva) és törlése. */
 @Composable
 fun MeasureSettings() {
     val g = (LocalContext.current.applicationContext as OurPlaceApp).graph
@@ -97,7 +97,7 @@ fun MeasureBar(modifier: Modifier) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             RecDot()
             Txt("Mérés ${elapsed(st)} · ${st.fixes} fix", Modifier.weight(1f), size = 12f, weight = 600, maxLines = 1)
-            PPButton({ g.engine.stopMeasure(); g.toast("success", "Mérés mentve (Beállítások → Mérés)") },
+            PPButton({ g.engine.stopMeasure(); g.toast("success", "Mérés mentve (Fejlesztői beállítások → Mérés)") },
                 variant = Variant.Outline, small = true, height = 28.dp) { BtnText("Leállítás", it, true) }
         }
         LabelChips(st.label) { g.engine.measure.label(it) }

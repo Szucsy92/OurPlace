@@ -11,7 +11,7 @@
 //   • Csatlakozás
 //   • Megosztás (QR)
 //   • Szobák
-//   • Beállítások
+//   • Beállítások – csak a felhasználói lehetőségek; a legalján a verzió (3 koppintás → Fejlesztői beállítások, OsmPanels.kt)
 //   • Saját helyek (Wi-Fi-tanítással)
 // ══════════════════════════════════════════════════════════════════════════════
 
@@ -36,6 +36,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -136,10 +138,11 @@ fun DialogHost(
                         "nav" -> NavSettingsPanel(onBack = { onSettingsView("main") })
                         "source" -> MapSourcePanel(onBack = { onSettingsView("main") })
                         "favs" -> FavoritesPanel(onBack = { onSettingsView("main") })
-                        "trained" -> TrainedPanel(onBack = { onSettingsView("main") })
-                        "dev" -> DevPanel(onBack = { onSettingsView("main") }, onAdd = { onSettingsView("osmadd") })
+                        // Fejlesztői beállítások (verziószámra háromszor koppintva) és az alnézetei: vissza a fejlesztőibe, onnan a Beállításokba
+                        "dev" -> DevPanel(onBack = { onSettingsView("main") }, onAdd = { onSettingsView("osmadd") }, onTrained = { onSettingsView("trained") })
+                        "trained" -> TrainedPanel(onBack = { onSettingsView("dev") })
                         "osmadd" -> OsmAddPanel(onBack = { onSettingsView("dev") })
-                        else -> SettingsMain(selfColor, onRooms = { onDialog(DialogKind.ROOMS) }, onNav = { onSettingsView("nav") }, onFavs = { onSettingsView("favs") }, onSource = { onSettingsView("source") }, onTrails = { onSettingsView("trails") }, onPlaces = { onSettingsView("places") }, onPermissions = { onDialog(DialogKind.PERMISSIONS) }, onResetHints = onResetHints, onDev = { onSettingsView("dev") }, onTrained = { onSettingsView("trained") })
+                        else -> SettingsMain(selfColor, onRooms = { onDialog(DialogKind.ROOMS) }, onNav = { onSettingsView("nav") }, onFavs = { onSettingsView("favs") }, onSource = { onSettingsView("source") }, onTrails = { onSettingsView("trails") }, onPlaces = { onSettingsView("places") }, onPermissions = { onDialog(DialogKind.PERMISSIONS) }, onResetHints = onResetHints, onDev = { onSettingsView("dev") })
                     }
                     else -> {}
                 }
@@ -485,11 +488,15 @@ private fun ColorPicker(value: String, custom: Boolean, onChange: (String?) -> U
 }
 
 // ───────── Beállítások ─────────
+/**
+ * Beállítások: csak ami a felhasználónak szól – profil, szobák, navigáció, kedvencek, nyomvonalak, saját helyek, engedélyek,
+ * súgó, térképlinkek, mélyalvás, frissítés és a térkép forrása. A legalján a verzió és a build száma: háromszor gyorsan
+ * rákoppintva a Fejlesztői beállítások nyílnak meg (onDev). Fekvő módban két oszlop.
+ */
 @Composable
-private fun SettingsMain(selfColor: String, onRooms: () -> Unit, onNav: () -> Unit, onFavs: () -> Unit, onSource: () -> Unit, onTrails: () -> Unit, onPlaces: () -> Unit, onPermissions: () -> Unit, onResetHints: () -> Unit, onDev: () -> Unit = {}, onTrained: () -> Unit = {}) {
+private fun SettingsMain(selfColor: String, onRooms: () -> Unit, onNav: () -> Unit, onFavs: () -> Unit, onSource: () -> Unit, onTrails: () -> Unit, onPlaces: () -> Unit, onPermissions: () -> Unit, onResetHints: () -> Unit, onDev: () -> Unit) {
     val ctx = LocalContext.current; val g = (ctx.applicationContext as OurPlaceApp).graph
     val profile by g.profile.collectAsState(); val places by g.places.collectAsState(); val rooms by g.rooms.collectAsState()
-    val trainedN = g.navigator.trained.collectAsState().value.size
     val check by g.updateCheck.collectAsState(); val avail by g.availableUpdate.collectAsState(); val updStatus by g.updateStatus.collectAsState(); val updPct by g.updatePercent.collectAsState()
     PanelHeader("Beállítások", compact = true)
     val land = isLandscapeLayout()
@@ -499,6 +506,7 @@ private fun SettingsMain(selfColor: String, onRooms: () -> Unit, onNav: () -> Un
                 Row(verticalAlignment = Alignment.CenterVertically) { if (icon != null) { LIcon(icon, size = 16.dp, tint = c); Spacer(Modifier.width(6.dp)) }; BtnText(label, c, true) }
                 LIcon("chevron-right", size = 16.dp, tint = c) } }
     }
+    // Profil és a saját tartalmak
     val col1: @Composable ColumnScope.() -> Unit = {
         Column(Modifier.fillMaxWidth().glassInset().padding(12.dp)) {
             ProfileForm(profile, "Profil mentése", selfColor, compact = true) { p -> g.saveProfile(p); g.toast("success", "Profil mentve") }
@@ -507,8 +515,6 @@ private fun SettingsMain(selfColor: String, onRooms: () -> Unit, onNav: () -> Un
         nav("Szobák${if (rooms.isNotEmpty()) " (${rooms.size})" else ""}", "users", onRooms)
         nav("Navigáció és jármű", "navigation", onNav)
         nav("Kedvenc helyek és előzmények", "star", onFavs)
-        val camN = g.navigator.learnedCameras.collectAsState().value.size
-        nav("Betanítások és traffipaxok${if (trainedN + camN > 0) " (${trainedN + camN})" else ""}", "graduation-cap", onTrained)
         nav("Útvonalak rajzolása a térképen", null, onTrails)
         nav("Saját helyek${if (places.isNotEmpty()) " (${places.size})" else ""}", "map-pin", onPlaces)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -516,20 +522,8 @@ private fun SettingsMain(selfColor: String, onRooms: () -> Unit, onNav: () -> Un
             PPButton(onResetHints, Modifier.weight(1f), variant = Variant.Outline, small = true) { c -> LIcon("circle-help", size = 16.dp, tint = c); Spacer(Modifier.width(6.dp)); BtnText("Súgó", c, true) }
         }
     }
+    // Működés: térképlinkek, mélyalvás, frissítés, térkép forrása
     val col2: @Composable ColumnScope.() -> Unit = {
-        Row(Modifier.fillMaxWidth().glassInset().padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Column(Modifier.weight(1f)) {
-                Txt("Frissítés", size = 14f, weight = 600)
-                Txt(when { check == "checking" -> "Keresés…"; check == "latest" -> "A legújabb verzió van telepítve."; check == "error" -> "A frissítések most nem érhetők el."
-                    avail != null && (updStatus == "ready" || updStatus == "permission") -> "v${avail!!.version} · build ${avail!!.versionCode} letöltve, telepítésre kész." +
-                        (if (g.updater.silentPossible(avail!!.versionCode)) " Magától települ, amikor nem használod az appot." else "")
-                    avail != null -> "Új verzió érhető el (v${avail!!.version} · build ${avail!!.versionCode})."; else -> "Új verzió keresése a GitHub kiadásai között." }, size = 12f, color = pal.mutedForeground, lineHeight = 16f)
-            }
-            if (avail != null && check != "checking") PPButton({ g.updateDismissed.value = true; g.startUpdate() }, small = true, enabled = updStatus != "downloading") { BtnText(when (updStatus) { "downloading" -> "Letöltés…${updPct?.let { " $it%" } ?: ""}"; "ready", "permission" -> "Telepítés"; else -> "Letöltés" }, it, true) }
-            else PPButton({ g.checkForUpdate(true) }, variant = Variant.Outline, small = true, enabled = check != "checking") { BtnText("Keresés", it, true) }
-        }
-        nav("Térkép forrás", "info", onSource)
-        nav("Fejlesztői (OpenStreetMap)", "wrench", onDev)
         // Térképlinkek megnyitása az OurPlace-szel (Android 12+: a rendszer csak a felhasználó engedélyével nyit webes linket appban)
         nav("Térképlinkek megnyitása ezzel az appal", "link") {
             val pkg = android.net.Uri.parse("package:${ctx.packageName}")
@@ -548,20 +542,38 @@ private fun SettingsMain(selfColor: String, onRooms: () -> Unit, onNav: () -> Un
             }
             PPSwitch(prefs.deepSleep, { on -> g.updatePrefs { it.copy(deepSleep = on) } })
         }
-        MeasureSettings()
-        PPButton({ (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("napló", g.engine.filterLog.joinToString("\n").ifEmpty { "(üres)" })); g.toast("success", "Napló másolva") },
-            Modifier.fillMaxWidth(), variant = Variant.Outline, small = true) { BtnText("Szűrő napló másolása", it, true) }
-        PPButton({ (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("energia", g.engine.powerReport())); g.toast("success", "Energia-napló másolva") },
-            Modifier.fillMaxWidth(), variant = Variant.Outline, small = true) { BtnText("Energia-napló másolása", it, true) }
-        Txt("OurPlace ${g.updater.installedVersionName()} (#${g.updater.installedVersionCode()})", size = 11f, color = pal.mutedForeground, align = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+        Row(Modifier.fillMaxWidth().glassInset().padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.weight(1f)) {
+                Txt("Frissítés", size = 14f, weight = 600)
+                Txt(when { check == "checking" -> "Keresés…"; check == "latest" -> "A legújabb verzió van telepítve."; check == "error" -> "A frissítések most nem érhetők el."
+                    avail != null && (updStatus == "ready" || updStatus == "permission") -> "v${avail!!.version} · build ${avail!!.versionCode} letöltve, telepítésre kész." +
+                        (if (g.updater.silentPossible(avail!!.versionCode)) " Magától települ, amikor nem használod az appot." else "")
+                    avail != null -> "Új verzió érhető el (v${avail!!.version} · build ${avail!!.versionCode})."; else -> "Új verzió keresése a GitHub kiadásai között." }, size = 12f, color = pal.mutedForeground, lineHeight = 16f)
+            }
+            if (avail != null && check != "checking") PPButton({ g.updateDismissed.value = true; g.startUpdate() }, small = true, enabled = updStatus != "downloading") { BtnText(when (updStatus) { "downloading" -> "Letöltés…${updPct?.let { " $it%" } ?: ""}"; "ready", "permission" -> "Telepítés"; else -> "Letöltés" }, it, true) }
+            else PPButton({ g.checkForUpdate(true) }, variant = Variant.Outline, small = true, enabled = check != "checking") { BtnText("Keresés", it, true) }
+        }
+        nav("Térkép forrás", "info", onSource)
     }
-    // Fekvő módban két oszlop (a webes .settings-cols), a lap teljes magasságú és belül görget
+    // Fekvő módban két oszlop (a webes .settings-cols), a lap teljes magasságú és belül görget; a verzió mindig a legalján
     ElasticScroll(Modifier.padding(horizontal = 16.dp), maxHeight = dlgMax(640.dp, 60.dp)) {
-        if (land) Row(Modifier.padding(vertical = 16.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp), content = col1)
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp), content = col2)
-        } else Column(Modifier.padding(vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) { col1(); col2() }
+        Column(Modifier.padding(vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (land) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp), content = col1)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp), content = col2)
+            } else { col1(); col2() }
+            VersionTap("OurPlace v${g.updater.installedVersionName()} · build ${g.updater.installedVersionCode()}", onDev)
+        }
     }
+}
+
+/** A verzió és a build száma a Beállítások legalján; háromszor gyorsan (koppintásonként 0,6 mp-en belül) rákoppintva meghívja [onTriple]-t. */
+@Composable
+private fun VersionTap(text: String, onTriple: () -> Unit) {
+    val action by rememberUpdatedState(onTriple)
+    var taps by remember { mutableIntStateOf(0) }; var last by remember { mutableLongStateOf(0L) }
+    Txt(text, size = 11f, color = pal.mutedForeground, align = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)
+        .pointerInput(Unit) { detectTapGestures { val now = System.currentTimeMillis(); taps = if (now - last < 600) taps + 1 else 1; last = now; if (taps >= 3) { taps = 0; action() } } })
 }
 
 /** Nyomvonalak panel: kinek látszódjon a nyomvonala, saját törlése. */

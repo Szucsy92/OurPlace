@@ -31,7 +31,7 @@ data class LocalProfile(val name: String, val avatar: String?)
 /** Beállítások (megosztás, nyomvonalak, navigáció, téma, energia, kijelző…). */
 data class Prefs(
     val sharing: Boolean = false, val showTrails: Boolean = false, val trailIds: List<String> = emptyList(),
-    val orientation: String = "north", val mapTheme: String = "dark", val addressConsent: String = "ask", val debug: Boolean = false,
+    val orientation: String = "north", val mapTheme: String = "dark", val addressConsent: String = "ask",
     val hint: Int = 0,                  // súgóbuborékok: következő lépés (>= összes → kész)
     val colorTheme: String = "default", // színtéma (ThemeId.key): dupla koppintás a fejlécben lévő márkanévre
     // Navigáció: hangos bemondás, jármű, fizetős utak kerülése, teherautó adatai
@@ -49,6 +49,10 @@ data class Prefs(
     val truck: hu.ourplace.app.domain.TruckSpec = hu.ourplace.app.domain.TruckSpec(),
     /** Sebességhatár-túllépés jelzése: "voice" (szöveges, alap) / "beep" (csak hangjelzés) / "off". */
     val speedWarn: String = "voice",
+    /** Fejlesztői: traffipax-megadás gombja a térképen (alapból ki; a felvett traffipaxokra kikapcsolva is figyelmeztet). */
+    val devCameras: Boolean = false,
+    /** Fejlesztői: útvonal-betanítás gombja a térképen (alapból ki; a betanított utakat kikapcsolva is használja a tervező). */
+    val devTraining: Boolean = false,
 )
 
 // ───────── Store ─────────
@@ -98,18 +102,20 @@ class Store(context: Context) {
         val o = JSONObject(get("prefs") ?: return Prefs())
         Prefs(o.optBoolean("sharing"), o.optBoolean("showTrails"),
             o.optJSONArray("trailIds")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList(),
-            o.optString("orientation", "north"), o.optString("mapTheme", "dark"), o.optString("addressConsent", "ask"), o.optBoolean("debug"), o.optInt("hint", 0),
+            o.optString("orientation", "north"), o.optString("mapTheme", "dark"), o.optString("addressConsent", "ask"), o.optInt("hint", 0),
             o.optString("colorTheme", "default"), o.optBoolean("navVoice", true), (if (o.optBoolean("vehDefault")) o.optString("vehicle", "car") else "car"), o.optBoolean("avoidTolls"), o.optString("voiceMode", "normal"), o.optBoolean("resumeNav", true), o.optBoolean("overLock", false), o.optBoolean("wakeOnTurn", true), o.optBoolean("deepSleep", false),
             o.optJSONObject("truck")?.let { t -> val d = hu.ourplace.app.domain.TruckSpec()
                 hu.ourplace.app.domain.TruckSpec(t.optDouble("h", d.height), t.optDouble("w", d.width), t.optDouble("l", d.length), t.optDouble("t", d.weight), t.optDouble("a", d.axleLoad), t.optBoolean("hz")) }
                 ?: hu.ourplace.app.domain.TruckSpec(),
-            speedWarn = o.optString("speedWarn", "voice").takeIf { it == "voice" || it == "beep" || it == "off" } ?: "voice")
+            speedWarn = o.optString("speedWarn", "voice").takeIf { it == "voice" || it == "beep" || it == "off" } ?: "voice",
+            devCameras = o.optBoolean("devCameras"), devTraining = o.optBoolean("devTraining"))
     }.getOrDefault(Prefs())
     /** Beállítások mentése. */
     fun savePrefs(p: Prefs) = put("prefs", JSONObject().put("sharing", p.sharing).put("showTrails", p.showTrails)
         .put("trailIds", JSONArray(p.trailIds)).put("orientation", p.orientation).put("mapTheme", p.mapTheme)
-        .put("addressConsent", p.addressConsent).put("debug", p.debug).put("hint", p.hint).put("colorTheme", p.colorTheme)
+        .put("addressConsent", p.addressConsent).put("hint", p.hint).put("colorTheme", p.colorTheme)
         .put("navVoice", p.navVoice).put("vehicle", p.vehicle).put("vehDefault", true).put("avoidTolls", p.avoidTolls).put("voiceMode", p.voiceMode).put("resumeNav", p.resumeNav).put("overLock", p.overLock).put("wakeOnTurn", p.wakeOnTurn).put("deepSleep", p.deepSleep).put("speedWarn", p.speedWarn)
+        .put("devCameras", p.devCameras).put("devTraining", p.devTraining)
         .put("truck", JSONObject().put("h", p.truck.height).put("w", p.truck.width).put("l", p.truck.length).put("t", p.truck.weight).put("a", p.truck.axleLoad).put("hz", p.truck.hazmat))
         .toString())
 

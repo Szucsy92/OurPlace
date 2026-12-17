@@ -1,18 +1,23 @@
 // ══════════════════════════════════════════════════════════════════════════════
-// OsmPanels.kt — Fejlesztői fül: OpenStreetMap-fiók és új hely beküldése
+// OsmPanels.kt — Fejlesztői beállítások és OpenStreetMap-beküldés
 //
-// DevPanel: az OSM-alkalmazás azonosítója (egyszeri beállítás), be- és kijelentkezés, átlépés a beküldésre.
+// DevPanel: a csak fejlesztéshez való eszközök (a Beállítások alján a verziószámra háromszor koppintva nyílik): traffipax-
+// megadás és útvonal-betanítás kapcsolója (alapból ki), a betanítások listája, OSM-fiók (azonosító, be- és kijelentkezés,
+// átlépés a beküldésre), mérés, naplók.
 // OsmAddPanel: a pont ott, ahol állsz (GPS), méteres finomhangolással; típus, név, cím, megjegyzés; beküldés előtt
 // ellenőrzi, van-e már ilyen nevű hely a közelben; siker után kedvencként is elmenti (azonnal kereshető).
 //
 // Részei:
-//   • DevPanel
+//   • DevPanel – fejlesztői beállítások; DevSwitch / DevNav – kapcsolós és továbblépő sor
 //   • OsmAddPanel – hely, finomhangolás, adatok, beküldés
 //   • Nudge – eltolás gombok
 // ══════════════════════════════════════════════════════════════════════════════
 
 package hu.ourplace.app.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -25,17 +30,36 @@ import hu.ourplace.app.domain.*
 import kotlinx.coroutines.launch
 import java.util.Locale
 
-// ───────── Fejlesztői fül ─────────
+// ───────── Fejlesztői beállítások ─────────
+/**
+ * Fejlesztői beállítások: a Beállítások legalján a verziószámra háromszor koppintva nyílik, a fejlécből vissza a Beállításokba.
+ * Itt van minden, ami csak fejlesztéshez kell: a traffipax-megadás és az útvonal-betanítás gombja a térképen (kapcsolóval,
+ * alapból ki), a betanítások és traffipaxok listája, új hely felvétele az OpenStreetMap-be, a mérés és a naplók.
+ */
 @Composable
-fun DevPanel(onBack: () -> Unit, onAdd: () -> Unit) {
+fun DevPanel(onBack: () -> Unit, onAdd: () -> Unit, onTrained: () -> Unit) {
     val ctx = LocalContext.current; val g = (ctx.applicationContext as OurPlaceApp).graph
     val st by g.osm.state.collectAsState()
+    val prefs by g.prefs.collectAsState()
+    val trainedN = g.navigator.trained.collectAsState().value.size
+    val camN = g.navigator.learnedCameras.collectAsState().value.size
     var clientId by remember { mutableStateOf(st.clientId ?: "") }
-    BackHeader("Fejlesztői", onBack)
-    ElasticScroll(Modifier.padding(horizontal = 16.dp), maxHeight = 600.dp) {
+    /** Szöveg a vágólapra, visszajelzéssel. */
+    fun copy(label: String, text: String) {
+        (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText(label, text)); g.toast("success", "$label másolva")
+    }
+    BackHeader("Fejlesztői beállítások", onBack)
+    ElasticScroll(Modifier.padding(horizontal = 16.dp), maxHeight = dlgMax(600.dp, 100.dp)) {
         Column(Modifier.padding(vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            // Térképes eszközök: a gombok csak bekapcsolva látszanak; a már felvett adatokat kikapcsolva is használja az app
+            DevSwitch("Traffipaxok megadása", "Kamera gomb a térkép jobb alsó sarkában: koppintásra ott veszi fel a traffipaxot, ahol éppen vagy. " +
+                "A már felvett traffipaxokra kikapcsolva is figyelmeztet.", prefs.devCameras) { on -> g.updatePrefs { it.copy(devCameras = on) } }
+            DevSwitch("Útvonalak betanítása", "Sapka gomb a térképen navigáció közben: addig rögzíti, merre haladsz, amíg újra rá nem koppintasz. " +
+                "A már betanított utakat kikapcsolva is ajánlja a tervező.", prefs.devTraining) { on -> g.updatePrefs { it.copy(devTraining = on) } }
+            DevNav("Betanítások és traffipaxok${if (trainedN + camN > 0) " (${trainedN + camN})" else ""}", "graduation-cap", onTrained)
+            // OpenStreetMap: új hely felvétele
             Column(Modifier.fillMaxWidth().glassInset().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Txt("OpenStreetMap-fiók", size = 14f, weight = 600)
+                Txt("Új hely felvétele az OpenStreetMap-be", size = 14f, weight = 600)
                 if (st.user != null) {
                     Txt("Bejelentkezve: ${st.user}. A beküldött helyek a te neveddel kerülnek a közös térképre.", size = 12f, color = pal.mutedForeground, lineHeight = 16f)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -51,9 +75,36 @@ fun DevPanel(onBack: () -> Unit, onAdd: () -> Unit) {
                         enabled = clientId.isNotBlank() && !st.busy, icon = "log-in")
                 }
                 st.error?.let { Txt(it, size = 12f, color = pal.destructive, lineHeight = 16f) }
+                Txt("Amit beküldesz, nyilvános és mindenkinek látszik. Csak nyilvános adatot (név, hivatalos cím) adj meg.", size = 11f, color = pal.mutedForeground, lineHeight = 15f)
             }
-            Txt("Amit beküldesz, nyilvános és mindenkinek látszik. Csak nyilvános adatot (név, hivatalos cím) adj meg.", size = 11f, color = pal.mutedForeground, lineHeight = 15f,
-                modifier = Modifier.padding(horizontal = 4.dp))
+            // Mérés (helymeghatározás hangolása)
+            MeasureSettings()
+            // Naplók: a szűrő döntései (és a háttérfrissítés eseményei), energia-jelentés
+            PPButton({ copy("Szűrő napló", g.engine.filterLog.joinToString("\n").ifEmpty { "(üres)" }) }, Modifier.fillMaxWidth(), variant = Variant.Outline, small = true) { BtnText("Szűrő napló másolása", it, true) }
+            PPButton({ copy("Energia-napló", g.engine.powerReport()) }, Modifier.fillMaxWidth(), variant = Variant.Outline, small = true) { BtnText("Energia-napló másolása", it, true) }
+        }
+    }
+}
+
+/** Kapcsolós sor a fejlesztői beállításokban: cím, magyarázat, kapcsoló. */
+@Composable
+private fun DevSwitch(title: String, text: String, on: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().glassInset().padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.weight(1f)) {
+            Txt(title, size = 14f, weight = 600)
+            Txt(text, size = 12f, color = pal.mutedForeground, lineHeight = 16f)
+        }
+        PPSwitch(on, onChange)
+    }
+}
+
+/** Továbblépő sor (ikon, felirat, nyíl) a fejlesztői beállításokban. */
+@Composable
+private fun DevNav(label: String, icon: String, onClick: () -> Unit) {
+    PPButton(onClick, Modifier.fillMaxWidth(), variant = Variant.Outline, small = true) { c ->
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Row(verticalAlignment = Alignment.CenterVertically) { LIcon(icon, size = 16.dp, tint = c); Spacer(Modifier.width(6.dp)); BtnText(label, c, true) }
+            LIcon("chevron-right", size = 16.dp, tint = c)
         }
     }
 }

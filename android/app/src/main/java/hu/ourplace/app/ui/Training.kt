@@ -1,9 +1,10 @@
 // ══════════════════════════════════════════════════════════════════════════════
 // Training.kt — Útvonal betanítása: a térkép gombja és a „Betanított útvonalak” beállítás-nézet
 //
-// A gomb a térképablak jobb alsó sarkában ül, az útvonaltervező buborék / a navigációs sáv (érkezési idő, hátralévő km) fölött.
+// A gomb a térképablak jobb alsó sarkában ül, az útvonaltervező buborék / a navigációs sáv (érkezési idő, hátralévő km) fölött –
+// csak ha a Fejlesztői beállításokban be van kapcsolva (a traffipax-gombbal együtt; alapból mindkettő rejtve).
 // Betanítás közben a gomb sárga (a térképen is ezzel a színnel rajzolódik a megtett út); ugyanarra a gombra koppintva ér véget.
-// A beállításokban a mentett bejegyzések: úticél, eredeti tervezett és betanított út; másolható teljesen vagy csak a szakasz.
+// A fejlesztői beállításokban a mentett bejegyzések: úticél, eredeti tervezett és betanított út; másolható teljesen vagy csak a szakasz.
 //
 // Részei:
 //   • TrainButton
@@ -83,7 +84,7 @@ fun SpeedLimitSign(kmh: Int, mode: String, onMode: (String) -> Unit, modifier: M
     }
 }
 
-/** A Beállítások → Betanított útvonalak nézet. */
+/** A Fejlesztői beállítások → Betanítások és traffipaxok nézet. */
 @Composable
 fun TrainedPanel(onBack: () -> Unit) {
     val ctx = LocalContext.current; val g = (ctx.applicationContext as OurPlaceApp).graph
