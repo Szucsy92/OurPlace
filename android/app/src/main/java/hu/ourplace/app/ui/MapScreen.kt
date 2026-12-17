@@ -38,6 +38,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.draw.clip
@@ -797,7 +798,7 @@ fun TransportControl(mode: TransportMode?, own: Boolean, manual: Boolean, demo: 
 
 // ───────── Személykapszula ─────────
 /**
- * Személykapszula. [active]: kijelölt (követett) – a teljes kapszula körül derengő keret. [loading]: folyamatban (lekérés,
+ * Személykapszula. [active]: kijelölt (követett) – a teljes kapszula körül derengő keret (a fény és a keret a személy színével). [loading]: folyamatban (lekérés,
  * saját helyzet keresése) – a kapszula körvonalán körbefutó fény, amíg tart. [sweep]: minden növelés egy körbefutás (koppintás,
  * sikeres lekérés); utána – ha kijelölt – a keret.
  */
@@ -809,9 +810,9 @@ fun PersonCapsule(name: String, avatar: String?, fallback: String, color: String
     val c = if (color.startsWith("#")) parseColor(color) else pal.mutedForeground
     val shape = CircleShape
     val glow = rememberCapsuleSweep(loading, sweep)
-    Row(Modifier.width(176.dp).height(72.dp).scale(if (pressed) .97f else 1f).capsuleGlow(active, glow, SignalGreen)
+    Row(Modifier.width(176.dp).height(72.dp).scale(if (pressed) .97f else 1f).capsuleGlow(active, glow, c)
         .shadow(11.dp, shape, ambientColor = pal.shade.copy(.45f), spotColor = pal.shade.copy(.45f))
-        .clip(shape).background(pal.glassBg, shape).background(if (active) SignalGreen.copy(alpha = .12f) else Color.Transparent, shape).topHighlight(.08f)
+        .clip(shape).background(pal.glassBg, shape).background(if (active) c.copy(alpha = .12f) else Color.Transparent, shape).topHighlight(.08f)
         .then(if (invite) Modifier.dashedBorder(pal.glassEdge) else Modifier.border(1.dp, pal.glassEdge, shape))
         .pointerInput(Unit) { detectTapGestures(onPress = { pressed = true; tryAwaitRelease(); pressed = false }, onTap = { onClick() },
             onLongPress = { onLongPress?.let { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); it() } }) }
@@ -881,7 +882,7 @@ private fun capsulePath(w: Float, h: Float, inset: Float): Path {
  * csóvával és fénylő fejjel; nyugalomban, ha [active], a teljes kapszulát körbefogó derengő keret. Csak rajzol (nincs
  * újrakomponálás): a fénycsík helyzetét a rajzolás olvassa.
  */
-fun Modifier.capsuleGlow(active: Boolean, s: CapsuleSweep, color: Color): Modifier = this.then(androidx.compose.ui.draw.drawWithCache {
+fun Modifier.capsuleGlow(active: Boolean, s: CapsuleSweep, color: Color): Modifier = this.drawWithCache {
     val inset = 1.dp.toPx()
     val path = capsulePath(size.width, size.height, inset)
     val pm = PathMeasure().apply { setPath(path, false) }
@@ -913,7 +914,7 @@ fun Modifier.capsuleGlow(active: Boolean, s: CapsuleSweep, color: Color): Modifi
             for ((w, al) in listOf(11.dp.toPx() to .08f, 6.dp.toPx() to .20f, 2.dp.toPx() to .85f)) drawPath(path, color.copy(alpha = al), style = Stroke(w))
         }
     }
-})
+}
 
 /** Kapszula-avatar: profilkép vagy monogram a személy színével (a kijelölés a teljes kapszula körül dereng: capsuleGlow). */
 @Composable
