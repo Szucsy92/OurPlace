@@ -939,9 +939,25 @@ fun CapsuleAvatar(name: String, avatar: String?, color: Color, size: androidx.co
             when {
                 plus -> LIcon("plus", size = 24.dp, tint = pal.mutedForeground)
                 bmp != null -> androidx.compose.foundation.Image(bmp.asImageBitmap(), null, Modifier.fillMaxSize().padding(3.dp).clip(CircleShape), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-                else -> Txt((name.ifBlank { "?" }).take(1).uppercase(), size = 18.4f, weight = 600)
+                else -> ShieldLetter((name.ifBlank { "?" }).take(1).uppercase(), color, size.value / 54f)
             }
         }
+    }
+}
+
+/**
+ * Monogram profilkép nélkül, a térkép autópályaszámaihoz (M5) hasonlóan: vastag betű, a személy színével körberajzolva
+ * (sötét témában sötét, világosban fehér betűtest). Két réteg: alul a színes körvonal, felül a kitöltés. [k]: méretarány
+ * az 54 dp-s kapszula-avatarhoz (kisebb avataron arányosan kisebb betű és körvonal).
+ */
+@Composable
+private fun ShieldLetter(text: String, color: Color, k: Float) {
+    val f = LocalFonts.current
+    val base = androidx.compose.ui.text.TextStyle(fontSize = (22f * k).sp, fontWeight = androidx.compose.ui.text.font.FontWeight(700), fontFamily = f.body)
+    val halo = with(LocalDensity.current) { (6f * k).dp.toPx() }
+    Box(contentAlignment = Alignment.Center) {
+        androidx.compose.material3.Text(text, style = base.copy(color = color, drawStyle = Stroke(halo, join = StrokeJoin.Round)), maxLines = 1)
+        androidx.compose.material3.Text(text, style = base.copy(color = if (pal.dark) Color(0xFF0B0F14) else Color.White), maxLines = 1)
     }
 }
 
