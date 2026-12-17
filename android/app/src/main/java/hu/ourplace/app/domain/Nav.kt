@@ -35,7 +35,9 @@ data class TruckSpec(val height: Double = 4.0, val width: Double = 2.55, val len
 /** Útvonal-beállítások (jármű, fizetős utak, teherautó, autópálya kerülése). */
 data class RouteOptions(val vehicle: Vehicle = Vehicle.CAR, val avoidTolls: Boolean = false, val truck: TruckSpec = TruckSpec(),
                         /** Autópálya nélkül (főutakon): letérés után az újratervezés ne vigyen vissza a pályára (forgalmi dugó, baleset, útlezárás miatti kerülő). */
-                        val avoidHighways: Boolean = false)
+                        val avoidHighways: Boolean = false,
+                        /** Kizárt területek (zárt gyűrűk): forgalmi esemény elkerülése – a tervező ezeken nem vezet át. */
+                        val avoidAreas: List<List<LatLng>> = emptyList())
 
 /** Megálló / úticél. Az `id` csak a lista átrendezéséhez kell. */
 data class Waypoint(val id: String, val name: String, val lat: Double, val lng: Double) { val at get() = LatLng(lat, lng) }
@@ -163,7 +165,9 @@ fun valhallaRequest(stops: List<LatLng>, o: RouteOptions, alternates: Int, headi
         Vehicle.FOOT -> co.put("pedestrian", JSONObject())
         Vehicle.BIKE -> co.put("bicycle", JSONObject().put("bicycle_type", "Hybrid"))
     }
-    return JSONObject().put("locations", locs).put("costing", o.vehicle.costing).put("costing_options", co)
+    val req = JSONObject().put("locations", locs).put("costing", o.vehicle.costing).put("costing_options", co)
+    if (o.avoidAreas.isNotEmpty()) req.put("exclude_polygons", JSONArray(o.avoidAreas.map { ring -> JSONArray(ring.map { JSONArray(listOf(it.lng, it.lat)) }) }))
+    return req
         .put("directions_options", JSONObject().put("units", "kilometers").put("language", "hu-HU"))
         .put("alternates", if (stops.size == 2 && vias.isEmpty()) alternates else 0)
 }

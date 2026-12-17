@@ -59,6 +59,13 @@ data class TrainState(val points: List<LatLng>, val startedAt: Long)
 /** Ajánlat: a főúton haladva újra felhajtható az autópályára, és az gyorsabb lenne (`gainS` másodperccel, `enterM` méterre innen). */
 data class ReturnOffer(val gainS: Double, val enterM: Double)
 
+/**
+ * Kérdés navigáció közben: kerülő úton folytatod? [why]: az ok röviden („Baleset · M5 · +25 perc”); [gainS]: ennyivel
+ * gyorsabb a kerülő (forgalommal együtt). A többi mező az elfogadáshoz kell (útvonal, eseményei, kizárt területek).
+ */
+class DetourOffer(val why: String, val gainS: Int, internal val route: NavRoute, internal val list: List<RouteIncident>,
+                  internal val areas: List<List<LatLng>>, internal val forRoute: NavRoute)
+
 /** Felugró üzenet a navigációból (megérkezés, újratervezés); a manőver-sáv állandó, ez külön jelenik meg. */
 data class NavCue(val icon: String, val text: String)
 
@@ -213,11 +220,11 @@ class Navigator(
             if (prefs.value.navVoice) { playPlop(scope); scope.launch { delay(400); say("Sebességmérés.") } }
         })
 
-    private val traffic = TrafficAlert(scope, { trafficConfig() }) { speech, cue ->
+    private val traffic = TrafficAlert(scope, { trafficConfig() }, { speech, cue ->
         engine.logNote("Forgalom: $cue")
         cues.tryEmit(NavCue("circle-alert", cue))
         say(speech)
-    }
+    }, { r, along, list -> considerDetour(r, along, list) })
 
     private val rails = RailAlert(scope) {
         engine.logNote("Vasúti átjáró: közeli jelzés (≤ 200 m)")
@@ -264,7 +271,8 @@ class Navigator(
     private val _vehicle = MutableStateFlow(Vehicle.of(prefs.value.vehicle))
     val planVehicle: StateFlow<Vehicle> = _vehicle.asStateFlow()
     /** A tervezés beállításai (jármű, fizetős utak, teherautó, autópálya kerülése). */
-    fun options() = prefs.value.let { RouteOptions(_vehicle.value, it.avoidTolls, it.truck, avoidHighways = avoidMotorway) }
+    fun options() = prefs.value.let { RouteOptions(_vehicle.value, it.avoidTolls, it.truck, avoidHighways = avoidMotorway,
+        avoidAreas = if (_active.value != null) detourAreas else emptyList()) }
 
     /** A térképen látszó (aktív vagy tervezett) útvonal fix mérői – kamera-piktogrammal jelölve (csak autóval / teherautóval). */
     private val routeCams = RouteCameraMarks(scope, _learnedCams,
@@ -486,7 +494,19 @@ class Navigator(
                 trafficCache[r] = list
                 val note = listOfNotNull(res.source.takeIf { it.isNotBlank() }, res.note).joinToString(" · ").ifBlank { null }
                 _plan.update { if (it.routes.getOrNull(it.selected) === r) it.copy(traffic = list, trafficNote = note) else it }
-                sayTraffic(r, list)
+                // Jelentős késésnél elkerülőt keresünk; ha (forgalommal együtt) érdemben gyorsabb, az lesz a javasolt
+                val from = p.from
+                val det = if (from != null && aheadImpactS(list, -1.0) >= DETOUR_MIN_IMPACT_S)
+                    findDetour(listOf(from) + p.stops.map { it.at }, r, list, 0.0, r.timeS, null, cfg) else null
+                if (det != null && _plan.value.routes.getOrNull(_plan.value.selected) === r) {
+                    val (alt, altList, gain) = det
+                    trafficCache[alt] = altList
+                    _plan.update { it.copy(routes = listOf(alt) + it.routes, selected = 0, traffic = altList, trafficNote = note) }
+                    trafficSaidFor = alt
+                    if (prefs.value.navVoice) voice.speak(trafficSummary(list) + " Elkerülő útvonalat javaslok, körülbelül ${Math.round(gain / 60.0)} perccel gyorsabb.", flush = true)
+                    return@launch
+                }
+                sayTraffic(r, list, if (det == null && aheadImpactS(list, -1.0) >= 600) " Gyorsabb kerülőút nincs." else "")
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 _plan.update { if (it.routes.getOrNull(it.selected) === r) it.copy(trafficNote = "Forgalmi infó nem elérhető" + (e.message?.let { m -> ": $m" } ?: "")) else it }
@@ -494,11 +514,101 @@ class Navigator(
         }
     }
 
-    /** Az összefoglaló felolvasása (csak a tervezőben, navigáció nélkül; ugyanarra az útvonalra egyszer). */
-    private fun sayTraffic(r: NavRoute, list: List<RouteIncident>) {
+    /** Az összefoglaló felolvasása (csak a tervezőben, navigáció nélkül; ugyanarra az útvonalra egyszer); [extra]: hozzáfűzött mondat. */
+    private fun sayTraffic(r: NavRoute, list: List<RouteIncident>, extra: String = "") {
         if (_active.value != null || trafficSaidFor === r) return
         trafficSaidFor = r
-        if (prefs.value.navVoice) voice.speak(trafficSummary(list), flush = true)
+        if (prefs.value.navVoice) voice.speak(trafficSummary(list) + extra, flush = true)
+    }
+
+    // ───────── Elkerülő (forgalmi esemény miatt) ─────────
+    /** A navigáció alatt kizárt területek (az elkerülő tervezésekor): letérés utáni újratervezés se vigyen vissza a dugóba. */
+    private var detourAreas: List<List<LatLng>> = emptyList()
+    /** Az elkerülők kizárt területei útvonalanként (a tervezőben kapott elkerülő indításakor átvesszük). */
+    private val detourOf = java.util.IdentityHashMap<NavRoute, List<List<LatLng>>>()
+    private var lastDetourCheck = 0L
+    private var detourJob: Job? = null
+
+    /**
+     * Elkerülő keresése: a jelentős (legalább 5 perces, vagy útlezárás) események elejét kizárjuk, és újratervezünk a
+     * [stops] pontokon át. Az elkerülő idejéhez a saját eseményeit is hozzáadjuk (külön lekérdezés), és csak akkor
+     * fogadjuk el, ha a forgalommal együtt is érdemben gyorsabb ([detourGain]): (útvonal, eseményei, nyereség mp) vagy null.
+     * [curS]: az eredeti út hátralévő ideje forgalom nélkül; [along]: ennyit tettünk meg rajta.
+     */
+    private suspend fun findDetour(stops: List<LatLng>, r: NavRoute, list: List<RouteIncident>, along: Double, curS: Double, heading: Double?,
+                                   cfg: hu.ourplace.app.data.TrafficConfig): Triple<NavRoute, List<RouteIncident>, Int>? = runCatching {
+        val bad = list.filter { it.from > along + 300 && impactS(it.ev) >= DETOUR_MIN_IMPACT_S / 2 }
+            .sortedByDescending { impactS(it.ev) }.take(3)
+        if (bad.isEmpty()) return null
+        val areas = (detourAreas + bad.map { avoidPolygon(r, it) }.filter { it.size >= 4 }).takeLast(6)
+        val o = options().copy(avoidAreas = areas)
+        val alt = fetchRoutes(stops, o, alternates = 0, heading = heading, preferShorter = false).firstOrNull { it.engine == "Valhalla" } ?: return null
+        val res = hu.ourplace.app.data.fetchTraffic(cfg, hu.ourplace.app.data.routeBoxes(alt, 0.0, 400_000.0))
+        val altList = withContext(Dispatchers.Default) { incidentsOnRoute(alt, res.events) }
+        val gain = detourGain(curS + aheadImpactS(list, along), alt.timeS + aheadImpactS(altList, -1.0)) ?: return null
+        Triple(alt.withEngine("Elkerülő"), altList, gain).also { detourOf[it.first] = areas }
+    }.getOrElse { e -> if (e is CancellationException) throw e; null }
+
+    /**
+     * Navigáció közben, minden forgalmi frissítés után: ha előttünk jelentős késés van, elkerülőt keresünk, és ha
+     * forgalommal együtt is érdemben gyorsabb, megkérdezzük (hangon és kártyán): kerülő úton folytatod? Legfeljebb 4 percenként.
+     */
+    private fun considerDetour(r: NavRoute, along: Double, list: List<RouteIncident>) {
+        val a = _active.value ?: return
+        if (a.route !== r || a.training || a.rerouting || a.arrived) return
+        if (aheadImpactS(list, along + 300) < DETOUR_MIN_IMPACT_S) return
+        val now = System.currentTimeMillis()
+        if (now - lastDetourCheck < 4 * 60_000 || detourJob?.isActive == true) return
+        lastDetourCheck = now
+        val cfg = trafficConfig() ?: return
+        val me = engine.state.value.point ?: return
+        val curS = a.progress?.remainingS ?: return
+        detourJob = scope.launch {
+            val det = findDetour(listOf(me) + a.legStops.map { it.at }, r, list, along, curS, engine.travelCourse(), cfg) ?: return@launch
+            val cur = _active.value ?: return@launch
+            if (cur.route !== r || cur.rerouting || _detour.value != null) return@launch
+            val (alt, altList, gain) = det
+            // Elutasítás után 10 percig csak akkor kérdezünk újra, ha a kerülő legalább másfélszer annyit hoz
+            if (System.currentTimeMillis() < detourQuietUntil && gain < detourDeclinedGain * 1.5) return@launch
+            val worst = list.filter { it.from > along }.maxByOrNull { impactS(it.ev) }
+            val min = Math.round(gain / 60.0)
+            val offer = DetourOffer(worst?.let { incidentCue(it, it.from - along) } ?: "Forgalmi esemény", gain, alt, altList, detourOf[alt] ?: emptyList(), r)
+            _detour.value = offer
+            val why = worst?.let { incidentPhrase(it, it.from - along) + " " } ?: ""
+            engine.logNote("Forgalom: kerülő ajánlat, −$min perc")
+            say(why + "Kerülő úton körülbelül $min perccel gyorsabb. Szeretné kerülő úton folytatni?", flush = true)
+            // Válasz nélkül marad az eredeti út (a következő frissítéskor újra mérlegelünk)
+            delay(60_000)
+            if (_detour.value === offer) _detour.value = null
+        }
+    }
+
+    private val _detour = MutableStateFlow<DetourOffer?>(null)
+    /** A nyitott kérdés: kerülő úton folytatod? (null: nincs) */
+    val detourOffer: StateFlow<DetourOffer?> = _detour.asStateFlow()
+    private var detourQuietUntil = 0L; private var detourDeclinedGain = 0
+
+    /** „Igen”: átváltás a kerülőre (a dugós szakaszok a navigáció végéig kizárva maradnak). */
+    fun acceptDetour() {
+        val o = _detour.value ?: return
+        _detour.value = null
+        val cur = _active.value ?: return
+        detourAreas = o.areas
+        if (cur.route !== o.forRoute) { engine.state.value.point?.let { reroute(it) }; return }   // közben újraterveztünk: a kizárással tervezünk újra
+        _active.value = cur.copy(route = o.route, offRoute = false, progress = null)
+        hint = null; speechFor = -1; spoken.clear(); preset = -1; offSince = 0
+        traffic.seed(o.route, o.list)
+        cues.tryEmit(NavCue("route", "Kerülő úton tovább"))
+        say("Rendben, kerülő úton folytatjuk.", flush = true)
+        sendPeers(true)
+    }
+
+    /** „Nem”: marad az eredeti út; 10 percig csak lényegesen nagyobb nyereségnél kérdezünk újra. */
+    fun declineDetour() {
+        val o = _detour.value ?: return
+        _detour.value = null
+        detourQuietUntil = System.currentTimeMillis() + 10 * 60_000; detourDeclinedGain = o.gainS
+        say("Rendben, maradunk az útvonalon.", flush = true)
     }
 
     private var planJob: Job? = null
@@ -513,7 +623,7 @@ class Navigator(
         planJob = scope.launch {
             delay(250)                                    // gyors egymás utáni változásoknál csak egyszer kérdezünk
             runCatching { applyTrained(fetchRoutes(listOf(me) + st.map { it.at }, options(), alternates = 2), me, st) }
-                .onSuccess { r -> trafficCache.clear(); _plan.update { it.copy(routes = r, selected = 0, busy = false, from = me, note = hu.ourplace.app.data.fallbackNote, traffic = null, trafficNote = null) }; planTraffic() }
+                .onSuccess { r -> trafficCache.clear(); detourOf.clear(); _plan.update { it.copy(routes = r, selected = 0, busy = false, from = me, note = hu.ourplace.app.data.fallbackNote, traffic = null, trafficNote = null) }; planTraffic() }
                 .onFailure { e -> if (e !is CancellationException) _plan.update { it.copy(routes = emptyList(), busy = false, error = e.message ?: "Hiba az útvonaltervezésnél.") } }
         }
     }
@@ -539,6 +649,7 @@ class Navigator(
         cameras.reset(); rails.reset()
         traffic.reset(); trafficCache[r]?.let { traffic.seed(r, it) }
         trafficJob?.cancel()
+        detourAreas = detourOf[r] ?: emptyList(); lastDetourCheck = 0; detourJob?.cancel(); _detour.value = null; detourQuietUntil = 0; detourDeclinedGain = 0
         resetLimit()
         engine.setNavigating(true)
         if (prefs.value.navVoice) voice.warm()
@@ -558,7 +669,7 @@ class Navigator(
         finishTraining(); resetOffer()
         if (_active.value == null) { if (resuming) engine.setNavigating(false); return }
         _active.value = null; notifText.value = null; navNotif.value = null
-        traffic.reset()
+        traffic.reset(); detourJob?.cancel(); detourAreas = emptyList(); _detour.value = null
         resetLimit()
         engine.setNavigating(false)
         voice.stop()

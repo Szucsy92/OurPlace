@@ -32,9 +32,11 @@ private const val KNOWN = 1; private const val FAR = 2; private const val NEAR =
 
 /**
  * Forgalmi figyelés navigáció közben. [config]: a források (null = kikapcsolva / nincs forrás);
- * [announce]: bemondás (hang) és felirat (sáv) egy eseményről.
+ * [announce]: bemondás (hang) és felirat (sáv) egy eseményről; [fetched]: frissítés után az események (elkerülő keresése).
  */
-class TrafficAlert(private val scope: CoroutineScope, private val config: () -> TrafficConfig?, private val announce: (speech: String, cue: String) -> Unit) {
+class TrafficAlert(private val scope: CoroutineScope, private val config: () -> TrafficConfig?, private val announce: (speech: String, cue: String) -> Unit,
+                   /** Minden sikeres frissítés után: az előttünk lévő események (az elkerülő mérlegeléséhez). */
+                   private val fetched: (NavRoute, Double, List<RouteIncident>) -> Unit = { _, _, _ -> }) {
     private var route: NavRoute? = null
     private var list: List<RouteIncident> = emptyList()
     private var job: Job? = null
@@ -80,6 +82,7 @@ class TrafficAlert(private val scope: CoroutineScope, private val config: () -> 
                 val found = withContext(Dispatchers.Default) { incidentsOnRoute(r, res.events) }.filter { it.to > along }
                 if (route !== r) return@launch
                 list = found; fetchedTo = to; nextFetchAt = System.currentTimeMillis() + REFRESH_MS
+                fetched(r, along, found)
                 var told = 0
                 for (ri in found) {
                     if (stage.containsKey(ri.ev.id)) continue

@@ -8,6 +8,7 @@
 //   • TKind, TrafficEvent – az esemény (fajta, út, késés, hossz, alakzat)
 //   • RouteIncident, incidentsOnRoute – illesztés az útvonalra (irány, eltérés)
 //   • incidentPhrase, trafficSummary, trafficLine – bemondás és felirat
+//   • impactS, detourGain, avoidPolygon – elkerülő: időveszteség, megéri-e, kizáró sokszög
 // ══════════════════════════════════════════════════════════════════════════════
 
 package hu.ourplace.app.domain
@@ -117,3 +118,61 @@ fun trafficLine(list: List<RouteIncident>): String {
 fun incidentCue(ri: RouteIncident, distM: Double): String =
     listOfNotNull(cap(ri.ev.kind.word), ri.ev.road?.takeIf { it.isNotBlank() }, if (distM > 0) fmtDist(distM) else null,
         ri.ev.delayS.takeIf { it >= 60 }?.let { "+${(it / 60.0).roundToInt()} perc" }).joinToString(" · ")
+
+// ───────── Elkerülés ─────────
+/**
+ * Egy esemény becsült idővesztesége (mp): a forrás késése, ha van; ismeretlen késésnél útlezárás 2 óra (át nem járható),
+ * baleset 10 perc, más 0. Ezzel vetjük össze az eredeti utat és az elkerülőt.
+ */
+fun impactS(e: TrafficEvent): Int = when {
+    e.delayS > 0 -> e.delayS
+    e.kind == TKind.ROAD_CLOSED -> 7200
+    e.kind == TKind.ACCIDENT -> 600
+    else -> 0
+}
+
+/** Az útvonal hátralévő részén ([along] után kezdődő) események együttes időveszteség-becslése (mp). */
+fun aheadImpactS(list: List<RouteIncident>, along: Double = 0.0): Int = list.filter { it.from > along }.sumOf { impactS(it.ev) }
+
+/** Ennyi időveszteségtől (mp) keresünk elkerülőt (kisebb dugó miatt nem visszük le az útról). */
+const val DETOUR_MIN_IMPACT_S = 300
+
+/**
+ * Megéri-e az elkerülő: a nyereség (mp), ha legalább 5 perc és a hátralévő (forgalommal számolt) idő 10 %-a; különben null.
+ * [curS]: az eredeti út hátralévő ideje forgalommal; [altS]: az elkerülőé forgalommal.
+ */
+fun detourGain(curS: Double, altS: Double): Int? {
+    val gain = curS - altS
+    return if (gain >= maxOf(300.0, curS * 0.10)) gain.roundToInt() else null
+}
+
+/**
+ * Kizáró sokszög az esemény elejére: az útvonal [ri].from pontjától [lenM] hosszan (a rövidebb esemény teljes hosszán,
+ * de legalább 150 m-en), ±[halfW] méter szélesen. Így a tervező az esemény ELŐTT hagyja el az utat (a sokszög rövid,
+ * hogy a szerver kerület-korlátjába beleférjen, és ne zárjon ki fölösleges kereszteződő utakat). Zárt gyűrű.
+ */
+fun avoidPolygon(r: NavRoute, ri: RouteIncident, lenM: Double = 500.0, halfW: Double = 12.0): List<LatLng> {
+    val a = ri.from; val b = minOf(r.lengthM, a + maxOf(150.0, minOf(lenM, ri.to - ri.from)))
+    val line = ArrayList<LatLng>()
+    /** Pont az útvonalon [d] méternél (két töréspont között lineárisan). */
+    fun at(d: Double): LatLng {
+        var i = 1; while (i < r.points.size - 1 && r.cum[i] < d) i++
+        val p0 = r.points[i - 1]; val p1 = r.points[i]; val seg = r.cum[i] - r.cum[i - 1]
+        val t = if (seg <= 0) 0.0 else ((d - r.cum[i - 1]) / seg).coerceIn(0.0, 1.0)
+        return LatLng(p0.lat + (p1.lat - p0.lat) * t, p0.lng + (p1.lng - p0.lng) * t)
+    }
+    line.add(at(a)); for (i in r.points.indices) if (r.cum[i] > a && r.cum[i] < b) line.add(r.points[i]); line.add(at(b))
+    if (line.size < 2) return emptyList()
+    val mLat = 111_320.0; val mLng = 111_320.0 * kotlin.math.cos(Math.toRadians(line[0].lat))
+    val left = ArrayList<LatLng>(); val right = ArrayList<LatLng>()
+    for (i in line.indices) {
+        val p = line[i]; val q = line[(i + 1).coerceAtMost(line.size - 1)]; val o = line[(i - 1).coerceAtLeast(0)]
+        val dx = (q.lng - o.lng) * mLng; val dy = (q.lat - o.lat) * mLat
+        val n = kotlin.math.hypot(dx, dy).takeIf { it > 1e-6 } ?: continue
+        val ox = -dy / n * halfW; val oy = dx / n * halfW                  // merőleges (balra), méterben
+        left.add(LatLng(p.lat + oy / mLat, p.lng + ox / mLng)); right.add(LatLng(p.lat - oy / mLat, p.lng - ox / mLng))
+    }
+    if (left.size < 2) return emptyList()
+    val ring = left + right.reversed()
+    return ring + ring.first()
+}

@@ -201,6 +201,7 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
     // Útvonaltervező és navigáció
     val plan by g.navigator.plan.collectAsState(); val navActive by g.navigator.active.collectAsState()
     val training by g.navigator.training.collectAsState(); val returnOffer by g.navigator.returnOffer.collectAsState()
+    val detourOffer by g.navigator.detourOffer.collectAsState()
     val speedLimit by g.navigator.speedLimit.collectAsState()
     val routeCams by g.navigator.routeCameras.collectAsState()
     var plannerOpen by remember { mutableStateOf(false) }
@@ -518,6 +519,12 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
                 if (navActive != null) returnOffer?.let { o ->
                     val barH = maxOf(56.dp, with(density) { navPanelRect.height.toDp() }) + 12.dp
                     ReturnOfferCard(o, { g.navigator.acceptReturn() }, { g.navigator.declineReturn() },
+                        Modifier.align(Alignment.BottomStart).padding(bottom = barH + 8.dp + 48.dp + 8.dp + 56.dp + mapInBottom, start = 12.dp, end = 12.dp).fillMaxWidth())
+                }
+                // Forgalmi esemény: „Kerülő úton folytatod?” – Igen: kerülőre vált, Nem: marad (válasz nélkül 1 perc után eltűnik)
+                if (navActive != null) detourOffer?.let { o ->
+                    val barH = maxOf(56.dp, with(density) { navPanelRect.height.toDp() }) + 12.dp
+                    DetourOfferCard(o, { g.navigator.acceptDetour() }, { g.navigator.declineDetour() },
                         Modifier.align(Alignment.BottomStart).padding(bottom = barH + 8.dp + 48.dp + 8.dp + 56.dp + mapInBottom, start = 12.dp, end = 12.dp).fillMaxWidth())
                 }
                 // Kinyitott lépéslista: bárhova koppintva a térképen becsukódik
