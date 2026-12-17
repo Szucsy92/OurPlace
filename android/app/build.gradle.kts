@@ -29,8 +29,8 @@ android {
         buildConfigField("String", "NOSTR_RELAYS", "\"${System.getenv("NOSTR_RELAYS")?.takeIf { it.isNotBlank() } ?: project.findProperty("nostrRelays") ?: "wss://relay.damus.io,wss://nos.lol,wss://relay.primal.net"}\"")
         buildConfigField("String", "TURN_URLS", "\"${System.getenv("TURN_URLS")?.takeIf { it.isNotBlank() } ?: project.findProperty("turnUrls") ?: ""}\"")
         buildConfigField("String", "TURN_USERNAME", "\"${System.getenv("TURN_USERNAME")?.takeIf { it.isNotBlank() } ?: project.findProperty("turnUsername") ?: ""}\"")
-        // Forgalmi infó: TomTom-kulcs a TOMTOM_KEY GitHub-titokból (üres: nincs beépített kulcs; a beállításokban is megadható)
-        buildConfigField("String", "TOMTOM_KEY", "\"${System.getenv("TOMTOM_KEY")?.trim()?.takeIf { it.matches(Regex("[A-Za-z0-9]+")) } ?: project.findProperty("tomtomKey") ?: ""}\"")
+        // Forgalmi infó: TomTom-kulcs – a TOMTOM_KEY GitHub-titok felülírja; enélkül a beépített (a beállításokban saját is megadható)
+        buildConfigField("String", "TOMTOM_KEY", "\"${System.getenv("TOMTOM_KEY")?.trim()?.takeIf { it.matches(Regex("[A-Za-z0-9]+")) } ?: project.findProperty("tomtomKey") ?: "5cO0TlhXiZMyiVCuDS6NBxguPqDBkIUl"}\"")
         buildConfigField("String", "TURN_CREDENTIAL", "\"${System.getenv("TURN_CREDENTIAL")?.takeIf { it.isNotBlank() } ?: project.findProperty("turnCredential") ?: ""}\"")
     }
     buildFeatures { compose = true; buildConfig = true }
