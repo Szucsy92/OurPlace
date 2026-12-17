@@ -19,7 +19,8 @@ const val TRAIL_WINDOW_MS = 30L * 60 * 1000
 const val TRAIL_MAX_POINTS = 600
 const val PUBLISH_INTERVAL_MS = 1000L
 const val HIDDEN_PUBLISH_INTERVAL_MS = 2000L
-const val STILL_PUBLISH_INTERVAL_MS = 4000L
+/** Pontos módban, állva ennyi időnként megy „még itt vagyok” (a nézőnél 15 mp-ig friss, a 3 mp-es ellenőrzési ütemmel is belefér). */
+const val STILL_PUBLISH_INTERVAL_MS = 8000L
 
 /** Esedékes-e küldeni (megosztás és eltelt idő szerint). */
 fun shouldPublishLocation(sharing: Boolean, now: Long, lastSent: Long, intervalMs: Long = PUBLISH_INTERVAL_MS) =

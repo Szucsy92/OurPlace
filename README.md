@@ -67,7 +67,7 @@ Fejlesztői beállítások → „Új hely felvétele az OpenStreetMap-be”. A 
 
 | Helyzet | GPS | Küldés | Érzékelők |
 |---|---|---|---|
-| **Pontos** – az app látható, VAGY navigáció fut, VAGY megosztás közben egy társ épp nézi (az ő appja előtérben van) | 1 mp (tartósan állva, nézőnél 3 mp) | 1–2 mp (állva 4 mp) | teljes (iránytű, gyorsulásmérő 50 Hz) |
+| **Pontos** – az app látható, VAGY navigáció fut, VAGY megosztás / élő lekérés közben egy társ épp nézi (az ő appja előtérben van) | mozgásban 1 mp; tartósan állva: navigáció 1 mp, látható app 3 mp, háttérben néző mellett **kikapcsolva** (csak pontos, ≤ 60 m-es helyzettel; különben 3 mp) – az első mozdulatra (lépés, mozdulatlanság vége, jelentős mozgás) azonnal 1 mp | mozgásban az előrejelzéssel szinkron (lásd lent); állva 8 mp-enként „még itt vagyok” | teljes (iránytű, gyorsulásmérő 50 Hz) |
 | **Takarékos, mozgásban** – háttér, megosztás, senki sem néz | 10 mp (25 mp-es kötegekben) | nem küld (csak „elindult” jelzés; a legutóbbi helyzet frissen tartva a csatlakozó nézőnek) | iránytű ki, gyorsulásmérő ~16 Hz kötegelve (10 mp), Wi-Fi/BT-felmérés 2 percenként |
 | **Takarékos, áll** – 1 perce áll, a telefon fizikailag sem mozdul | **kikapcsolva** | nem küld (nézőnek percenként „itt vagyok”) | lépés, járás, jelentős mozgás, cella-/Wi-Fi-váltás ébreszt |
 | Nincs megosztás, nincs navigáció, háttér | nincs helymeghatározás | – | – |
@@ -240,7 +240,7 @@ Navigáció közben (autó) a sebességhatár-táblára **hosszan nyomva** háro
 
 ## Élő mód: előrejelzés (dead reckoning)
 
-Élő módban (valaki néz / navigáció / képernyő) a küldő mozgás közben nem másodpercenként, hanem **csak eltérésnél** küld (`shouldSendLive`): ha a valós hely 5 m-nél jobban eltér attól, amit a fogadó az utolsó csomagból (hely + sebesség + irány) jósol, az irány 15°-nál többet fordult, a sebesség 20%-nál (min. 1 m/s) többet változott, de legfeljebb 5 mp-enként és legalább 1 mp különbséggel. A fogadó jelölője két csomag között a jósolt úton halad tovább (`predictPosition`, legfeljebb 6 mp-ig, 1 m/s alatt nem), új csomagnál ~200 ms-os simítással korrigál; 150 m-nél nagyobb eltérésnél odaugrik. Egyenes úton ~5 mp-enként, kanyarban azonnal jön csomag. A saját jelölő animációja változatlan. Tesztek: `DeadReckoningTest`.
+Élő módban (valaki néz / navigáció / képernyő) a GPS mozgás közben 1 mp-es – így a fordulás, lassítás ~1 mp-en belül kiderül –, de a küldő **csak eltérésnél** küld (`shouldSendLive`): ha a valós hely 5 m-nél jobban eltér attól, amit a fogadó az utolsó csomagból (hely + sebesség + irány) jósol, az irány 15°-nál többet fordult, a sebesség 20%-nál (min. 1 m/s) többet változott, de legfeljebb 5 mp-enként és legalább 1 mp különbséggel. A fogadó jelölője két csomag között a jósolt úton halad tovább (`predictPosition`, legfeljebb 6 mp-ig, 1 m/s alatt nem), új csomagnál ~200 ms-os simítással korrigál; 150 m-nél nagyobb eltérésnél odaugrik. Egyenes úton ~5 mp-enként, kanyarban azonnal jön csomag; a fogadó jelölője így legfeljebb 1–2 mp-nyi utat fut túl egy fordulónál, és előreszaladás után lassít, nem ugrik vissza (`fadeOffset`; visszaugrás csak 150 m feletti eltérésnél, hosszabb kimaradás után). Navigáció közben a jóslás a megosztott útvonalat követi (kanyarban sem kell külön csomag). A saját jelölő animációja változatlan. Tesztek: `DeadReckoningTest`.
 
 ## Mélyalvás: könnyű ellenőrzés
 

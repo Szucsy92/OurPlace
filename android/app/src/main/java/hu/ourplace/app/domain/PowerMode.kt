@@ -2,7 +2,8 @@
 // PowerMode.kt — Energia-ütemezés
 //
 // Két üzemmód. PONTOS (valós idejű): ha a képernyő látható, ha navigálunk, vagy ha megosztás közben valaki épp nézi a
-// helyzetünket (a társ appja előtérben van – „watch” jelzés). Ilyenkor 1 mp-es GPS és küldés, teljes érzékelés.
+// helyzetünket (a társ appja előtérben van – „watch” jelzés). Mozgás közben 1 mp-es GPS, a küldés az előrejelzéssel szinkron;
+// tartós állásnál látható appnál 3 mp, háttérben (néző mellett) a GPS szünetel, navigáció közben 1 mp marad.
 // TAKARÉKOS: megosztás közben, ha senki sem néz: mozgásban 10 mp-es GPS (a lapka kötegelve küldi), küldés 10 mp-enként;
 // tartós állásnál (a gyorsulásmérő szerint is mozdulatlan) a GPS teljesen leáll, a mozgásérzékelő ébreszt; a helyzet
 // percenként „él még” jelzéssel megy. Megosztás és navigáció nélkül, háttérben nincs helymeghatározás.
@@ -46,10 +47,19 @@ data class PowerContext(val visible: Boolean, val sharing: Boolean, val watched:
 /** Pontos (valós idejű) mód: látható képernyő, navigáció, vagy néző a megosztás alatt. */
 fun precise(ctx: PowerContext) = ctx.visible || ctx.navigating || (ctx.sharing && ctx.watched)
 
-/** A GPS időköze: pontos 1 / 3 mp, takarékos 10 mp, tartós állásnál szünet. */
+/**
+ * A GPS időköze. Mozgás közben pontos módban mindig 1 mp: így a fordulás / lassítás ~1 mp-en belül kiderül, és a fogadó
+ * jelölője nem fut túl (a küldés ritkítását az előrejelzés végzi, DeadReckoning.kt). Tartós állásnál (1 perce áll, a telefon
+ * fizikailag sem mozog, friss mozgásjel nincs):
+ *  • navigáció: 1 mp marad (a manőver-bemondások pontossága);
+ *  • látható app: 3 mp (a saját jelölő nem mozog; az első mozdulatra azonnal 1 mp);
+ *  • néznek (háttérben): a GPS szünetel – a helyzet a mozdulatlanság alapján „friss” marad, az első mozdulatra 1 mp;
+ *  • senki sem néz: szünet (takarékos mód), mozgásban 10 mp.
+ */
 fun desiredGpsIntervalMs(ctx: PowerContext): Long = when {
-    ctx.navigating || ctx.visible -> ACTIVE_GPS_MS
-    ctx.sharing && ctx.watched -> if (ctx.calm) STILL_GPS_MS else ACTIVE_GPS_MS
+    ctx.navigating -> ACTIVE_GPS_MS
+    ctx.visible -> if (ctx.calm) STILL_GPS_MS else ACTIVE_GPS_MS
+    ctx.sharing && ctx.watched -> if (ctx.calm) PAUSED_GPS_MS else ACTIVE_GPS_MS
     ctx.sharing -> if (ctx.calm) PAUSED_GPS_MS else ECO_GPS_MS
     else -> IDLE_GPS_MS
 }
@@ -78,7 +88,7 @@ fun deepSleepAllowed(pausedForMs: Long, precise: Boolean, pref: Boolean, battery
     !precise && pausedForMs >= DEEP_SLEEP_AFTER_MS &&
         (pref || (battery != null && battery <= LOW_BATTERY_PERCENT && !charging))
 
-/** Helyzetküldés gyakorisága: pontos módban 1–2 mp (állva 4), takarékosban 10 mp, állva percenként. */
+/** Helyzetküldés gyakorisága: pontos módban 1–2 mp (állva 8: a nézőnél így is „friss”, 15 mp-en belüli marad), takarékosban 10 mp, állva percenként. */
 fun publishEveryMs(precise: Boolean, visible: Boolean, still: Boolean): Long = when {
     precise -> if (still) STILL_PUBLISH_INTERVAL_MS else if (visible) PUBLISH_INTERVAL_MS else HIDDEN_PUBLISH_INTERVAL_MS
     still -> 60_000L

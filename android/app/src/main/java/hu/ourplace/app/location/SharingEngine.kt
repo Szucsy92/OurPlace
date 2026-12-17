@@ -263,8 +263,11 @@ class SharingEngine(
         val target = if (precise(powerContext())) ACTIVE_GPS_MS else ECO_GPS_MS
         if (curInterval > target) restartWithInterval(target)
     }
-    /** Lépés, járás vagy a mozdulatlanság vége: csak a szüneteltetett GPS-t ébreszti (máskor a fixek úgyis jönnek). */
-    private fun wakeIfPaused() { if (curInterval == PAUSED_GPS_MS) motionWake() }
+    /**
+     * Lépés, járás vagy a mozdulatlanság vége: a szüneteltetett GPS-t, és pontos módban az állva ritkított (3 mp-es) GPS-t is azonnal
+     * 1 mp-re ébreszti – az első mozdulattól nem marad le a jelölő (máskor a fixek úgyis jönnek).
+     */
+    private fun wakeIfPaused() { if (curInterval == PAUSED_GPS_MS || (curInterval > ACTIVE_GPS_MS && precise(powerContext()))) motionWake() }
 
     // ───────── Mélyalvás (a CPU is alhat; a SharingService engedi el / veszi vissza a wake lockot) ─────────
     /** Beállítás: „Mélyalvás álló helyzetben” (alapból ki; 30% alatt töltés nélkül magától is él). */
@@ -327,10 +330,12 @@ class SharingEngine(
         peers().setLive(_state.value.live)
         _awake.value = p
     }
-    /** A kívánt GPS-ütem most, fix nélkül (láthatóság, megosztás, néző, navigáció változásakor). */
+    /** A kívánt GPS-ütem most, fix nélkül (láthatóság, megosztás, néző, navigáció változásakor); ha a telefon mozog, nem szünetel. */
     private fun desiredNow(): Long {
-        val w = desiredGpsIntervalMs(powerContext())
-        return if (w == PAUSED_GPS_MS && !physicallyStill) ECO_GPS_MS else w
+        val c = powerContext()
+        val w = desiredGpsIntervalMs(c)
+        if (w == PAUSED_GPS_MS && !physicallyStill) return if (precise(c)) ACTIVE_GPS_MS else ECO_GPS_MS
+        return if (w == PAUSED_GPS_MS && precise(c) && (_state.value.acc ?: 99.0) > 60.0) STILL_GPS_MS else w
     }
     private var lastMagneticFix: LatLng? = null
 
@@ -826,6 +831,8 @@ class SharingEngine(
         var want = desiredGpsIntervalMs(ctxP)
         if (isPrecise) { if (want > ACTIVE_GPS_MS && (navigating || woke)) want = ACTIVE_GPS_MS }
         else if (want == PAUSED_GPS_MS && woke) want = ECO_GPS_MS
+        // Néző mellett csak pontos helyzettel szünetel a GPS: pontatlan pontot nem tartunk frissnek, így a „még itt vagyok” nem menne
+        if (isPrecise && want == PAUSED_GPS_MS && (f.acc ?: 99.0) > 60.0) want = STILL_GPS_MS
         restartWithInterval(want)
     }
 
