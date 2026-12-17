@@ -833,7 +833,7 @@ fun PersonCapsule(name: String, avatar: String?, fallback: String, color: String
 
 // ───────── Kapszula-fény: körbefutó fénycsík és kijelölő keret ─────────
 /** Egy körbefutás ideje (ms). */
-private const val SWEEP_MS = 1100
+private const val SWEEP_MS = 550
 /** A körbefutás állapota: hol tart a fénycsík (0..1 a körvonalon), és fut-e most. */
 class CapsuleSweep(val progress: Animatable<Float, AnimationVector1D>, val running: State<Boolean>)
 
