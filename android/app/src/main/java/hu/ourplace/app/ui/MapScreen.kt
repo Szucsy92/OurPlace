@@ -812,7 +812,7 @@ fun PersonCapsule(name: String, avatar: String?, fallback: String, color: String
     val glow = rememberCapsuleSweep(loading, sweep)
     Row(Modifier.width(176.dp).height(72.dp).scale(if (pressed) .97f else 1f).capsuleGlow(active, glow, c)
         .shadow(11.dp, shape, ambientColor = pal.shade.copy(.45f), spotColor = pal.shade.copy(.45f))
-        .clip(shape).background(pal.glassBg, shape).background(if (active) c.copy(alpha = .12f) else Color.Transparent, shape).topHighlight(.08f)
+        .clip(shape).background(pal.glassBg, shape).background(if (active) c.copy(alpha = .12f * GLOW_ALPHA) else Color.Transparent, shape).topHighlight(.08f)
         .then(if (invite) Modifier.dashedBorder(pal.glassEdge) else Modifier.border(1.dp, pal.glassEdge, shape))
         .pointerInput(Unit) { detectTapGestures(onPress = { pressed = true; tryAwaitRelease(); pressed = false }, onTap = { onClick() },
             onLongPress = { onLongPress?.let { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); it() } }) }
@@ -877,41 +877,54 @@ private fun capsulePath(w: Float, h: Float, inset: Float): Path {
     }
 }
 
+/** A fény átlátszósága: minden réteg alfája ennyiszeres (lágy, nem tolakodó fény). */
+private const val GLOW_ALPHA = .5f
+
 /**
  * A fény rajzolása a kapszula fölé (a kapszulán kívülre is dereng): futás közben a körvonalon haladó fénycsík elhalványuló
- * csóvával és fénylő fejjel; nyugalomban, ha [active], a teljes kapszulát körbefogó derengő keret. Csak rajzol (nincs
- * újrakomponálás): a fénycsík helyzetét a rajzolás olvassa.
+ * csóvával és fénylő fejjel; nyugalomban, ha [active], a teljes kapszulát körbefogó derengő keret. A csóva egyetlen
+ * folytonos vonal (a lekerekítéseken sincs illesztés vagy törés): a halványodást a kapszula közepe körüli színátmenet adja,
+ * amelynek fokait a körvonal mentén mért távolság szerint számoljuk. Csak rajzol (nincs újrakomponálás).
  */
 fun Modifier.capsuleGlow(active: Boolean, s: CapsuleSweep, color: Color): Modifier = this.drawWithCache {
     val inset = 1.dp.toPx()
     val path = capsulePath(size.width, size.height, inset)
     val pm = PathMeasure().apply { setPath(path, false) }
     val len = pm.length
+    val mid = Offset(size.width / 2f, size.height / 2f)
     val piece = Path()
     val layers = listOf(12.dp.toPx() to .10f, 6.dp.toPx() to .28f, 2.6.dp.toPx() to 1f)        // derengés → mag
-    /** A körvonal egy darabja [a, b] között (távolság a kezdettől; a 0-n átnyúló darab két részben). */
-    fun segment(a: Float, b: Float) {
-        piece.reset()
-        if (a < 0f) { pm.getSegment(a + len, len, piece, true); pm.getSegment(0f, b, piece, true) }
-        else pm.getSegment(a, b, piece, true)
+    val samples = 48
+    /** Egy körvonalpont iránya a középponttól, 0..1 (a színátmenet skálája: 0 = jobbra, az óramutató járásával). */
+    fun turn(d: Float): Float {
+        val q = pm.getPosition(((d % len) + len) % len)
+        val a = Math.toDegrees(kotlin.math.atan2((q.y - mid.y).toDouble(), (q.x - mid.x).toDouble())).toFloat()
+        return ((a + 360f) % 360f) / 360f
     }
     onDrawWithContent {
         drawContent()
         if (s.running.value) {
             val head = s.progress.value * len
-            val tail = len * .38f; val n = 10
-            for (i in 0 until n) {
-                val a = head - tail + tail * i / n; val b = head - tail + tail * (i + 1) / n
-                segment(a, b)
-                val k = Math.pow((i + 1).toDouble() / n, 1.6).toFloat()
-                for ((w, al) in layers) drawPath(piece, color.copy(alpha = al * k), style = Stroke(w, cap = StrokeCap.Round))
-            }
+            val tail = len * .38f
+            // A csóva egy darabban (a 0-n átnyúló rész a felső egyenesen csatlakozik, ott nincs ív)
+            piece.reset()
+            val a = head - tail
+            if (a < 0f) { pm.getSegment(a + len, len, piece, true); pm.getSegment(0f, head, piece, false) }
+            else pm.getSegment(a, head, piece, true)
+            // Halványodás a megtett út szerint: a farok vége átlátszó, a fej felé erősödik
+            val stops = Array(samples + 1) { i ->
+                val f = i.toFloat() / samples
+                turn(a + tail * f) to color.copy(alpha = GLOW_ALPHA * Math.pow(f.toDouble(), 1.6).toFloat())
+            }.sortedBy { it.first }.toTypedArray()
+            val brush = Brush.sweepGradient(*stops, center = mid)
+            for ((w, al) in layers) drawPath(piece, brush, alpha = al, style = Stroke(w, cap = StrokeCap.Round, join = StrokeJoin.Round))
             val p = pm.getPosition(if (head >= len) len - .01f else head)
-            drawCircle(color.copy(alpha = .30f), 9.dp.toPx(), p)
-            drawCircle(color, 3.6.dp.toPx(), p)
-            drawCircle(Color.White.copy(alpha = .85f), 1.6.dp.toPx(), p)
+            drawCircle(color.copy(alpha = .30f * GLOW_ALPHA), 9.dp.toPx(), p)
+            drawCircle(color.copy(alpha = GLOW_ALPHA), 3.6.dp.toPx(), p)
+            drawCircle(Color.White.copy(alpha = .85f * GLOW_ALPHA), 1.6.dp.toPx(), p)
         } else if (active) {
-            for ((w, al) in listOf(11.dp.toPx() to .08f, 6.dp.toPx() to .20f, 2.dp.toPx() to .85f)) drawPath(path, color.copy(alpha = al), style = Stroke(w))
+            for ((w, al) in listOf(11.dp.toPx() to .08f, 6.dp.toPx() to .20f, 2.dp.toPx() to .85f))
+                drawPath(path, color.copy(alpha = al * GLOW_ALPHA), style = Stroke(w, join = StrokeJoin.Round))
         }
     }
 }
