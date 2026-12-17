@@ -25,8 +25,8 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 
-/** Cím: fő sor és közelség („X utca 5” · „Y közelében”). */
-data class AddressInfo(val title: String, val near: String?)
+/** Cím: fő sor és közelség („X utca 5” · „Y közelében”); a naplóhoz külön az utca (házszám nélkül) és a település. */
+data class AddressInfo(val title: String, val near: String?, val road: String? = null, val town: String? = null)
 
 /** A helyhez nincs adat (nem átmeneti hiba): ugyanott nem próbáljuk újra. */
 class NoAddress(msg: String) : Exception(msg)
@@ -90,8 +90,9 @@ private suspend fun fetchAddress(lat: Double, lng: Double): AddressInfo = withCo
     else if (ref.all { it.isDigit() }) "$ref. sz. főút" else ref
     if (title == null) throw NoAddress("nincs útnév")
     if (Regex("^\\d{1,5}$").matches(title)) title = "$title. sz. út"
+    val street = title                                   // a naplóhoz: utca házszám nélkül
     val number = s(a, "house_number")
     if (number != null && !major) title = "$title $number"
     val place = s(a, "city") ?: s(a, "town") ?: s(a, "village") ?: s(a, "hamlet") ?: s(a, "municipality") ?: s(a, "suburb") ?: s(a, "county")
-    AddressInfo(title, if (place != null && !title.contains(place)) "$place közelében" else null)
+    AddressInfo(title, if (place != null && !title.contains(place)) "$place közelében" else null, street, place)
 }

@@ -1,7 +1,7 @@
 // ══════════════════════════════════════════════════════════════════════════════
 // Tracks.kt — Kapszulamenü és mentett útvonalak
 //
-// A személykapszula hosszú nyomására felugró műveletek és a mentett útvonalak listája.
+// A személykapszula hosszú nyomására felugró műveletek (a sajátnál legalul a Napló) és a mentett útvonalak listája.
 //
 // Részei:
 //   • CapsuleMenu
@@ -22,12 +22,12 @@ import androidx.compose.ui.unit.dp
 import hu.ourplace.app.OurPlaceApp
 import hu.ourplace.app.domain.*
 
-/** A személykapszula hosszú nyomására felugró műveletek (rögzítés, „találjanak el hozzám”, út hozzá, mentett útvonalak). */
+/** A személykapszula hosszú nyomására felugró műveletek (rögzítés, „találjanak el hozzám”, út hozzá, mentett útvonalak; a sajátnál legalul a napló). */
 @Composable
 fun CapsuleMenu(
     name: String, avatar: String?, color: String, isSelf: Boolean, recording: Boolean, meeting: Boolean, personMeeting: Boolean,
     onRecord: () -> Unit, onMeeting: () -> Unit, onRouteToHim: () -> Unit, onSaved: () -> Unit, onDismiss: () -> Unit,
-    trusted: Boolean = false, onTrust: (() -> Unit)? = null, onAsk: (() -> Unit)? = null,
+    trusted: Boolean = false, onTrust: (() -> Unit)? = null, onAsk: (() -> Unit)? = null, onJournal: (() -> Unit)? = null,
 ) {
     GlassDialog(onDismiss = onDismiss, maxWidth = 340.dp) {
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, top = 16.dp, end = 48.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -46,6 +46,7 @@ fun CapsuleMenu(
                 else "Ha nem osztom meg, akkor is megnézheti, hol vagyok: amíg néz, csak ő látja, utána magától leáll.", onTrust, trusted)
             if (!isSelf && onAsk != null) MenuItem("locate-fixed", "Helyzetének lekérése", "Ha engem csillagozott, azonnal látod; különben értesítést kap.", onAsk, false)
             MenuItem("list", "Mentett útvonalak", "Dátummal, idővel és profilképpel.", onSaved, false)
+            if (isSelf && onJournal != null) MenuItem("history", "Napló", "Hol voltál, mennyi ideig, mennyit utaztál: nap, hét, hónap, év.", onJournal, false)
         }
     }
 }

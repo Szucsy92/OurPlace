@@ -11,7 +11,8 @@
 // Részei:
 //   • Küszöbök
 //   • PlaceVisit – a régi (csak mentett helyes) üzenetformátum, a régebbi verziókhoz
-//   • StayInfo / StayState – egy tartózkodás, és a követő állapota (mostani vagy jelölt hely + az előző tartózkodás)
+//   • StayInfo / StayState – egy tartózkodás, és a követő állapota (mostani vagy jelölt hely + az előző tartózkodás); jelenlét
+//     mérés nélkül (presentAt / verifiedAt: ugyanaz a Wi-Fi, nem mozdult)
 //   • savedPlaceAt – melyik mentett helyen van egy pont
 //   • updateVisits – egy mért pont feldolgozása
 // ══════════════════════════════════════════════════════════════════════════════
@@ -33,6 +34,8 @@ const val FAR_JUMP_M = 500.0
 const val VISIT_MAX_ACC_M = 150.0
 /** A mentett hely sugarán túl ennyi ráhagyás (GPS-ugrás ne vigye ki). */
 const val PLACE_MARGIN_M = 10.0
+/** Ennyire friss itt mérés még önmagában bizonyítja, hogy most is itt vagyunk. */
+const val PRESENT_FRESH_MS = 60_000L
 
 // ───────── Üzenetformátumok ─────────
 /** A régebbi verziók formátuma: csak mentett helyen tartózkodás (név, mióta, mikor ment el). */
@@ -58,6 +61,20 @@ data class StayState(
 ) {
     /** A mostani tartózkodás (csak ha megerősített). */
     fun current(): StayInfo? = if (confirmed) StayInfo(lat, lng, since, null, name, approx) else null
+
+    /**
+     * Mérés nélkül is igazolt jelenlét (ugyanazon a Wi-Fi-n maradt, vagy a telefon azóta nem mozdult): a megerősített
+     * tartózkodás [t]-kor is ott mértnek számít. Így egy későbbi indulás ideje sem csúszik vissza a régi utolsó mérésre.
+     */
+    fun presentAt(t: Long): StayState = if (confirmed && outsideSince == null) copy(lastNear = maxOf(lastNear, t), lastObs = maxOf(lastObs, t)) else this
+
+    /**
+     * Most ([now]) is itt vagyunk-e mérés nélkül: megerősített tartózkodás, és épp most mértük itt (≤ 1 perce), vagy az utolsó
+     * itt mérés óta ugyanazon a Wi-Fi-n vagyunk megszakítás nélkül ([wifiSince], 0 = nem Wi-Fi), vagy azóta nem jött mozgásjel
+     * ([quietSince]: mióta csendes a jelentős-mozgás érzékelő, 0 = nem figyeltük).
+     */
+    fun verifiedAt(now: Long, wifiSince: Long, quietSince: Long): Boolean = confirmed && outsideSince == null &&
+        (now - lastNear <= PRESENT_FRESH_MS || (wifiSince != 0L && wifiSince <= lastNear) || (quietSince != 0L && quietSince <= lastNear))
 
     /** A régi formátum (régebbi verziójú társaknak): mentett helyen most, vagy az onnan indulás. */
     fun legacyPlace(): PlaceVisit? = when {

@@ -10,7 +10,7 @@
 //   • OTA-frissítés: keresés, letöltés (megmarad), telepítés most vagy később; háttérfrissítés (Android 12+: érintés
 //     nélkül, amikor nem zavar – BackgroundUpdate.kt)
 //   • Színtéma váltása (cycleTheme)
-//   • P2P, SharingEngine, útvonal-rögzítő, „Találjanak el hozzám”
+//   • P2P, SharingEngine, saját napló, útvonal-rögzítő, „Találjanak el hozzám”
 //   • Indítás: megosztás folytatása, hálózatfigyelés, offline térkép
 //   • Szobaműveletek: létrehozás, csatlakozás, testreszabás, törlés/kilépés, kizárás
 //   • Lekérhetőség: csillagozott társak, készenlét, kérések fogadása (csillagnál kérdés nélkül), állandó értesítés szövege
@@ -201,7 +201,9 @@ class AppGraph(val app: Application) {
     private val turn = BuildConfig.TURN_URLS.takeIf { it.isNotBlank() }?.let { TurnConfig(it.split(","), BuildConfig.TURN_USERNAME.ifBlank { null }, BuildConfig.TURN_CREDENTIAL.ifBlank { null }) }
     private val transport by lazy { WebRtcTransport(app, BuildConfig.NOSTR_RELAYS.split(","), turn) }
     val peers: PeerManager = PeerManager(store, transport, { t, r -> onRoomGone(t, r) }, { dev -> onAsk(dev) })
-    val engine = SharingEngine(app, store, LocationSource(app), { peers }, hu.ourplace.app.data.MeasureRecorder(app))
+    /** A saját napló (hol, mennyi ideig, mennyit utaztál): a telefonon marad; utcanév csak engedélyezett címeknél. */
+    val journal = hu.ourplace.app.data.JournalRecorder(app) { prefs.value.addressConsent == "yes" }
+    val engine = SharingEngine(app, store, LocationSource(app), { peers }, hu.ourplace.app.data.MeasureRecorder(app), journal)
     /** Útvonal-rögzítés (saját és mások); a „self” kulcs a saját személy azonosítója a térképen. */
     val recorder = TrackRecorder(store, scope, engine.track, peers.state, hu.ourplace.app.ui.SELF)
     /** Útvonaltervező és navigáció (a társak a megosztáson át látják az úticélt és az érkezést). */
@@ -277,11 +279,19 @@ class AppGraph(val app: Application) {
                     main.post { peers.wake(); offlineMap.ensureLast() }
                 }
                 // Wi-Fi ↔ mobil: a saját hely ellenőrzéséhez (a Wi-Fi elvesztése / visszatérése az indulás / érkezés jele)
+                // A hálózat azonosítója is megy: másik Wi-Fi-re váltás (pl. az autó hotspotja) megszakításnak számít
                 override fun onCapabilitiesChanged(network: android.net.Network, caps: android.net.NetworkCapabilities) {
                     val wifi = caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)
-                    main.post { engine.onNetwork(wifi) }
+                    main.post { engine.onNetwork(wifi, network.networkHandle) }
                 }
-                override fun onLost(network: android.net.Network) { main.post { engine.onNetwork(false) } }
+                // Elveszett a (korábbi) alapértelmezett hálózat: nem feltétlenül a Wi-Fi – a mostani alapértelmezettet kérdezzük meg
+                // (ha a mobilnet elvesztése a Wi-Fi-re váltás után érkezik, nem jelzünk téves Wi-Fi-vesztést)
+                override fun onLost(network: android.net.Network) {
+                    val now = runCatching { cm.activeNetwork?.takeIf { it != network } }.getOrNull()
+                    val caps = now?.let { runCatching { cm.getNetworkCapabilities(it) }.getOrNull() }
+                    val wifi = caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true
+                    main.post { engine.onNetwork(wifi, now?.networkHandle ?: 0L) }
+                }
             })
         }
     }
@@ -312,14 +322,15 @@ class AppGraph(val app: Application) {
             val perm = hu.ourplace.app.ui.Perms.anyLocation(app)
             engine.setPermissionGranted(perm)
             if (!perm) return "noperm"
-            // Háttérből a „Mindig” engedély nélkül a GPS csak akkor indul, ha a szolgáltatás még előtérből indult: megpróbáljuk,
-            // és ha 12 mp alatt nem jön pont, a kérő megtudja az okát
+            // Igazolt tartózkodásnál a csomag mérés nélkül megy (engedély sem kell hozzá). Különben háttérből a „Mindig” engedély
+            // nélkül a mérés csak akkor sikerül, ha a szolgáltatás még előtérből indult: ha 12 mp alatt nem megy friss válasz, a kérő
+            // megtudja az okát
             val started = System.currentTimeMillis()
             if (engine.pullStart(dev)) {
                 // Külön értesítés nincs: az állandó értesítés mutatja, ki látja épp („Ági épp látja a helyzetedet”), utána visszaáll
                 if (!engine.isVisible && !hu.ourplace.app.ui.Perms.background(app)) scope.launch {
                     kotlinx.coroutines.delay(12_000)
-                    if (dev in engine.state.value.pulledBy && (engine.state.value.at ?: 0L) < started) peers.sendAskReply(dev, "nobg")
+                    if (dev in engine.state.value.pulledBy && engine.pullFreshAt < started) peers.sendAskReply(dev, "nobg")
                 }
                 return "pull"
             }

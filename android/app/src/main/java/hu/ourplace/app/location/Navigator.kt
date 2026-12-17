@@ -487,9 +487,12 @@ class Navigator(
     /** Navigáció leállítása (silent: hangbemondás nélkül). */
     fun stop(silent: Boolean = false) {
         watch?.cancel(); watch = null
+        // A folytatás (újraindulás után) már bekapcsolta a pontos helymeghatározást: ha még el sem indult, azt is vissza kell venni,
+        // különben az 1 mp-es GPS bekapcsolva maradna
+        val resuming = resumeJob?.isActive == true
         resumeJob?.cancel()
         finishTraining(); resetOffer()
-        if (_active.value == null) return
+        if (_active.value == null) { if (resuming) engine.setNavigating(false); return }
         _active.value = null; notifText.value = null; navNotif.value = null
         resetLimit()
         engine.setNavigating(false)

@@ -23,16 +23,18 @@ private const val CLEAR_FAR_K = 3.0        // ennyiszeres sugárnál sebességad
 data class Stay(val anchor: LatLng, val since: Long, val still: Boolean = false, val hits: Int = 0)
 
 /**
- * A következő állapot, és hogy most indult-e el. Két egymást követő távoli mérés kell (egyetlen GPS-ugrás nem számít), és a küldő
+ * A következő állapot, és hogy most indult-e el. [stillAfterMs]: ennyi állás után számít megállásnak (autóban hosszabb: a piros
+ * lámpa, a dugó nem megállás – lásd SharingEngine.stayEvent). Két egymást követő távoli mérés kell (egyetlen GPS-ugrás nem számít), és a küldő
  * saját szűrőjének is mozgást kell mondania ([stoppedSince] == null, és [speed] ≥ [GO_SPEED] vagy egyértelműen nagy távolság).
  * Ha a küldő a távoli ponton „áll” ([stoppedSince] != null), az nem indulás, hanem GPS-ugrás / áthelyeződés: új horgony, nincs jelzés.
  */
-fun departureStep(s: Stay?, p: LatLng, t: Long, acc: Double?, stoppedSince: Long? = null, speed: Double? = null): Pair<Stay, Boolean> {
+fun departureStep(s: Stay?, p: LatLng, t: Long, acc: Double?, stoppedSince: Long? = null, speed: Double? = null,
+                  stillAfterMs: Long = STILL_AFTER_MS): Pair<Stay, Boolean> {
     if (s == null) return Stay(p, t) to false
     if ((acc ?: 0.0) > 100.0) return s to false                              // túl pontatlan mérés
     val radius = max(STAY_RADIUS_M, (acc ?: 0.0) * ACC_K)
     val dist = distanceMeters(s.anchor, p)
-    if (dist <= radius) return s.copy(still = s.still || t - s.since >= STILL_AFTER_MS, hits = 0) to false
+    if (dist <= radius) return s.copy(still = s.still || t - s.since >= stillAfterMs, hits = 0) to false
     if (!s.still) return Stay(p, t) to false                                 // eddig is mozgott
     if (stoppedSince != null) return Stay(p, t) to false                     // a küldő a távoli ponton is állónak mondja magát: ugrás, nem indulás
     val going = (speed ?: 0.0) >= GO_SPEED || dist >= CLEAR_FAR_K * radius

@@ -14,7 +14,7 @@
 //   • Újracsatlakozás, wake
 //   • Kimenő: helyzet (csak a nézőknek), „Találjanak el”, gazdai műveletek, kérések
 //   • Fókusz – kiket nézünk (a képen lévők + akiknek még nem ismerjük a helyzetét)
-//   • Lekérés – közönség (audience): kikapcsolt megosztásnál csak a lekérő kapja; függő kérések a „hi”-ban
+//   • Lekérés – közönség (audience): kikapcsolt megosztásnál csak a lekérő kapja (a naplóból küldött csomag azonnal); függő kérések a „hi”-ban
 //   • Csillagok – kik csillagoztak minket (trustedBy), mi kiket (trustOut); kérésválaszok
 //   • „Elindult” jelzés – küldés a reléken át (ismétléssel), fogadás értesítéshez
 // ══════════════════════════════════════════════════════════════════════════════
@@ -539,6 +539,16 @@ class PeerManager(
             val r = Runnable { if (lastLoc == null) broadcast(null) }
             nullTimers.add(r); main.postDelayed(r, ms)
         }
+    }
+    /**
+     * Lekérésre a válasz azonnal a lekérőnek (a „nézem” jelzése még úton lehet, ezért nem várunk rá); a szívverés ismétli,
+     * amíg friss és néz. Csak a lekérők kapják (audience).
+     */
+    fun sendPulled(m: LocationMessage) {
+        lastLoc = m
+        val aud = audience ?: return
+        for ((token, j) in joined) j.peers.filter { pid -> peerDevice[pid]?.let { it in aud && !isKicked(token, it) } == true }
+            .takeIf { it.isNotEmpty() }?.let { j.room.send("loc", m.toJson(), it) }
     }
     /** Helyzet mindenkinek minden szobában. */
     private fun broadcast(m: LocationMessage?) { for ((t, j) in joined) sendToViewers(t, j, "loc", m.toJson()) }

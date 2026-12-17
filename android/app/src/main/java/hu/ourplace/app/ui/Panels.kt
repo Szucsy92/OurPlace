@@ -109,8 +109,8 @@ fun DialogHost(
 
     if (kind != null) GlassDialog(visible = dialog != null, onGone = { held = null }, onDismiss = {
         if (kind == DialogKind.WELCOME) onExitConfirm(true) else { onDialog(null); onPendingJoin(null); onInviteDone() }
-    }, dismissable = kind != DialogKind.WELCOME, fullHeight = kind == DialogKind.SETTINGS || kind == DialogKind.ROOMS || kind == DialogKind.TRACKS,
-        compact = kind == DialogKind.SETTINGS || kind == DialogKind.ROOMS || kind == DialogKind.SHARE || kind == DialogKind.TRACKS) {
+    }, dismissable = kind != DialogKind.WELCOME, fullHeight = kind == DialogKind.SETTINGS || kind == DialogKind.ROOMS || kind == DialogKind.TRACKS || kind == DialogKind.JOURNAL,
+        compact = kind == DialogKind.SETTINGS || kind == DialogKind.ROOMS || kind == DialogKind.SHARE || kind == DialogKind.TRACKS || kind == DialogKind.JOURNAL) {
         // A nézet adatait a kulcsból olvassuk: a kilépő (régi) tartalom így a saját állapotát rajzolja, nem ugrik azonnal az új nézetre (ez volt a villanás)
         ViewSwitch(DlgView(kind, if (kind == DialogKind.SETTINGS) settingsView else "", exitConfirm, shareToken)) { v ->
             Column {
@@ -131,6 +131,7 @@ fun DialogHost(
                     v.kind == DialogKind.JOIN -> JoinPanel(pendingJoin, actions, onJoin = { t, n, c, k -> g.joinRoom(t, n, c, k); onPendingJoin(null); onDialog(null) }, onReject = { onPendingJoin(null); onDialog(null) })
                     v.kind == DialogKind.SHARE && v.token != null -> SharePanel(g.rooms.collectAsState().value.firstOrNull { it.token == v.token }) { onDialog(DialogKind.ROOMS) }
                     v.kind == DialogKind.TRACKS -> TracksPanel(onShowTrack)
+                    v.kind == DialogKind.JOURNAL -> JournalPanel()
                     v.kind == DialogKind.ROOMS -> RoomsPanel(onShare = { onShareToken(it); onDialog(DialogKind.SHARE) }, onNew = { val r = g.createRoom(); onShareToken(r.token); onDialog(DialogKind.SHARE) }, onJoin = { onDialog(DialogKind.JOIN) })
                     v.kind == DialogKind.SETTINGS && profile != null -> when (v.view) {
                         "places" -> PlacesPanel(onBack = { onSettingsView("main") }, onPick = onPick)

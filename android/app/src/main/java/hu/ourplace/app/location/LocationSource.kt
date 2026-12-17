@@ -8,7 +8,8 @@
 //   • toFix – Location → RawFix
 //   • fixes(): Fused ág (kérés, gyors fix, őrkutya)
 //   • fixes(): LocationManager tartalék ág
-//   • single() – egyetlen pont (a saját hely ellenőrzéséhez, amikor a követés nem fut)
+//   • listener – platform-helyfigyelő (Android 10 alatt minden kötelező metódussal)
+//   • single() – egyetlen friss pont (a saját hely ellenőrzéséhez és a lekéréshez, amikor a követés nem fut)
 // ══════════════════════════════════════════════════════════════════════════════
 
 package hu.ourplace.app.location
@@ -31,6 +32,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+
+/** Az egyszeri pont legfeljebb ennyi idős lehet (a rendszer gyorsítótárából jöhet régebbi is: azt elvetjük). */
+const val SINGLE_MAX_AGE_MS = 120_000L
 
 /**
  * Helymeghatározás.
@@ -111,14 +115,8 @@ class LocationSource(context: Context) {
             cleanup = { ticker.cancel(); cts?.cancel(); fused.removeLocationUpdates(cb) }
         } else {
             val lm = app.getSystemService(Context.LOCATION_SERVICE) as LocationManager
-            val gps = object : LocationListener {
-                override fun onLocationChanged(l: Location) = report(l, "gps")
-                @Deprecated("API < 29") override fun onStatusChanged(p: String?, s: Int, e: Bundle?) {}
-            }
-            val net = object : LocationListener {
-                override fun onLocationChanged(l: Location) = report(l, "network")
-                @Deprecated("API < 29") override fun onStatusChanged(p: String?, s: Int, e: Bundle?) {}
-            }
+            val gps = listener { report(it, "gps") }
+            val net = listener { report(it, "network") }
             if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, intervalMs, 0f, gps, Looper.getMainLooper())
             if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
                 lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, maxOf(intervalMs, 5000L), 0f, net, Looper.getMainLooper())
@@ -129,16 +127,33 @@ class LocationSource(context: Context) {
         awaitClose { cleanup(); runCatching { if (brief?.isHeld == true) brief.release() } }
     }
 
+    /**
+     * Helyfigyelő a platform szolgáltatóihoz. Android 10 alatt a szolgáltató be- / kikapcsolása és állapota is kötelező metódus
+     * (alapértelmezés nélkül): ha nincs megvalósítva, az esemény összeomlást okozna.
+     */
+    private fun listener(on: (Location) -> Unit) = object : LocationListener {
+        override fun onLocationChanged(l: Location) = on(l)
+        override fun onProviderEnabled(provider: String) {}
+        override fun onProviderDisabled(provider: String) {}
+        @Deprecated("API < 29") override fun onStatusChanged(p: String?, s: Int, e: Bundle?) {}
+    }
+
     // ───────── Egyetlen pont ─────────
     /**
-     * Egyetlen friss pont, amikor a követés nem fut (pl. kikapcsolt megosztásnál a saját hely ellenőrzése): [high] = műholdas
-     * pontosság, különben energiatakarékos (Wi-Fi / cella). [timeoutMs] után null. Szimulált pontot nem ad vissza.
+     * Egyetlen friss pont, amikor a követés nem fut (pl. kikapcsolt megosztásnál a saját hely ellenőrzése, lekérés): [high] =
+     * műholdas pontosság, különben energiatakarékos (Wi-Fi / cella). [timeoutMs] után null. Szimulált, érvénytelen vagy
+     * [SINGLE_MAX_AGE_MS]-nál régebbi (gyorsítótárazott) pontot nem ad vissza: a hívó ezt most mértnek tekinti.
      */
     @SuppressLint("MissingPermission")
     suspend fun single(high: Boolean, timeoutMs: Long = 30_000L): RawFix? = kotlinx.coroutines.withTimeoutOrNull(timeoutMs) {
         kotlinx.coroutines.suspendCancellableCoroutine<RawFix?> { cont ->
-            /** Egyszeri eredmény (a lekésett vagy kettős válasz nem számít). */
-            fun done(l: Location?) { if (cont.isActive) cont.resumeWith(Result.success(l?.takeIf { !it.isSimulated() }?.toFix(if (high) "gps" else "network"))) }
+            /** Egyszeri eredmény (a lekésett vagy kettős válasz nem számít; az elavult pont sem). */
+            fun done(l: Location?) {
+                if (!cont.isActive) return
+                val now = System.currentTimeMillis()
+                val ok = l?.takeIf { !it.isSimulated() && it.latitude.isFinite() && it.longitude.isFinite() && now - it.time <= SINGLE_MAX_AGE_MS && it.time <= now + 60_000L }
+                cont.resumeWith(Result.success(ok?.toFix(if (high) "gps" else "network")))
+            }
             runCatching {
                 if (hasPlayServices) {
                     val cts = CancellationTokenSource()
@@ -152,7 +167,12 @@ class LocationSource(context: Context) {
                         val cs = android.os.CancellationSignal()
                         lm.getCurrentLocation(prov, cs, app.mainExecutor) { done(it) }
                         cont.invokeOnCancellation { cs.cancel() }
-                    } else done(lm.getLastKnownLocation(prov))
+                    } else {
+                        // Android 11 alatt: valódi egyszeri mérés (az utolsó ismert hely órás is lehet – azt nem adjuk friss helyett)
+                        val one = listener { done(it) }
+                        @Suppress("DEPRECATION") lm.requestSingleUpdate(prov, one, Looper.getMainLooper())
+                        cont.invokeOnCancellation { runCatching { lm.removeUpdates(one) } }
+                    }
                 }
             }.onFailure { done(null) }
         }

@@ -74,7 +74,7 @@ import java.util.Locale
 /** Felugró üzenet: fajta, szöveg, leírás, opcionális gomb, megjelenési idő. */
 data class ToastMsg(val kind: String, val text: String, val description: String? = null, val action: Pair<String, () -> Unit>? = null, val ms: Long = 4000, val icon: String? = null)
 /** A térkép fölötti dialógusok fajtái. */
-enum class DialogKind { WELCOME, PERMISSIONS, VIEWERS, ROOMS, SETTINGS, SHARE, JOIN, TRACKS }
+enum class DialogKind { WELCOME, PERMISSIONS, VIEWERS, ROOMS, SETTINGS, SHARE, JOIN, TRACKS, JOURNAL }
 const val SELF = "self"
 
 /** Másodpercenként frissülő óra (állapotfeliratokhoz). */
@@ -622,7 +622,7 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
         // ── Értesítések: felugró sávok fent ──
         ToastHost(toasts)
 
-        // ── Hosszú nyomás a kapszulán: rögzítés, „találjanak el hozzám”, út hozzá, mentett útvonalak ──
+        // ── Hosszú nyomás a kapszulán: rögzítés, „találjanak el hozzám”, út hozzá, mentett útvonalak, (saját) napló ──
         menuFor?.let { id ->
             val mp = if (id == SELF) null else remote.firstOrNull { it.deviceId == id }
             val pr = profile
@@ -633,6 +633,7 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
                     onRecord = { menuFor = null; toggleRecording(id) }, onMeeting = { menuFor = null; toggleMeeting() },
                     onRouteToHim = { menuFor = null; follow = null; selectReq = SelectReq(id, (selectReq?.n ?: 0) + 1) },
                     onSaved = { menuFor = null; dialog = DialogKind.TRACKS }, onDismiss = { menuFor = null },
+                    onJournal = if (id == SELF) ({ menuFor = null; dialog = DialogKind.JOURNAL }) else null,
                     trusted = id in trustedSet, onTrust = if (id == SELF) null else ({
                         val on = id !in trustedSet; g.setTrusted(id, on); menuFor = null
                         g.toast("success", if (on) "${mp?.name ?: "Ő"} mostantól lekérheti a helyzetedet: amíg néz, csak ő látja." else "Visszavonva: ${mp?.name ?: "ő"} már nem kérheti le a helyzetedet.")
@@ -951,7 +952,7 @@ fun PersonBubble(person: MapPerson, people: List<MapPerson>, addressAllowed: Boo
                 if (roadFailed) Txt("Az útvonal most nem érhető el.", size = 10f, color = pal.mutedForeground, align = TextAlign.Center)
             }
         }
-        // ── Tartózkodás: hol és mióta van, honnan jött (bármely helyen; mentett helyen a nevével) ──
+        // ── Tartózkodás: hol és mióta van, honnan jött; úton: mióta és honnan indult (bármely helyen; mentett helyen a nevével) ──
         val day = remember { java.text.SimpleDateFormat("MM.dd", Locale.US) }; val time = remember { java.text.SimpleDateFormat("HH:mm", Locale.US) }
         /** Időpont: ma csak óra:perc, más napon dátummal; becsült időnél (ritka mérés) „~”. */
         fun at(t: Long, approx: Boolean = false) = (if (approx) "~" else "") +
@@ -977,7 +978,13 @@ fun PersonBubble(person: MapPerson, people: List<MapPerson>, addressAllowed: Boo
                 val dm = distanceMeters(LatLng(prev.lat, prev.lng), LatLng(l.lat, l.lng))
                 (if (dm < 1000) "${Math.round(dm)} m" else "%.1f km".format(Locale.US, dm / 1000).replace('.', ',')) + "-re innen"
             } ?: "előző hely"
-            Txt("Előtte: $label · ${at(prev.since, prev.approx)} – ${at(prev.left!!, prev.leftApprox)}", size = 11f, color = pal.mutedForeground,
+            if (stay == null) {
+                // Úton: mióta (az indulás óta), honnan és mikor indult – lekérés nélkül is, ahogy a telefona elküldi
+                val m = ((clock - prev.left!!) / 60_000).coerceAtLeast(0)
+                val since = if (m < 60) "$m perce" else "${m / 60} ó ${m % 60} p óta"
+                Txt("Úton: ${if (prev.leftApprox) "~" else ""}$since", size = 11f, weight = 600)
+                Txt("Indult: $label, ${at(prev.left!!, prev.leftApprox)}", size = 11f, color = pal.mutedForeground, align = TextAlign.Center, lineHeight = 15f)
+            } else Txt("Előtte: $label · ${at(prev.since, prev.approx)} – ${at(prev.left!!, prev.leftApprox)}", size = 11f, color = pal.mutedForeground,
                 align = TextAlign.Center, lineHeight = 15f)
         }
     }
@@ -996,12 +1003,12 @@ val HINTS = listOf(
     Hint("Egy koppintás: megosztás be/ki. Ha valaki kéri a helyzeted, felül üzenet jön – onnan is bekapcsolhatod.", "share"),
     Hint("Beállítások: profil, szobák (meghívás QR-kóddal), navigáció, kedvencek, saját helyek. A szám: hány társ van most online.", "settings"),
     Hint("Iránytű: észak felfelé vagy menetirány. Nap / hold: világos vagy sötét téma.", "mapbtns"),
-    Hint("Koppints egy jelölőre: akku, távolság, cím, mióta áll ott. Hosszan nyomva a színét választod.", "marker"),
+    Hint("Koppints egy jelölőre: akku, távolság, cím, hol és mióta van, vagy mióta úton. Hosszan nyomva a színét választod.", "marker"),
     Hint("Közlekedési mód: magától vált, rábökve te is választhatsz.", "transport"),
     Hint("Útvonaltervező: cím, kedvenc, társ vagy pont a térképen, több megálló, jármű. Más appból megosztott helyet is fogad.", "search"),
     Hint("Cím: csak a megnyitott jelölő helye megy a címkeresőhöz. Az Engedélyeknél kapcsolható.", "address"),
     Hint("Koppints egy társra: követed. Ha nem oszt meg, a koppintás lekéri a helyzetét.", "rail"),
-    Hint("Hosszan nyomva egy kapszulát: csillag (kérdés nélkül lekérhet, amíg néz), útvonal rögzítése, „Találjanak el hozzám”, út hozzá, mentett útvonalak.", "rail"),
+    Hint("Hosszan nyomva egy kapszulát: csillag (kérdés nélkül lekérhet, amíg néz), útvonal rögzítése, „Találjanak el hozzám”, út hozzá, mentett útvonalak. A sajátodon legalul a Napló: hol voltál, mennyi ideig, mennyit utaztál.", "rail"),
     Hint("Ha egy társ elindul, értesítést kapsz az indulás idejével.", "info"),
     Hint("Navigáció közben: a sebességtáblát hosszan nyomva állítod a túllépés jelzését, az érkezési sávra koppintva látod a lépéseket.", "info"),
     Hint("Az app magától frissül, amikor nem használod. A súgót a Beállítások → Súgó gombbal bármikor újraindíthatod.", "info"),
