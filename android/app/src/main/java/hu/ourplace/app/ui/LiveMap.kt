@@ -6,7 +6,7 @@
 //
 // Részei:
 //   • Kérés-típusok és állandók
-//   • Térképszínek, applyMapContrast
+//   • Térképszínek, applyMapContrast (világosban a téma árnyalatában: lightMapColors)
 //   • addHighwayLayers – autópályák / gyorsforgalmi utak kiemelése útszám-táblákkal
 //   • rememberMapView / BlurredBackdrop
 //   • MState – jelölő-állapot
@@ -141,7 +141,14 @@ private const val LABEL_HALO_WIDTH = 2f
 private class MapColors(val bg: String, val water: String, val building: String, val buildingEdge: String, val road: String, val roadMajor: String,
                         val roadCasing: String, val park: String, val label: String, val halo: String)
 private val DARK_COLORS = MapColors("#1f2233", "#214a60", "#373d62", "#636b9c", "#6f7799", "#b794f6", "#171a2a", "#28433c", "#eef0fa", "#171a2a")
-private val LIGHT_COLORS = MapColors("#e4dccb", "#9ccbd6", "#cfc2aa", "#a39580", "#f6f0e2", "#f5c842", "#bdb3a0", "#c3d9b3", "#2c3347", "#f1eadb")
+/**
+ * Világos térkép a téma árnyalatában ([h] OKLCH fok, a Palette.hue): tompított föld (≈ a felület háttere), az utak csak
+ * kicsit világosabbak (nem vakító fehérek), víz és park természetes színben, feliratok sötétek, de nem feketék.
+ */
+private fun lightMapColors(h: Float) = MapColors(
+    hex(oklch(.86f, .018f, h)), hex(oklch(.78f, .045f, 225f)), hex(oklch(.82f, .02f, h)), hex(oklch(.72f, .026f, h)),
+    hex(oklch(.915f, .01f, h)), hex(oklch(.86f, .05f, h)), hex(oklch(.76f, .018f, h)), hex(oklch(.83f, .045f, 145f)),
+    hex(oklch(.33f, .03f, h)), hex(oklch(.885f, .012f, h)))
 
 private val baseTextSize = HashMap<String, Any?>()
 
@@ -163,9 +170,9 @@ private fun scaleTextSize(size: Any?, k: Float): Any? {
     return size
 }
 
-/** A webes applyMapContrast portja: víz, épületek, parkok, utak, feliratok átszínezése a téma szerint; feliratok +25%. */
-fun applyMapContrast(style: Style, dark: Boolean) {
-    val c = if (dark) DARK_COLORS else LIGHT_COLORS
+/** A webes applyMapContrast portja: víz, épületek, parkok, utak, feliratok átszínezése a téma szerint ([hue]: a világos alap árnyalata); feliratok +25%. */
+fun applyMapContrast(style: Style, dark: Boolean, hue: Float = 0f) {
+    val c = if (dark) DARK_COLORS else lightMapColors(hue)
     for (layer in style.layers) {
         val id = layer.id
         runCatching {
@@ -380,8 +387,9 @@ fun BlurredBackdrop(cam: SharedCamera, dark: Boolean, window: IntArray?, modifie
     val view = rememberMapView()
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
     LaunchedEffect(Unit) { view.getMapAsync { m -> m.uiSettings.setAllGesturesEnabled(false); m.uiSettings.isAttributionEnabled = false; map = m } }
-    LaunchedEffect(map, tint) { map?.style?.takeIf { it.isFullyLoaded }?.let { runCatching { applyRoadTint(it, roadTint(tint, dark)) } } }
-    LaunchedEffect(map, dark) { map?.setStyle(Style.Builder().fromUri(MAP_STYLE_URL)) { applyMapContrast(it, dark); runCatching { addHighwayLayers(it, dark); addHighwayShields(it, dark); applyRoadTint(it, roadTint(tint, dark)) }; runCatching { addSnapLayer(it) } } }
+    val hue = pal.hue
+    LaunchedEffect(map, tint, hue) { map?.style?.takeIf { it.isFullyLoaded }?.let { runCatching { applyMapContrast(it, dark, hue); applyRoadTint(it, roadTint(tint, dark)) } } }
+    LaunchedEffect(map, dark) { map?.setStyle(Style.Builder().fromUri(MAP_STYLE_URL)) { applyMapContrast(it, dark, hue); runCatching { addHighwayLayers(it, dark); addHighwayShields(it, dark); applyRoadTint(it, roadTint(tint, dark)) }; runCatching { addSnapLayer(it) } } }
     LaunchedEffect(map, window) { val w = window; if (map != null && w != null) map!!.setPadding(w[0], w[1], w[2], w[3]) }
     // A kamera állapotát snapshotFlow-n át olvassuk: így a háttér nem rekomponálódik és a korutin nem indul újra minden képkockán,
     // a mozgás pedig ugyanabban a ritmusban követi a térképablakot (zoomnál nincs kései, "ugráló" háttér).
@@ -541,7 +549,7 @@ fun LiveMap(
         val m = map ?: return@LaunchedEffect
         ready = false
         m.setStyle(Style.Builder().fromUri(MAP_STYLE_URL)) { style ->
-            applyMapContrast(style, dark)
+            applyMapContrast(style, dark, palette.hue)
             runCatching { addHighwayLayers(style, dark) }
             runCatching { addSnapLayer(style) }
             style.addSource(GeoJsonSource("trails"))
@@ -704,8 +712,8 @@ fun LiveMap(
     }
     // ── Navigáció rajzolása ──
     val primaryHex = hex(palette.primary)
-    // Színtéma-váltás: az utak a stílus újratöltése nélkül kapják az új árnyalatokat
-    LaunchedEffect(primaryHex, ready) { if (ready) map?.style?.let { runCatching { applyRoadTint(it, roadTint(palette.primary, dark)) } } }
+    // Színtéma-váltás: a világos térkép tónusa és az utak a stílus újratöltése nélkül kapják az új árnyalatokat
+    LaunchedEffect(primaryHex, palette.hue, ready) { if (ready) map?.style?.let { runCatching { applyMapContrast(it, dark, palette.hue); applyRoadTint(it, roadTint(palette.primary, dark)) } } }
     val routeHex = hex(palette.route)       // az útvonal a téma kiegészítő színében (erős kontraszt)
     LaunchedEffect(nav.routes, nav.selected, nav.active, nav.activeFrom, nav.stops, nav.peers, ready, routeHex) {
         val m = map ?: return@LaunchedEffect; if (!ready) return@LaunchedEffect

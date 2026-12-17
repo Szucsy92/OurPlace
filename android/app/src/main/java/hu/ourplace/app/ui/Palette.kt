@@ -3,15 +3,17 @@
 //
 // Az AudioPull / RepoPush „sötét terminál” designja: mélyszürke háttér, áttetsző matt üvegkártyák, három színes
 // háttérfény. Öt színtéma (alap zöld, korall, égkék, nap, ibolya) – a fejlécben a márkanévre duplán koppintva lépnek
-// sorra; a téma az elsődleges színt, a kiemelést, a márkaszínt és a háttérfények árnyalatát cseréli. A térkép nap / hold
-// gombja a világos alapra vált (a térkép kedvéért), a téma színei ott sötétebb árnyalattal jelennek meg.
+// sorra; a téma az elsődleges színt, a márkaszínt és a háttérfények árnyalatát cseréli. A térkép nap / hold gombja a
+// világos alapra vált: ez sem kiégető fehér, hanem tompított, a téma árnyalatában színezett alap (zöldnél zsálya, korallnál
+// barack-homok, égkéknél párás kék, napnál meleg krém, ibolyánál levendula) – a térkép is ebben a tónusban jelenik meg.
+// Kontraszt: szöveg ~9:1 (nem vakító fekete-fehér), halvány szöveg és kiemelő szín ≥ 4,5:1, gombfelirat ≥ 6:1.
 // Az indítóikon színe a témát követi (MainActivity).
 //
 // Részei:
 //   • Palette
-//   • ThemeId – a témák (név, márkaszín, elsődleges szín, háttérfények)
+//   • ThemeId – a témák (név, márkaszín, elsődleges szín, háttérfények, világos alap árnyalata)
+//   • oklch() – szín az OKLCH térből (egyenletes világosság: a tónusok minden témában egyformán „erősek”)
 //   • paletteFor() – sötét (AudioPull) vagy világos alap a téma színeivel
-//   • LightPalette – a világos alap
 // ══════════════════════════════════════════════════════════════════════════════
 
 package hu.ourplace.app.ui
@@ -22,15 +24,11 @@ import androidx.compose.ui.graphics.Color
 data class Palette(
     val background: Color,
     val foreground: Color,
-    val surface: Color,
     val surfaceStrong: Color,
-    val card: Color,
     val primary: Color,
     val primaryForeground: Color,
-    val secondary: Color,
     val muted: Color,
     val mutedForeground: Color,
-    val accent: Color,
     val destructive: Color,
     val border: Color,
     val input: Color,
@@ -46,7 +44,6 @@ data class Palette(
     val tint: Color,
     val shade: Color,
     val fieldBg: Color,
-    val mapFallback: Color,
     val veilColor: Color,
     val signal: Color,
     val dark: Boolean,
@@ -58,18 +55,25 @@ data class Palette(
     val glowC: Color = Color.Transparent,
     /** A navigációs útvonal színe: a téma színével erősen kontrasztos (kiegészítő) szín, hogy a térképen kiugorjon. */
     val route: Color = Color(0xFFFF4FD8),
+    /** A világos alap árnyalata (OKLCH fok) – a világos térkép is ebben a tónusban színeződik. */
+    val hue: Float = 0f,
 )
 
-/** A színtémák. A sorrend a váltás sorrendje; az `alias` az indítóikon activity-aliasa (AndroidManifest). lPrimary: világos alapon. */
-enum class ThemeId(val key: String, val alias: String, val brand: Long, val primary: Long, val primaryFg: Long, val accent: Long,
-                   val glowA: Long, val glowB: Long, val glowC: Long, val lPrimary: Long,
+/**
+ * A színtémák. A sorrend a váltás sorrendje; az `alias` az indítóikon activity-aliasa (AndroidManifest).
+ * lPrimary: a kiemelő szín világos alapon (a háttéren ≥ 4,6:1, az ablakon ≥ 5:1 kontrasztú, így szövegként is olvasható);
+ * nHue: a világos alap árnyalata (OKLCH fok).
+ */
+enum class ThemeId(val key: String, val alias: String, val brand: Long, val primary: Long, val primaryFg: Long,
+                   val glowA: Long, val glowB: Long, val glowC: Long, val lPrimary: Long, val nHue: Float,
                    /** Útvonal-szín (sötét / világos térképen): a téma kiegészítő színe – zöldhöz rózsaszín-bíbor, kékhez sárga, sárgához kék, lilához zöld, korallhoz türkiz. */
                    val routeD: Long, val routeL: Long) {
-    DEFAULT("default", "IconDefault", 0xFF3EE07A, 0xFF75E07C, 0xFF0A120A, 0xFF1B281B, 0x4C008B5B, 0x420C60A3, 0x38278733, 0xFF1E8A47, 0xFFFF4FD8, 0xFFD6249F),
-    CORAL("coral", "IconCoral", 0xFFFF6F61, 0xFFFF7B6A, 0xFF22110E, 0xFF3A1D19, 0x4CB94642, 0x428B3B74, 0x38B64E10, 0xFFC8483B, 0xFF22E3D0, 0xFF0E9C8F),
-    SKY("sky", "IconSky", 0xFF4CC3FF, 0xFF67CAFF, 0xFF071822, 0xFF112937, 0x4C007CBB, 0x424A54A6, 0x3800889B, 0xFF0B7DB5, 0xFFFFD60A, 0xFFE07B00),
-    SUN("sun", "IconSun", 0xFFFFD23F, 0xFFFDD343, 0xFF211A03, 0xFF322807, 0x4C996700, 0x42954200, 0x38787700, 0xFFA87204, 0xFF3D8BFF, 0xFF1D5FD6),
-    VIOLET("violet", "IconViolet", 0xFF9B6BFF, 0xFFA06CFF, 0xFFF9F7FF, 0xFF2C2047, 0x4C795BBF, 0x422E5BA6, 0x389C4EA1, 0xFF6D4BD8, 0xFF39E97B, 0xFF14A04B);
+    DEFAULT("default", "IconDefault", 0xFF3EE07A, 0xFF75E07C, 0xFF0A120A, 0x4C008B5B, 0x420C60A3, 0x38278733, 0xFF03661A, 145f, 0xFFFF4FD8, 0xFFD6249F),
+    CORAL("coral", "IconCoral", 0xFFFF6F61, 0xFFFF7B6A, 0xFF22110E, 0x4CB94642, 0x428B3B74, 0x38B64E10, 0xFFA12E01, 48f, 0xFF22E3D0, 0xFF0E9C8F),
+    SKY("sky", "IconSky", 0xFF4CC3FF, 0xFF67CAFF, 0xFF071822, 0x4C007CBB, 0x424A54A6, 0x3800889B, 0xFF055E83, 234f, 0xFFFFD60A, 0xFFE07B00),
+    SUN("sun", "IconSun", 0xFFFFD23F, 0xFFFDD343, 0xFF211A03, 0x4C996700, 0x42954200, 0x38787700, 0xFF7C4B02, 82f, 0xFF3D8BFF, 0xFF1D5FD6),
+    // Ibolya: sötét gombfelirat (a fehér a világoslila gombon csak 3,3:1 volt, így 5,4:1)
+    VIOLET("violet", "IconViolet", 0xFF9B6BFF, 0xFFA06CFF, 0xFF160B2E, 0x4C795BBF, 0x422E5BA6, 0x389C4EA1, 0xFF683EAE, 296f, 0xFF39E97B, 0xFF14A04B);
 
     /** A következő színtéma (körbe). */
     fun next(): ThemeId = entries[(ordinal + 1) % entries.size]
@@ -77,27 +81,37 @@ enum class ThemeId(val key: String, val alias: String, val brand: Long, val prim
     companion object { fun of(key: String?): ThemeId = entries.firstOrNull { it.key == key } ?: DEFAULT }
 }
 
+// ───────── OKLCH szín ─────────
+/**
+ * Szín az OKLCH térből: [l] világosság (0..1), [c] telítettség, [h] árnyalat (fok). Az egyenletes világosság miatt ugyanaz az
+ * L minden árnyalatban egyformán világosnak hat – így a témák világos alapjai egyformán kímélik a szemet. A megjeleníthető
+ * tartományon kívüli összetevőket levágja.
+ */
+fun oklch(l: Float, c: Float, h: Float, alpha: Float = 1f): Color {
+    val hr = Math.toRadians(h.toDouble()); val a = c * Math.cos(hr); val b = c * Math.sin(hr)
+    val l1 = l + 0.3963377774 * a + 0.2158037573 * b
+    val m1 = l - 0.1055613458 * a - 0.0638541728 * b
+    val s1 = l - 0.0894841775 * a - 1.2914855480 * b
+    val lc = l1 * l1 * l1; val mc = m1 * m1 * m1; val sc = s1 * s1 * s1
+    /** Lineáris → sRGB (gamma), levágással. */
+    fun enc(x: Double): Float { val v = x.coerceIn(0.0, 1.0); return (if (v <= 0.0031308) 12.92 * v else 1.055 * Math.pow(v, 1 / 2.4) - 0.055).toFloat() }
+    return Color(enc(4.0767416621 * lc - 3.3077115913 * mc + 0.2309699292 * sc), enc(-1.2684380046 * lc + 2.6097574011 * mc - 0.3413193965 * sc),
+        enc(-0.0041960863 * lc - 0.7034186147 * mc + 1.7076147010 * sc), alpha)
+}
+
 // ───────── Paletta előállítása témából ─────────
-/** Sötét alap: az AudioPull (RepoPush) alaptónusai, a téma csak a színes részeket adja. Világos alap: LightPalette a téma színeivel. */
+/** Sötét alap: az AudioPull (RepoPush) alaptónusai, a téma csak a színes részeket adja. Világos alap: a téma árnyalatában (lightPalette). */
 fun paletteFor(t: ThemeId, dark: Boolean = true): Palette {
-    if (!dark) {
-        val p = Color(t.lPrimary)
-        return LightPalette.copy(primary = p, ring = p, live = p, signal = p, glow = p.copy(alpha = .38f), brand = p, route = Color(t.routeL),
-            glowA = Color(t.glowA).copy(alpha = .16f), glowB = Color(t.glowB).copy(alpha = .14f), glowC = Color(t.glowC).copy(alpha = .12f))
-    }
+    if (!dark) return lightPalette(t)
     val primary = Color(t.primary)
     return Palette(
         background = Color(0xFF0C1014),
         foreground = Color(0xFFE3E8EE),
-        surface = Color(0xFF1A2026),
         surfaceStrong = Color(0xFF232A30),
-        card = Color(0x8C1A2026),
         primary = primary,
         primaryForeground = Color(t.primaryFg),
-        secondary = Color(0xFF232A30),
         muted = Color(0xFF1D2227),
         mutedForeground = Color(0xFF9299A1),
-        accent = Color(t.accent),
         destructive = Color(0xFFF14D4C),
         border = Color(0xFF282F35),
         input = Color(0xFF282F35),
@@ -113,7 +127,6 @@ fun paletteFor(t: ThemeId, dark: Boolean = true): Palette {
         tint = Color(0xFFFFFFFF),
         shade = Color(0xFF000001),
         fieldBg = Color(0x8C1A2026),
-        mapFallback = Color(0xFF0C1014),
         veilColor = Color(0xFF0C1014),
         signal = primary,
         dark = true,
@@ -126,35 +139,44 @@ fun paletteFor(t: ThemeId, dark: Boolean = true): Palette {
 val DarkPalette = paletteFor(ThemeId.DEFAULT)
 
 // ───────── Világos paletta ─────────
-val LightPalette = Palette(
-    background = Color(0xFFD6CEC1),
-    foreground = Color(0xFF16202E),
-    surface = Color(0xFFE2DBCF),
-    surfaceStrong = Color(0xFFD9D0C1),
-    card = Color(0xFFE5DFD3),
-    primary = Color(0xFF0D8F84),
-    primaryForeground = Color(0xFFF5FCFA),
-    secondary = Color(0xFFCCC3B5),
-    muted = Color(0xFFCEC6B9),
-    mutedForeground = Color(0xFF434E5E),
-    accent = Color(0xFFDE9C31),
-    destructive = Color(0xFFD63D5C),
-    border = Color(0xFFB5AD9F),
-    input = Color(0xFFBCB3A5),
-    ring = Color(0xFF00978A),
-    live = Color(0xFF0D8F84),
-    warn = Color(0xFFC98206),
-    dialogBackdrop = Color(0x613D3022),
-    glassBg = Color(0xCCDFD8CC),
-    glassStrong = Color(0xF5E7E0D6),
-    glassInset = Color(0x0D362C1C),
-    glassEdge = Color(0x33433929),
-    glow = Color(0x6100978A),
-    tint = Color(0xFF322618),
-    shade = Color(0xFF503F2B),
-    fieldBg = Color(0xA6F2EEE6),
-    mapFallback = Color(0xFFE4DCCB),
-    veilColor = Color(0xFFCBC3B6),
-    signal = Color(0xFF00978A),
-    dark = false,
-)
+/**
+ * Világos alap a téma árnyalatában: tompított (a legvilágosabb felület is csak ~72%-os fényerejű, nem fehér), enyhén színezett
+ * semleges tónusok; sötét, de nem fekete szöveg (~9:1). Hiba- és figyelmeztető szín témától függetlenül, olvasható erősséggel.
+ */
+private fun lightPalette(t: ThemeId): Palette {
+    val h = t.nHue
+    /** Semleges tónus a téma árnyalatában. */
+    fun n(l: Float, c: Float, a: Float = 1f) = oklch(l, c, h, a)
+    val p = Color(t.lPrimary)
+    return Palette(
+        background = n(.855f, .022f),
+        foreground = n(.28f, .03f),
+        surfaceStrong = n(.835f, .022f),
+        primary = p,
+        primaryForeground = n(.965f, .008f),
+        muted = n(.825f, .02f),
+        mutedForeground = n(.45f, .03f),
+        destructive = oklch(.48f, .17f, 12f),
+        border = n(.74f, .022f),
+        input = n(.76f, .022f),
+        ring = p,
+        live = p,
+        warn = oklch(.50f, .11f, 65f),
+        dialogBackdrop = n(.30f, .035f, .38f),
+        glassBg = n(.88f, .016f, .80f),
+        glassStrong = n(.895f, .014f, .96f),
+        glassInset = n(.26f, .03f, .05f),
+        glassEdge = n(.33f, .035f, .20f),
+        glow = p.copy(alpha = .38f),
+        tint = n(.26f, .03f),
+        shade = n(.33f, .035f),
+        fieldBg = n(.915f, .012f, .65f),
+        veilColor = n(.80f, .022f),
+        signal = p,
+        dark = false,
+        brand = p,
+        glowA = oklch(.72f, .09f, h, .22f), glowB = oklch(.74f, .07f, (h + 40f) % 360f, .18f), glowC = oklch(.76f, .06f, (h + 330f) % 360f, .16f),
+        route = Color(t.routeL),
+        hue = h,
+    )
+}

@@ -9,6 +9,7 @@
 //   • Láthatóság – csak előtérben, bekapcsolt képernyővel „nézünk” (pontos mód, nézés-jelzés a társaknak); háttérbe
 //     kerüléskor a várakozó frissítés csendes telepítésének ütemezése
 //   • Életciklus – onCreate / onResume / onStop
+//   • Rendszersávok – átlátszók, az ikonszín az app témáját követi (applyBars)
 //   • Képernyő ébren tartása – csak feloldott telefonon; zárolt képernyő fölötti megjelenítés
 //   • Indítóikon – a színtémát követi (háttérbe kerüléskor)
 //   • Meghívók és linkek – meghívó, megosztott hely, térképlink, OSM-bejelentkezés visszatérése
@@ -108,12 +109,9 @@ class MainActivity : ComponentActivity() {
     // ───────── Életciklus ─────────
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // Átlátszó állapot- és navigációs sáv, rendszer-scrim nélkül (különben a 3 gombos navigációnál világosabb csík marad)
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
-        )
-        if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
+        // Átlátszó állapot- és navigációs sáv; az ikonok színe az app témáját követi (a nap / hold gombbal váltva is)
+        applyBars(graph.prefs.value.mapTheme == "dark")
+        lifecycleScope.launch { graph.prefs.collect { p -> (p.mapTheme == "dark").let { d -> if (d != barsDark) applyBars(d) } } }
         // Amíg az app előtérben van (feloldott telefonon), a képernyő nem alszik el magától – a bekapcsoló gombbal lehet lezárni.
         // Zárképernyő felett (pl. manővernél felkapcsolt képernyő) nem tartjuk ébren: a szokásos idő után kikapcsol.
         updateKeepOn()
@@ -142,6 +140,23 @@ class MainActivity : ComponentActivity() {
         if (!isChangingConfigurations) { started = false; syncVisible(); graph.onBackground() }
         ProcessLifecycleOwner.get().lifecycle.removeObserver(appVisible)
         super.onDestroy()
+    }
+
+    // ───────── Rendszersávok ─────────
+    /** A rendszersávok jelenlegi ikonszíne (sötét téma = világos ikonok). */
+    private var barsDark: Boolean? = null
+    /**
+     * Állapot- és navigációs sáv: átlátszó, rendszer-scrim nélkül (különben a 3 gombos navigációnál világosabb csík marad); az
+     * ikonok színe az app témáját követi, nem a telefonét – világos témán sötét ikonok, így sötét rendszertémánál is látszik az óra.
+     */
+    private fun applyBars(dark: Boolean) {
+        barsDark = dark
+        val t = android.graphics.Color.TRANSPARENT
+        enableEdgeToEdge(
+            statusBarStyle = if (dark) SystemBarStyle.dark(t) else SystemBarStyle.light(t, t),
+            navigationBarStyle = if (dark) SystemBarStyle.dark(t) else SystemBarStyle.light(t, t),
+        )
+        if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
     }
 
     // ───────── Képernyő ébren tartása (csak feloldott telefonon) ─────────
