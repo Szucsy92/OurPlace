@@ -54,6 +54,8 @@ data class Prefs(
     val devCameras: Boolean = false,
     /** Fejlesztői: útvonal-betanítás gombja a térképen (alapból ki; a betanított utakat kikapcsolva is használja a tervező). */
     val devTraining: Boolean = false,
+    /** Forgalmi infó navigációhoz (alapból be): saját TomTom-kulcs (üres: a buildbe tett kulcs), tartaléknak Útinform (NAP) cím, felhasználó, jelszó. */
+    val traffic: Boolean = true, val tomtomKey: String = "", val napUrl: String = "", val napUser: String = "", val napPass: String = "",
 )
 
 // ───────── Store ─────────
@@ -128,7 +130,9 @@ class Store(context: Context) {
                 hu.ourplace.app.domain.TruckSpec(t.optDouble("h", d.height), t.optDouble("w", d.width), t.optDouble("l", d.length), t.optDouble("t", d.weight), t.optDouble("a", d.axleLoad), t.optBoolean("hz")) }
                 ?: hu.ourplace.app.domain.TruckSpec(),
             speedWarn = o.optString("speedWarn", "voice").takeIf { it == "voice" || it == "beep" || it == "off" } ?: "voice",
-            devCameras = o.optBoolean("devCameras"), devTraining = o.optBoolean("devTraining"))
+            devCameras = o.optBoolean("devCameras"), devTraining = o.optBoolean("devTraining"),
+            traffic = o.optBoolean("traffic", true), tomtomKey = o.optString("tomtomKey"), napUrl = o.optString("napUrl"),
+            napUser = o.optString("napUser"), napPass = o.optString("napPass"))
     }.getOrDefault(Prefs())
     /** Beállítások mentése. */
     fun savePrefs(p: Prefs) = put("prefs", JSONObject().put("sharing", p.sharing).put("showTrails", p.showTrails)
@@ -136,6 +140,7 @@ class Store(context: Context) {
         .put("addressConsent", p.addressConsent).put("hint", p.hint).put("hintVer", p.hintVer).put("colorTheme", p.colorTheme)
         .put("navVoice", p.navVoice).put("vehicle", p.vehicle).put("vehDefault", true).put("avoidTolls", p.avoidTolls).put("voiceMode", p.voiceMode).put("resumeNav", p.resumeNav).put("overLock", p.overLock).put("wakeOnTurn", p.wakeOnTurn).put("deepSleep", p.deepSleep).put("speedWarn", p.speedWarn)
         .put("devCameras", p.devCameras).put("devTraining", p.devTraining)
+        .put("traffic", p.traffic).put("tomtomKey", p.tomtomKey).put("napUrl", p.napUrl).put("napUser", p.napUser).put("napPass", p.napPass)
         .put("truck", JSONObject().put("h", p.truck.height).put("w", p.truck.width).put("l", p.truck.length).put("t", p.truck.weight).put("a", p.truck.axleLoad).put("hz", p.truck.hazmat))
         .toString())
 

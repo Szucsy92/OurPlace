@@ -300,6 +300,7 @@ fun RoutePlannerSheet(people: List<PersonTarget>, compact: Boolean, onCompact: (
                         val best = plan.routes.minOfOrNull { it.timeS } ?: 0.0
                         plan.routes.forEachIndexed { i, r -> RouteCard(r, i, i == plan.selected, best, plan.routes.any { it.engine == "Betanított" }) { nav.selectRoute(i) } }
                         plan.note?.let { Txt(it, size = 11.5f, color = pal.warn, modifier = Modifier.padding(start = 4.dp), lineHeight = 15f) }
+                        TrafficInfo(plan.traffic, plan.trafficNote)
                         if (plan.routes.size == 1 && plan.stops.size == 1) Txt("Nincs más útvonal", size = 11f, color = pal.mutedForeground, modifier = Modifier.padding(start = 4.dp))
                         if (plan.stops.size > 1) Txt("Húzással átrendezheted", size = 11f, color = pal.mutedForeground, modifier = Modifier.padding(start = 4.dp), lineHeight = 15f)
                     }
@@ -696,6 +697,7 @@ fun NavSettingsPanel(onBack: () -> Unit) {
                 }
                 PPSwitch(prefs.wakeOnTurn, { on -> g.updatePrefs { it.copy(wakeOnTurn = on) } })
             }
+            TrafficSettings(prefs) { f -> g.updatePrefs(f) }
             Txt("Bemondási mód", size = 13f, weight = 600, modifier = Modifier.padding(start = 4.dp))
             VoiceModePicker(VoiceMode.of(prefs.voiceMode)) { m -> g.updatePrefs { it.copy(voiceMode = m.key) } }
             Txt("Alapértelmezett jármű", size = 13f, weight = 600, modifier = Modifier.padding(start = 4.dp))
@@ -760,6 +762,55 @@ fun FavoritesPanel(onBack: () -> Unit) {
                         IconBtn("x", "Törlés", { g.navigator.removeVisit(v) }, size = 32.dp, iconSize = 14.dp, tint = pal.mutedForeground)
                     }
                 }
+            }
+        }
+    }
+}
+
+// ───────── Forgalmi infó ─────────
+/** A kiválasztott útvonal forgalma a tervezőben: összegzés, és eseményenként egy sor (honnan, mi, késés). */
+@Composable
+private fun TrafficInfo(list: List<RouteIncident>?, note: String?) {
+    if (list == null && note == null) return
+    Column(Modifier.fillMaxWidth().padding(start = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        if (list != null) {
+            Txt(trafficLine(list), size = 12.5f, weight = 600, color = if (list.any { it.ev.kind.severe }) pal.warn else pal.mutedForeground)
+            list.take(5).forEach { ri -> Txt(incidentCue(ri, ri.from.coerceAtLeast(50.0)), size = 11.5f, color = pal.mutedForeground, maxLines = 1) }
+        }
+        note?.let { Txt(it, size = 11f, color = pal.mutedForeground, maxLines = 1) }
+    }
+}
+
+/** Beállítás: forgalmi infó be/ki, saját TomTom-kulcs, tartaléknak Útinform (NAP) letöltési cím, felhasználó, jelszó. */
+@Composable
+private fun TrafficSettings(prefs: hu.ourplace.app.data.Prefs, update: ((hu.ourplace.app.data.Prefs) -> hu.ourplace.app.data.Prefs) -> Unit) {
+    val built = hu.ourplace.app.BuildConfig.TOMTOM_KEY.isNotBlank()
+    var open by remember { mutableStateOf(false) }
+    var key by remember { mutableStateOf(prefs.tomtomKey) }
+    var url by remember { mutableStateOf(prefs.napUrl) }
+    var user by remember { mutableStateOf(prefs.napUser) }
+    var pass by remember { mutableStateOf(prefs.napPass) }
+    Column(Modifier.fillMaxWidth().glassInset(16.dp).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).press { open = !open }) {
+                Txt("Forgalmi infó", size = 14f, weight = 600)
+                Txt(when { prefs.tomtomKey.isNotBlank() -> "TomTom (saját kulcs)"; built -> "TomTom"; prefs.napUrl.isNotBlank() -> "Útinform"; else -> "Nincs kulcs" } +
+                    if (prefs.napUrl.isNotBlank() && (built || prefs.tomtomKey.isNotBlank())) " · tartalék: Útinform" else "",
+                    size = 12f, color = pal.mutedForeground, lineHeight = 16f)
+            }
+            PPSwitch(prefs.traffic, { on -> update { it.copy(traffic = on) } })
+        }
+        Expansion(open) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                PillInput(key, { key = it.trim() }, if (built) "Saját TomTom-kulcs (nem kötelező)" else "TomTom-kulcs", max = 64, height = 40.dp,
+                    onDone = { update { it.copy(tomtomKey = key) } })
+                PillInput(url, { url = it.trim() }, "Útinform (NAP) letöltési cím", max = 300, height = 40.dp, onDone = { update { it.copy(napUrl = url) } })
+                PillInput(user, { user = it }, "NAP felhasználó", max = 80, height = 40.dp, onDone = { update { it.copy(napUser = user) } })
+                PillInput(pass, { pass = it }, "NAP jelszó", max = 80, height = 40.dp,
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Password),
+                    onDone = { update { it.copy(napPass = pass) } })
+                TextBtn("Mentés", { update { it.copy(tomtomKey = key, napUrl = url, napUser = user, napPass = pass) }; open = false },
+                    Modifier.fillMaxWidth(), variant = Variant.Outline, small = true)
             }
         }
     }

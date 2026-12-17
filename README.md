@@ -180,6 +180,13 @@ Navigáció közben fent felugró sáv mutatja a következő manővert (ikon, t�
 
 Szolgáltatók: útvonal – Valhalla (FOSSGIS, `valhalla1.openstreetmap.de`; ha nem érhető el, kétszeri próba után tartalékként a FOSSGIS OSRM-szervere, `routing.openstreetmap.de` – ott teherautó-korlátozás nincs, ezt a tervező jelzi), keresés – Photon (komoot). Kulcs és fiók nélkül; tervezéskor a megállók és a helyzeted ezekhez kerül. A térkép forrásai a Beállítások → Térkép forrás alatt vannak.
 
+## Forgalmi infó (navigáció)
+Autós és teherautós tervezésnél és navigációnál az útvonalon lévő forgalmi események (baleset, torlódás, lezárás, útépítés, lerobbant jármű, időjárás) figyelése, alapból bekapcsolva (Beállítások → Navigáció → Forgalmi infó).
+- **Források**: elsőként a **TomTom** Traffic Incidents API (élő adatok; napi 2 500 ingyenes kérés kulcsonként). A kulcs a `TOMTOM_KEY` GitHub-titokból kerül a buildbe (nem a kódba); a beállításokban saját kulcs is megadható. Ha nincs kulcs, vagy a keret elfogyott / a kulcs hibás (HTTP 401/403/429, utána 1 óráig szünetel), a tartalék az **Útinform** (Magyar Közút, Nemzeti Adathozzáférési Pont, DATEX II): ehhez a NAP-portálon regisztrálva kapott letöltési cím (és ha kell, felhasználó/jelszó) adható meg. Az Útinform csak az országos közúthálózatot fedi.
+- **Indulás előtt**: a tervező a kiválasztott változatra lekérdezi az eseményeket (az első 400 km-en, 50 km-es téglalapokban: egy út 1–8 kérés), kiírja („Forgalom: 2 esemény · +15 perc”, eseményenként egy sor), és felolvassa az összefoglalót („Az útvonalon 2 forgalmi esemény van. 12 kilométer múlva torlódás az M5-ös autópályán, 3 kilométer hosszan, körülbelül 9 perc késés…”), így a változatok között aszerint lehet választani.
+- **Navigáció közben**: az előttünk lévő 60 km-t 5 percenként frissíti (hiba után 2 perc múlva újra), és időben szól: az új eseményről azonnal, majd minden eseménynél távolról (kb. 3 perc menetidőnyire, 2–8 km) és közelről (kb. 45 mp-nyire, 400 m – 1,5 km); ha figyelmeztetés nélkül érünk oda, benne is („Torlódás, még 2,5 kilométer.”). Csak a mi menetirányunk eseményei számítanak (a szemközti pálya vonalas eseménye kiesik).
+- **Adatvédelem**: a TomTom csak az útvonal téglalapjait kapja (azonosító nélkül); az Útinform-lista az egész országé (5 percig gyorsítótárazva).
+
 ## APK-méret
 
 Csak `arm64-v8a` natív könyvtárak kerülnek az APK-ba (minden mai telefon ilyen; 32 bites és x86 eszközre nem telepíthető), tömörítve (`useLegacyPackaging`). A Nostr-aláírás (BIP-340) saját secp256k1-kóddal megy, a BouncyCastle kikerült. A legnagyobb tétel a WebRTC és a MapLibre natív könyvtára.

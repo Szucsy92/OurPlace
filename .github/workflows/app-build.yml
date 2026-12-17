@@ -19,7 +19,7 @@ permissions:
 
 # Az app verziószáma (Android versionName, kiadás címe, APK fájlnév). Új verzióhoz csak ezt kell átírni.
 env:
-  APP_VERSION: "4.4.5"
+  APP_VERSION: "4.4.6"
 
 jobs:
   stamp:
@@ -53,6 +53,7 @@ jobs:
       TURN_URLS: ${{ secrets.TURN_URLS }}
       TURN_USERNAME: ${{ secrets.TURN_USERNAME }}
       TURN_CREDENTIAL: ${{ secrets.TURN_CREDENTIAL }}
+      TOMTOM_KEY: ${{ secrets.TOMTOM_KEY }}
       KS_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
       KS_ALIAS: ourplace
     steps:

@@ -12,6 +12,7 @@
 //   • Voice – hangos bemondás (a telefon felolvasója, magyarul)
 //   • Navigator: kedvenc helyek, parkoló, előzmények, bejövő linkek
 //   • Navigator: tervező (megállók, tervezés, változat választása)
+//   • Navigator: forgalmi infó (a tervezőben felolvasott összefoglaló, navigáció közben TrafficAlert)
 //   • Navigator: navigáció (indítás, leállítás, haladás, bemondások, megérkezés, újratervezés, társak)
 // ══════════════════════════════════════════════════════════════════════════════
 
@@ -40,6 +41,8 @@ data class PlanState(
     val busy: Boolean = false, val error: String? = null, val from: LatLng? = null,
     /** Megjegyzés a tervezésről (pl. tartalék tervezővel készült, teherautó-korlátozások nélkül). */
     val note: String? = null,
+    /** A kiválasztott útvonal forgalmi eseményei (null: még nincs adat / ki van kapcsolva); [trafficNote]: forrás, hiba. */
+    val traffic: List<RouteIncident>? = null, val trafficNote: String? = null,
 )
 
 /** Aktív navigáció. `legStops`: a még hátralévő megállók (az első a következő). */
@@ -209,6 +212,12 @@ class Navigator(
             cues.tryEmit(NavCue("camera", "Sebességmérés"))
             if (prefs.value.navVoice) { playPlop(scope); scope.launch { delay(400); say("Sebességmérés.") } }
         })
+
+    private val traffic = TrafficAlert(scope, { trafficConfig() }) { speech, cue ->
+        engine.logNote("Forgalom: $cue")
+        cues.tryEmit(NavCue("circle-alert", cue))
+        say(speech)
+    }
 
     private val rails = RailAlert(scope) {
         engine.logNote("Vasúti átjáró: közeli jelzés (≤ 200 m)")
@@ -435,9 +444,62 @@ class Navigator(
         replan()
     }
     /** A terv törlése. */
-    fun clearPlan() { planJob?.cancel(); _plan.value = PlanState() }
+    fun clearPlan() { planJob?.cancel(); trafficJob?.cancel(); _plan.value = PlanState() }
     /** Útvonal-változat kiválasztása. */
-    fun selectRoute(i: Int) { if (i in _plan.value.routes.indices) _plan.update { it.copy(selected = i) } }
+    fun selectRoute(i: Int) {
+        if (i !in _plan.value.routes.indices || i == _plan.value.selected) return
+        _plan.update { it.copy(selected = i, traffic = null, trafficNote = null) }
+        planTraffic()
+    }
+
+    // ───────── Forgalmi infó a tervezőben ─────────
+    /** Az útvonalak forgalmi eseményei (azonosság szerint; egy tervezésen belül nem kérdezünk kétszer ugyanarra). */
+    private val trafficCache = java.util.IdentityHashMap<NavRoute, List<RouteIncident>>()
+    /** Melyik útvonal összefoglalója hangzott el utoljára (ugyanazt nem mondjuk el kétszer egymás után). */
+    private var trafficSaidFor: NavRoute? = null
+    private var trafficJob: Job? = null
+
+    /** A forgalmi források (null: ki van kapcsolva, vagy nincs se TomTom-kulcs, se Útinform-cím). */
+    private fun trafficConfig(): hu.ourplace.app.data.TrafficConfig? {
+        val p = prefs.value
+        if (!p.traffic) return null
+        val key = p.tomtomKey.trim().ifBlank { hu.ourplace.app.BuildConfig.TOMTOM_KEY }
+        if (key.isBlank() && p.napUrl.isBlank()) return null
+        return hu.ourplace.app.data.TrafficConfig(key, p.napUrl.trim(), p.napUser.trim(), p.napPass)
+    }
+
+    /**
+     * A kiválasztott útvonal forgalmi eseményei (autóval, teherautóval), és indulás előtt felolvasott összefoglaló
+     * („Az útvonalon 2 forgalmi esemény van…”), hogy aszerint választhassunk változatot. Az első 400 km-t nézzük.
+     */
+    private fun planTraffic() {
+        trafficJob?.cancel()
+        val p = _plan.value; val r = p.routes.getOrNull(p.selected) ?: return
+        val veh = options().vehicle
+        if (veh != Vehicle.CAR && veh != Vehicle.TRUCK) return
+        val cfg = trafficConfig() ?: return
+        trafficCache[r]?.let { known -> _plan.update { if (it.routes.getOrNull(it.selected) === r) it.copy(traffic = known) else it }; sayTraffic(r, known); return }
+        trafficJob = scope.launch {
+            try {
+                val res = hu.ourplace.app.data.fetchTraffic(cfg, hu.ourplace.app.data.routeBoxes(r, 0.0, 400_000.0))
+                val list = withContext(Dispatchers.Default) { incidentsOnRoute(r, res.events) }
+                trafficCache[r] = list
+                val note = listOfNotNull(res.source.takeIf { it.isNotBlank() }, res.note).joinToString(" · ").ifBlank { null }
+                _plan.update { if (it.routes.getOrNull(it.selected) === r) it.copy(traffic = list, trafficNote = note) else it }
+                sayTraffic(r, list)
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                _plan.update { if (it.routes.getOrNull(it.selected) === r) it.copy(trafficNote = "Forgalmi infó nem elérhető" + (e.message?.let { m -> ": $m" } ?: "")) else it }
+            }
+        }
+    }
+
+    /** Az összefoglaló felolvasása (csak a tervezőben, navigáció nélkül; ugyanarra az útvonalra egyszer). */
+    private fun sayTraffic(r: NavRoute, list: List<RouteIncident>) {
+        if (_active.value != null || trafficSaidFor === r) return
+        trafficSaidFor = r
+        if (prefs.value.navVoice) voice.speak(trafficSummary(list), flush = true)
+    }
 
     private var planJob: Job? = null
     /** Újratervezés (a beállítások vagy a megállók változtak). Kiindulás: a saját pillanatnyi helyzet. */
@@ -451,7 +513,7 @@ class Navigator(
         planJob = scope.launch {
             delay(250)                                    // gyors egymás utáni változásoknál csak egyszer kérdezünk
             runCatching { applyTrained(fetchRoutes(listOf(me) + st.map { it.at }, options(), alternates = 2), me, st) }
-                .onSuccess { r -> _plan.update { it.copy(routes = r, selected = 0, busy = false, from = me, note = hu.ourplace.app.data.fallbackNote) } }
+                .onSuccess { r -> trafficCache.clear(); _plan.update { it.copy(routes = r, selected = 0, busy = false, from = me, note = hu.ourplace.app.data.fallbackNote, traffic = null, trafficNote = null) }; planTraffic() }
                 .onFailure { e -> if (e !is CancellationException) _plan.update { it.copy(routes = emptyList(), busy = false, error = e.message ?: "Hiba az útvonaltervezésnél.") } }
         }
     }
@@ -475,6 +537,8 @@ class Navigator(
         paceActual = 0.0; paceSim = 0.0; lastRaw = null; lastRawRoute = null
         resetOffer()
         cameras.reset(); rails.reset()
+        traffic.reset(); trafficCache[r]?.let { traffic.seed(r, it) }
+        trafficJob?.cancel()
         resetLimit()
         engine.setNavigating(true)
         if (prefs.value.navVoice) voice.warm()
@@ -494,6 +558,7 @@ class Navigator(
         finishTraining(); resetOffer()
         if (_active.value == null) { if (resuming) engine.setNavigating(false); return }
         _active.value = null; notifText.value = null; navNotif.value = null
+        traffic.reset()
         resetLimit()
         engine.setNavigating(false)
         voice.stop()
@@ -532,7 +597,7 @@ class Navigator(
             if (snap.off > 150) return
         } else offSince = 0
         val pr = calibrate(r, progressOn(r, snap), now)
-        if (snap.off <= limit && (a.vehicle == Vehicle.CAR || a.vehicle == Vehicle.TRUCK)) { cameras.update(r, snap.along); rails.update(r, snap.along) }
+        if (snap.off <= limit && (a.vehicle == Vehicle.CAR || a.vehicle == Vehicle.TRUCK)) { cameras.update(r, snap.along); rails.update(r, snap.along); traffic.update(r, snap.along, speed ?: 0.0) }
         if (snap.off <= limit) maybeOfferMotorway(a, p, now)
         // ── Megérkezés megállóhoz / úticélhoz ──
         // A még hátralévő megállók az útvonal utolsó szakaszai: az aktuális szakasz indexe ebből adódik
