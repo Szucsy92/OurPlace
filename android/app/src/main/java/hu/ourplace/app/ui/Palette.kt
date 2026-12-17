@@ -3,10 +3,12 @@
 //
 // Az AudioPull / RepoPush „sötét terminál” designja: mélyszürke háttér, áttetsző matt üvegkártyák, három színes
 // háttérfény. Öt színtéma (alap zöld, korall, égkék, nap, ibolya) – a fejlécben a márkanévre duplán koppintva lépnek
-// sorra; a téma az elsődleges színt, a márkaszínt és a háttérfények árnyalatát cseréli. A térkép nap / hold gombja a
-// világos alapra vált: ez sem kiégető fehér, hanem tompított, a téma árnyalatában színezett alap (zöldnél zsálya, korallnál
-// barack-homok, égkéknél párás kék, napnál meleg krém, ibolyánál levendula) – a térkép is ebben a tónusban jelenik meg.
-// Kontraszt: szöveg ~9:1 (nem vakító fekete-fehér), halvány szöveg és kiemelő szín ≥ 4,5:1, gombfelirat ≥ 6:1.
+// sorra; a téma az elsődleges színt, a márkaszínt, a háttérfényeket és a sötét / világos alap árnyalatát cseréli – a
+// felület és a térkép alaptónusai is a téma árnyalatában jelennek meg (víz és park természetes színben).
+// Sötét alap: a mélyszürke alap a téma árnyalatában (zöldnél erdőzöld, korallnál barnás-bordó, égkéknél éjkék, napnál meleg
+// barna, ibolyánál lilás) – szöveg ~15:1, halvány szöveg ≥ 6:1. A térkép nap / hold gombja a világos alapra vált: ez sem
+// kiégető fehér, hanem tompított, színezett alap (zöldnél zsálya, korallnál barack-homok, égkéknél párás kék, napnál meleg
+// krém, ibolyánál levendula) – szöveg ~9:1, halvány szöveg és kiemelő szín ≥ 4,5:1, gombfelirat ≥ 6:1.
 // Az indítóikon színe a témát követi (MainActivity).
 //
 // Részei:
@@ -55,14 +57,14 @@ data class Palette(
     val glowC: Color = Color.Transparent,
     /** A navigációs útvonal színe: a téma színével erősen kontrasztos (kiegészítő) szín, hogy a térképen kiugorjon. */
     val route: Color = Color(0xFFFF4FD8),
-    /** A világos alap árnyalata (OKLCH fok) – a világos térkép is ebben a tónusban színeződik. */
+    /** Az alap árnyalata (OKLCH fok) – a térkép is ebben a tónusban színeződik (sötétben és világosban is). */
     val hue: Float = 0f,
 )
 
 /**
  * A színtémák. A sorrend a váltás sorrendje; az `alias` az indítóikon activity-aliasa (AndroidManifest).
  * lPrimary: a kiemelő szín világos alapon (a háttéren ≥ 4,6:1, az ablakon ≥ 5:1 kontrasztú, így szövegként is olvasható);
- * nHue: a világos alap árnyalata (OKLCH fok).
+ * nHue: a sötét és a világos alap árnyalata (OKLCH fok).
  */
 enum class ThemeId(val key: String, val alias: String, val brand: Long, val primary: Long, val primaryFg: Long,
                    val glowA: Long, val glowB: Long, val glowC: Long, val lPrimary: Long, val nHue: Float,
@@ -100,39 +102,46 @@ fun oklch(l: Float, c: Float, h: Float, alpha: Float = 1f): Color {
 }
 
 // ───────── Paletta előállítása témából ─────────
-/** Sötét alap: az AudioPull (RepoPush) alaptónusai, a téma csak a színes részeket adja. Világos alap: a téma árnyalatában (lightPalette). */
+/**
+ * Sötét alap: az AudioPull (RepoPush) mélyszürke alapjának világossága és kontrasztja, a téma árnyalatában (enyhén színezve);
+ * a téma a színes részeket is adja. Világos alap: lightPalette.
+ */
 fun paletteFor(t: ThemeId, dark: Boolean = true): Palette {
     if (!dark) return lightPalette(t)
+    val h = t.nHue
+    /** Semleges sötét tónus a téma árnyalatában. */
+    fun n(l: Float, c: Float, a: Float = 1f) = oklch(l, c, h, a)
     val primary = Color(t.primary)
     return Palette(
-        background = Color(0xFF0C1014),
-        foreground = Color(0xFFE3E8EE),
-        surfaceStrong = Color(0xFF232A30),
+        background = n(.171f, .014f),
+        foreground = n(.929f, .008f),
+        surfaceStrong = n(.281f, .018f),
         primary = primary,
         primaryForeground = Color(t.primaryFg),
-        muted = Color(0xFF1D2227),
-        mutedForeground = Color(0xFF9299A1),
+        muted = n(.249f, .015f),
+        mutedForeground = n(.68f, .016f),
         destructive = Color(0xFFF14D4C),
-        border = Color(0xFF282F35),
-        input = Color(0xFF282F35),
+        border = n(.301f, .018f),
+        input = n(.301f, .018f),
         ring = primary,
         live = Color(0xFF75E07C),
         warn = Color(0xFFFBBF24),
-        dialogBackdrop = Color(0x99050709),
-        glassBg = Color(0x8C1A2026),
-        glassStrong = Color(0xF013191F),          // az ablakok: szinte átlátszatlan, a mögöttük lévő réteget az ablak elmossa
+        dialogBackdrop = n(.127f, .009f, .60f),
+        glassBg = n(.24f, .018f, .55f),
+        glassStrong = n(.21f, .018f, .94f),          // az ablakok: szinte átlátszatlan, a mögöttük lévő réteget az ablak elmossa
         glassInset = Color(0x0DFFFFFF),
         glassEdge = Color(0x14FFFFFF),
         glow = primary.copy(alpha = .45f),
         tint = Color(0xFFFFFFFF),
         shade = Color(0xFF000001),
-        fieldBg = Color(0x8C1A2026),
-        veilColor = Color(0xFF0C1014),
+        fieldBg = n(.24f, .018f, .55f),
+        veilColor = n(.171f, .014f),
         signal = primary,
         dark = true,
         brand = Color(t.brand),
         glowA = Color(t.glowA), glowB = Color(t.glowB), glowC = Color(t.glowC),
         route = Color(t.routeD),
+        hue = h,
     )
 }
 
