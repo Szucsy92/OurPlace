@@ -951,7 +951,7 @@ fun CapsuleAvatar(name: String, avatar: String?, color: Color, size: androidx.co
  * az 54 dp-s kapszula-avatarhoz (kisebb avataron arányosan kisebb betű és körvonal).
  */
 @Composable
-private fun ShieldLetter(text: String, color: Color, k: Float) {
+fun ShieldLetter(text: String, color: Color, k: Float) {
     val f = LocalFonts.current
     val base = androidx.compose.ui.text.TextStyle(fontSize = (22f * k).sp, fontWeight = androidx.compose.ui.text.font.FontWeight(700), fontFamily = f.body)
     val halo = with(LocalDensity.current) { (6f * k).dp.toPx() }

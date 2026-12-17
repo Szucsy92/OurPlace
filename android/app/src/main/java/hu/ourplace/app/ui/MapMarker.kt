@@ -268,7 +268,7 @@ internal fun MapMarker(p: MapPerson, s: MState, onLongPress: () -> Unit = {}, on
             .padding(if (bmp != null) 0.dp else 6.dp),   // a profilkép a keretig ér (nincs kitöltő gyűrű; a keret rárajzolódik)
             contentAlignment = Alignment.Center) {
             if (bmp != null) androidx.compose.foundation.Image(bmp.asImageBitmap(), null, Modifier.fillMaxSize().clip(CircleShape), contentScale = ContentScale.Crop)
-            else Txt((p.name.ifBlank { "?" }).take(1).uppercase(), size = 18.4f, weight = 600)
+            else ShieldLetter((p.name.ifBlank { "?" }).take(1).uppercase(), color, 48f / 54f)   // kiemelt betű, mint a kapszulán
         }
     }
 }
