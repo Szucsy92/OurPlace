@@ -176,6 +176,8 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
     val cam = remember { SharedCamera() }
     var window by remember { mutableStateOf<IntArray?>(null) }
     var transportDemo by remember { mutableStateOf(false) }
+    /** Súgó: a jelölős lépésnél a saját jelölőn bemutatott hosszú nyomás (színválasztó). */
+    var ringDemo by remember { mutableStateOf(false) }
     val toasts = remember { mutableStateListOf<ToastMsg>() }
     var pickTarget by remember { mutableStateOf<Pair<String, String?>?>(null) }
     val centerRef = remember { mutableStateOf<(() -> org.maplibre.android.geometry.LatLng?)?>(null) }
@@ -432,7 +434,7 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
                 }) {
                 LiveMap(mapPeople, follow, prefs.showTrails, prefs.trailIds, prefs.orientation, prefs.mapTheme == "dark", cam, { compassRot = it }, addressAllowed,
                     { g.updatePrefs { it.copy(addressConsent = "yes") } }, recsShown, recActions, selectReq, fitReq, Modifier.fillMaxSize(), centerRef,
-                    focus = focusReq, onUserTouch = { openJump = 0; mapTouchAt = System.currentTimeMillis() }, snapshotRef = snapRef,
+                    focus = focusReq, onUserTouch = { openJump = 0; mapTouchAt = System.currentTimeMillis() }, snapshotRef = snapRef, ringDemo = ringDemo,
                     nav = NavMap(plan.routes.takeIf { navActive == null && (plannerOpen || pickNav) } ?: emptyList(), plan.selected, navActive?.route,
                         navActive?.progress?.snap?.seg?.let { it / 5 * 5 } ?: 0, navActive?.legStops ?: if (plannerOpen || pickNav) plan.stops else emptyList(),
                         remote.mapNotNull { p -> p.nav?.takeIf { p.online && p.sharing }?.let { p.color to it } }, navFitN, if (!plannerOpen) 0f else if (plannerCompact) .18f else .5f,
@@ -604,7 +606,7 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
 
         // ── Súgóbuborékok ── (bővült tartalomnál egyszer újra elindul)
         LaunchedEffect(prefs.hintVer) { if (prefs.hintVer < HINTS_VERSION) g.updatePrefs { it.copy(hint = 0, hintVer = HINTS_VERSION) } }
-        if (profile != null && dialog == null && prefs.hint < HINTS.size) HintBubbles(prefs.hint, { g.updatePrefs { it.copy(hint = prefs.hint + 1) } }, { g.updatePrefs { it.copy(hint = HINTS.size) } }, { transportDemo = it })
+        if (profile != null && dialog == null && prefs.hint < HINTS.size) HintBubbles(prefs.hint, { g.updatePrefs { it.copy(hint = prefs.hint + 1) } }, { g.updatePrefs { it.copy(hint = HINTS.size) } }, { transportDemo = it }, { ringDemo = it })
 
         // ── Útvonaltervező: a billentyűzettel együtt felemelkedő lap ──
         AnimatedVisibility(plannerOpen && !pickNav && navActive == null, Modifier.fillMaxSize(),
@@ -983,13 +985,21 @@ val HINTS = listOf(
     Hint("Az app magától frissül, amikor nem használod. A súgót a Beállítások → Súgó gombbal bármikor újraindíthatod.", "info"),
 )
 
-/** Bemutató buborékok az első indításnál (lépésenként). */
+/**
+ * Bemutató buborékok az első indításnál (lépésenként). A közlekedés-választónál és a jelölőnél mini-bemutató fut:
+ * [onDemo] a közlekedés-választót nyitja-csukja, [onRingDemo] a saját jelölőn a hosszú nyomást (színválasztó) mutatja.
+ */
 @Composable
-fun BoxScope.HintBubbles(step: Int, onNext: () -> Unit, onSkip: () -> Unit, onDemo: (Boolean) -> Unit) {
-    val hint = HINTS.getOrNull(step) ?: return
+fun BoxScope.HintBubbles(step: Int, onNext: () -> Unit, onSkip: () -> Unit, onDemo: (Boolean) -> Unit, onRingDemo: (Boolean) -> Unit) = BoxWithConstraints(Modifier.matchParentSize()) {
+    val hint = HINTS.getOrNull(step) ?: return@BoxWithConstraints
+    val fullH = maxHeight
     LaunchedEffect(hint.place == "transport") {
         if (hint.place != "transport") return@LaunchedEffect
         try { while (true) { delay(750); onDemo(true); delay(1000); onDemo(false) } } finally { onDemo(false) }
+    }
+    LaunchedEffect(hint.place == "marker") {
+        if (hint.place != "marker") return@LaunchedEffect
+        try { while (true) { delay(700); onRingDemo(true); delay(2300); onRingDemo(false); delay(900) } } finally { onRingDemo(false) }
     }
     val land = isLandscapeLayout()
     val cfg = LocalConfiguration.current
@@ -1003,11 +1013,17 @@ fun BoxScope.HintBubbles(step: Int, onNext: () -> Unit, onSkip: () -> Unit, onDe
     val align: Alignment; val pad: PaddingValues
     var arrowAlign = Alignment.TopStart; var arrowX = 0.dp; var arrowY = 0.dp; var arrowDeg = 45f; var arrow = place != "info"
     when {
-        // a márkanév balra fent; a beállítások gomb jobbra fent (44 dp, a széltől 9 dp)
+        // a márkanév balra fent; a beállítások gomb jobbra fent (44 dp, a széltől 9 dp); a térképgomboknál a nyíl a két gomb közé mutat
         !land && place == "brand" -> { align = Alignment.TopStart; pad = PaddingValues(start = 16.dp, top = insT + 56.dp); arrowAlign = Alignment.TopStart; arrowX = 40.dp; arrowY = (-6.4).dp; arrowDeg = 45f }
         !land && place == "settings" -> { align = Alignment.TopEnd; pad = PaddingValues(end = 12.dp, top = insT + 56.dp); arrowAlign = Alignment.TopEnd; arrowX = (-13.4).dp; arrowY = (-6.4).dp; arrowDeg = 45f }
         // a térkép jobb felső gombjai (iránytű, alatta nap / hold): a buborék balra tőlük, a nyíl jobbra a nap / hold gombra mutat
-        !land && place == "mapbtns" -> { align = Alignment.TopEnd; pad = PaddingValues(end = 77.dp, top = insT + 120.dp); arrowAlign = Alignment.TopEnd; arrowX = 6.4.dp; arrowY = 18.4.dp; arrowDeg = 135f }
+        !land && place == "mapbtns" -> { align = Alignment.TopEnd; pad = PaddingValues(end = 77.dp, top = insT + 94.dp); arrowAlign = Alignment.TopEnd; arrowX = 6.4.dp; arrowY = 18.4.dp; arrowDeg = 135f }
+        // a saját jelölő a térkép közepén: a buborék fölötte, a kinyíló színválasztó (74 dp sugarú kör) fölött marad, a nyíl lefelé mutat
+        !land && place == "marker" -> {
+            val mapTop = insT + 58.dp; val mapBottom = fullH - 92.dp - maxOf(15.2.dp, insB + 8.dp)
+            val centerY = (mapTop + mapBottom) / 2
+            align = Alignment.BottomCenter; pad = PaddingValues(bottom = (fullH - centerY + 105.dp).coerceAtLeast(0.dp)); arrowAlign = Alignment.BottomCenter; arrowY = 6.4.dp; arrowDeg = 225f
+        }
         // az útvonaltervező buborék a térkép jobb alsó sarkában (a közlekedés-választó tükörképe)
         !land && place == "search" -> { align = Alignment.BottomEnd; pad = PaddingValues(end = 16.dp, bottom = 168.dp); arrowAlign = Alignment.BottomEnd; arrowX = (-25.6).dp; arrowY = 6.4.dp; arrowDeg = 225f }
         // a kapszula a fejléc jobb oldalán, a beállítások gomb előtt: a nyíl a közepére mutat
@@ -1020,7 +1036,9 @@ fun BoxScope.HintBubbles(step: Int, onNext: () -> Unit, onSkip: () -> Unit, onDe
         place == "brand" -> { align = Alignment.TopEnd; pad = PaddingValues(top = mT, end = mR + 176.dp + 14.4.dp); arrowAlign = Alignment.TopEnd; arrowX = 6.4.dp; arrowY = 16.dp; arrowDeg = 135f }
         place == "share" -> { align = Alignment.TopEnd; pad = PaddingValues(top = mT + 48.dp, end = mR + 176.dp + 14.4.dp); arrowAlign = Alignment.TopEnd; arrowX = 6.4.dp; arrowY = 16.dp; arrowDeg = 135f }
         place == "settings" -> { align = Alignment.TopEnd; pad = PaddingValues(top = mT + 100.dp, end = mR + 176.dp + 14.4.dp); arrowAlign = Alignment.TopEnd; arrowX = 6.4.dp; arrowY = 16.dp; arrowDeg = 135f }
-        place == "mapbtns" -> { align = Alignment.TopEnd; pad = PaddingValues(top = mT + 70.dp, end = mR + 256.dp); arrowAlign = Alignment.TopEnd; arrowX = 6.4.dp; arrowY = 18.4.dp; arrowDeg = 135f }
+        place == "mapbtns" -> { align = Alignment.TopEnd; pad = PaddingValues(top = mT + 44.dp, end = mR + 256.dp); arrowAlign = Alignment.TopEnd; arrowX = 6.4.dp; arrowY = 18.4.dp; arrowDeg = 135f }
+        // fekvő módban a jelölő fölött nincs hely: a térkép bal felső sarkában, nyíl nélkül (a bemutató a közepén látszik)
+        place == "marker" -> { align = Alignment.TopStart; pad = PaddingValues(start = mL + 12.dp, top = mT + 8.dp); arrow = false }
         place == "search" -> { align = Alignment.BottomEnd; pad = PaddingValues(end = mR + 197.dp, bottom = mB + 73.6.dp); arrowAlign = Alignment.BottomEnd; arrowX = (-30.4).dp; arrowY = 6.4.dp; arrowDeg = 225f }
         place == "transport" -> { align = Alignment.BottomStart; pad = PaddingValues(start = mL + 12.dp, bottom = mB + 73.6.dp); arrowAlign = Alignment.BottomStart; arrowX = 25.6.dp; arrowY = 6.4.dp; arrowDeg = 225f }
         place == "rail" -> { align = Alignment.BottomEnd; pad = PaddingValues(end = mR + 176.dp + 14.4.dp, bottom = mB + 16.dp); arrowAlign = Alignment.BottomEnd; arrowX = 6.4.dp; arrowY = (-38.4).dp; arrowDeg = 135f }

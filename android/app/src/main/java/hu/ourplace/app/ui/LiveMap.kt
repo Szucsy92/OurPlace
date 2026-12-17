@@ -19,7 +19,11 @@ import android.content.Context
 import android.graphics.*
 import android.os.Build
 import android.view.MotionEvent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -440,6 +444,8 @@ fun LiveMap(
     nav: NavMap = NavMap(), onPickRoute: (Int) -> Unit = {},
     /** „Találj meg!” kártya koppintása: navigáció indítása a személyhez (jármű választás → indítás a tervezőben). */
     onNavigateTo: (MapPerson) -> Unit = {},
+    /** Súgó-bemutató: igaz → a saját jelölőn „hosszú nyomás” (ujjnyomás-kör), majd kinyílik a színválasztó; hamis → visszacsukódik. */
+    ringDemo: Boolean = false,
 ) {
     val ctx = LocalContext.current; val palette = pal; val fonts = LocalFonts.current
     val view = rememberMapView()
@@ -450,6 +456,16 @@ fun LiveMap(
     var ringFor by remember { mutableStateOf<String?>(null) }
     var ringOpen by remember { mutableStateOf(false) }
     val hapticRing = androidx.compose.ui.platform.LocalHapticFeedback.current
+    // Súgó-bemutató (hosszú nyomás a saját jelölőn): előbb egy növekvő ujjnyomás-kör, aztán kinyílik a színválasztó
+    val pressAnim = remember { androidx.compose.animation.core.Animatable(0f) }
+    LaunchedEffect(ringDemo) {
+        val me = people.firstOrNull { it.isSelf }?.id ?: return@LaunchedEffect
+        if (ringDemo) {
+            pressAnim.snapTo(0f); pressAnim.animateTo(1f, androidx.compose.animation.core.tween(520))
+            selected = null; ringFor = me; ringOpen = true
+            pressAnim.animateTo(0f, androidx.compose.animation.core.tween(260))
+        } else if (ringFor == me) ringOpen = false
+    }
     val appGraph = remember { (ctx.applicationContext as OurPlaceApp).graph }
     var bubblePos by remember { mutableStateOf<IntOffset?>(null) }
     var bubbleBelow by remember { mutableStateOf(false) }
@@ -957,6 +973,14 @@ fun LiveMap(
                 hapticRing.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
                 selected = null; selRec = null; ringFor = p.id; ringOpen = true
             }) { if (ringFor == null) { selRec = null; selected = if (selected == p.id) null else p.id } } }
+        }
+        // Súgó-bemutató: ujjnyomás-kör a saját jelölőn (a hosszú nyomás „látszik”)
+        val meState = people.firstOrNull { it.isSelf }?.let { markers[it.id] }
+        if (meState != null && pressAnim.value > 0f) Box(Modifier.fillMaxSize()) {
+            Box(Modifier.size(64.dp).graphicsLayer {
+                translationX = meState.sx - size.width / 2f; translationY = meState.sy - size.height / 2f
+                val v = pressAnim.value; scaleX = .55f + .45f * v; scaleY = scaleX; alpha = .9f * v
+            }.background(androidx.compose.ui.graphics.Color.White.copy(alpha = .28f), CircleShape).border(2.dp, androidx.compose.ui.graphics.Color.White.copy(alpha = .6f), CircleShape))
         }
         // Hosszú nyomásra: színválasztó kör a jelölő körül (a buborék helyett)
         val ringPerson = people.firstOrNull { it.id == ringFor }
