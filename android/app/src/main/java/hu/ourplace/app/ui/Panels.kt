@@ -134,15 +134,15 @@ fun DialogHost(
                     v.kind == DialogKind.ROOMS -> RoomsPanel(onShare = { onShareToken(it); onDialog(DialogKind.SHARE) }, onNew = { val r = g.createRoom(); onShareToken(r.token); onDialog(DialogKind.SHARE) }, onJoin = { onDialog(DialogKind.JOIN) })
                     v.kind == DialogKind.SETTINGS && profile != null -> when (v.view) {
                         "places" -> PlacesPanel(onBack = { onSettingsView("main") }, onPick = onPick)
-                        "trails" -> TrailsPanel(onBack = { onSettingsView("main") }, selfTrackClear)
+                        "trails" -> TrailsPanel(onBack = { onSettingsView("dev") }, selfTrackClear)
                         "nav" -> NavSettingsPanel(onBack = { onSettingsView("main") })
                         "source" -> MapSourcePanel(onBack = { onSettingsView("main") })
                         "favs" -> FavoritesPanel(onBack = { onSettingsView("main") })
                         // Fejlesztői beállítások (verziószámra háromszor koppintva) és az alnézetei: vissza a fejlesztőibe, onnan a Beállításokba
-                        "dev" -> DevPanel(onBack = { onSettingsView("main") }, onAdd = { onSettingsView("osmadd") }, onTrained = { onSettingsView("trained") })
+                        "dev" -> DevPanel(onBack = { onSettingsView("main") }, onAdd = { onSettingsView("osmadd") }, onTrained = { onSettingsView("trained") }, onTrails = { onSettingsView("trails") })
                         "trained" -> TrainedPanel(onBack = { onSettingsView("dev") })
                         "osmadd" -> OsmAddPanel(onBack = { onSettingsView("dev") })
-                        else -> SettingsMain(selfColor, onRooms = { onDialog(DialogKind.ROOMS) }, onNav = { onSettingsView("nav") }, onFavs = { onSettingsView("favs") }, onSource = { onSettingsView("source") }, onTrails = { onSettingsView("trails") }, onPlaces = { onSettingsView("places") }, onPermissions = { onDialog(DialogKind.PERMISSIONS) }, onResetHints = onResetHints, onDev = { onSettingsView("dev") })
+                        else -> SettingsMain(selfColor, onRooms = { onDialog(DialogKind.ROOMS) }, onNav = { onSettingsView("nav") }, onFavs = { onSettingsView("favs") }, onSource = { onSettingsView("source") }, onPlaces = { onSettingsView("places") }, onPermissions = { onDialog(DialogKind.PERMISSIONS) }, onResetHints = onResetHints, onDev = { onSettingsView("dev") })
                     }
                     else -> {}
                 }
@@ -489,12 +489,12 @@ private fun ColorPicker(value: String, custom: Boolean, onChange: (String?) -> U
 
 // ───────── Beállítások ─────────
 /**
- * Beállítások: csak ami a felhasználónak szól – profil, szobák, navigáció, kedvencek, nyomvonalak, saját helyek, engedélyek,
+ * Beállítások: csak ami a felhasználónak szól – profil, szobák, navigáció, kedvencek, saját helyek, engedélyek,
  * súgó, térképlinkek, mélyalvás, frissítés és a térkép forrása. A legalján a verzió és a build száma: háromszor gyorsan
  * rákoppintva a Fejlesztői beállítások nyílnak meg (onDev). Fekvő módban két oszlop.
  */
 @Composable
-private fun SettingsMain(selfColor: String, onRooms: () -> Unit, onNav: () -> Unit, onFavs: () -> Unit, onSource: () -> Unit, onTrails: () -> Unit, onPlaces: () -> Unit, onPermissions: () -> Unit, onResetHints: () -> Unit, onDev: () -> Unit) {
+private fun SettingsMain(selfColor: String, onRooms: () -> Unit, onNav: () -> Unit, onFavs: () -> Unit, onSource: () -> Unit, onPlaces: () -> Unit, onPermissions: () -> Unit, onResetHints: () -> Unit, onDev: () -> Unit) {
     val ctx = LocalContext.current; val g = (ctx.applicationContext as OurPlaceApp).graph
     val profile by g.profile.collectAsState(); val places by g.places.collectAsState(); val rooms by g.rooms.collectAsState()
     val check by g.updateCheck.collectAsState(); val avail by g.availableUpdate.collectAsState(); val updStatus by g.updateStatus.collectAsState(); val updPct by g.updatePercent.collectAsState()
@@ -515,7 +515,6 @@ private fun SettingsMain(selfColor: String, onRooms: () -> Unit, onNav: () -> Un
         nav("Szobák${if (rooms.isNotEmpty()) " (${rooms.size})" else ""}", "users", onRooms)
         nav("Navigáció és jármű", "navigation", onNav)
         nav("Kedvenc helyek és előzmények", "star", onFavs)
-        nav("Útvonalak rajzolása a térképen", null, onTrails)
         nav("Saját helyek${if (places.isNotEmpty()) " (${places.size})" else ""}", "map-pin", onPlaces)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             PPButton(onPermissions, Modifier.weight(1f), variant = Variant.Outline, small = true) { c -> LIcon("shield-check", size = 16.dp, tint = c); Spacer(Modifier.width(6.dp)); BtnText("Engedélyek", c, true) }
@@ -576,7 +575,7 @@ private fun VersionTap(text: String, onTriple: () -> Unit) {
         .pointerInput(Unit) { detectTapGestures { val now = System.currentTimeMillis(); taps = if (now - last < 600) taps + 1 else 1; last = now; if (taps >= 3) { taps = 0; action() } } })
 }
 
-/** Nyomvonalak panel: kinek látszódjon a nyomvonala, saját törlése. */
+/** Nyomvonalak panel (Fejlesztői beállítások, hibakereséshez): kinek a mozgása rajzolódjon a térképre élőben, saját törlése. */
 @Composable
 private fun TrailsPanel(onBack: () -> Unit, onClearSelf: () -> Unit) {
     val ctx = LocalContext.current; val g = (ctx.applicationContext as OurPlaceApp).graph

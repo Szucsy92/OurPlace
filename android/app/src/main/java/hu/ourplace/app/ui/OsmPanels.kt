@@ -2,8 +2,8 @@
 // OsmPanels.kt — Fejlesztői beállítások és OpenStreetMap-beküldés
 //
 // DevPanel: a csak fejlesztéshez való eszközök (a Beállítások alján a verziószámra háromszor koppintva nyílik): traffipax-
-// megadás és útvonal-betanítás kapcsolója (alapból ki), a betanítások listája, OSM-fiók (azonosító, be- és kijelentkezés,
-// átlépés a beküldésre), mérés, naplók.
+// megadás és útvonal-betanítás kapcsolója (alapból ki), a betanítások listája, élő nyomvonalak a térképen (hibakereséshez),
+// OSM-fiók (azonosító, be- és kijelentkezés, átlépés a beküldésre), mérés, naplók.
 // OsmAddPanel: a pont ott, ahol állsz (GPS), méteres finomhangolással; típus, név, cím, megjegyzés; beküldés előtt
 // ellenőrzi, van-e már ilyen nevű hely a közelben; siker után kedvencként is elmenti (azonnal kereshető).
 //
@@ -34,10 +34,10 @@ import java.util.Locale
 /**
  * Fejlesztői beállítások: a Beállítások legalján a verziószámra háromszor koppintva nyílik, a fejlécből vissza a Beállításokba.
  * Itt van minden, ami csak fejlesztéshez kell: a traffipax-megadás és az útvonal-betanítás gombja a térképen (kapcsolóval,
- * alapból ki), a betanítások és traffipaxok listája, új hely felvétele az OpenStreetMap-be, a mérés és a naplók.
+ * alapból ki), a betanítások és traffipaxok listája, az élő nyomvonalak, új hely felvétele az OpenStreetMap-be, a mérés és a naplók.
  */
 @Composable
-fun DevPanel(onBack: () -> Unit, onAdd: () -> Unit, onTrained: () -> Unit) {
+fun DevPanel(onBack: () -> Unit, onAdd: () -> Unit, onTrained: () -> Unit, onTrails: () -> Unit) {
     val ctx = LocalContext.current; val g = (ctx.applicationContext as OurPlaceApp).graph
     val st by g.osm.state.collectAsState()
     val prefs by g.prefs.collectAsState()
@@ -57,6 +57,8 @@ fun DevPanel(onBack: () -> Unit, onAdd: () -> Unit, onTrained: () -> Unit) {
             DevSwitch("Útvonalak betanítása", "Sapka gomb a térképen navigáció közben: addig rögzíti, merre haladsz, amíg újra rá nem koppintasz. " +
                 "A már betanított utakat kikapcsolva is ajánlja a tervező.", prefs.devTraining) { on -> g.updatePrefs { it.copy(devTraining = on) } }
             DevNav("Betanítások és traffipaxok${if (trainedN + camN > 0) " (${trainedN + camN})" else ""}", "graduation-cap", onTrained)
+            // Élő nyomvonalak a térképen (hibakereséshez: GPS-ugrálás, autós útra illesztés látható nyoma)
+            DevNav("Nyomvonalak a térképen${if (prefs.showTrails || prefs.trailIds.isNotEmpty()) " (be)" else ""}", "route", onTrails)
             // OpenStreetMap: új hely felvétele
             Column(Modifier.fillMaxWidth().glassInset().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Txt("Új hely felvétele az OpenStreetMap-be", size = 14f, weight = 600)
