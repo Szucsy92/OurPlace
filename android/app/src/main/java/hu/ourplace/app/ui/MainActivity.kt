@@ -6,7 +6,8 @@
 // Részei:
 //   • Engedélykérők
 //   • Rendszer-helybeállítás – a pontos hely bekapcsolásának kérése
-//   • Láthatóság – csak előtérben, bekapcsolt képernyővel „nézünk” (pontos mód, nézés-jelzés a társaknak)
+//   • Láthatóság – csak előtérben, bekapcsolt képernyővel „nézünk” (pontos mód, nézés-jelzés a társaknak); háttérbe
+//     kerüléskor a várakozó frissítés csendes telepítésének ütemezése
 //   • Életciklus – onCreate / onResume / onStop
 //   • Képernyő ébren tartása – csak feloldott telefonon; zárolt képernyő fölötti megjelenítés
 //   • Indítóikon – a színtémát követi (háttérbe kerüléskor)
@@ -75,7 +76,7 @@ class MainActivity : ComponentActivity() {
     private val appVisible = object : DefaultLifecycleObserver {
         // Előtér: pontos mód, és a társaknak jelezzük, hogy nézzük őket (náluk is valós idejű lesz a küldés)
         override fun onStart(owner: LifecycleOwner) { started = true; syncVisible(); graph.peers.wake(); graph.onForeground() }
-        override fun onStop(owner: LifecycleOwner) { started = false; syncVisible() }
+        override fun onStop(owner: LifecycleOwner) { started = false; syncVisible(); graph.onBackground() }
     }
     /**
      * „Látható” csak az, ami valóban a szemünk előtt van: előtérben az app ÉS be van kapcsolva a képernyő. A zárolt képernyő
@@ -138,7 +139,7 @@ class MainActivity : ComponentActivity() {
         runCatching { unregisterReceiver(screenRx) }
         // Kisöprés a legutóbbiak közül / kilépés: az ablak azonnal megszűnik, a folyamat „háttérbe került” jelzése (~0,7 mp
         // késéssel) már nem érne ide – a „látható” különben órákig bent ragadna (pontos GPS, és a társak is nekünk küldenének).
-        if (!isChangingConfigurations) { started = false; syncVisible() }
+        if (!isChangingConfigurations) { started = false; syncVisible(); graph.onBackground() }
         ProcessLifecycleOwner.get().lifecycle.removeObserver(appVisible)
         super.onDestroy()
     }

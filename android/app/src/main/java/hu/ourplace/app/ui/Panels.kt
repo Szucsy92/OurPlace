@@ -521,7 +521,8 @@ private fun SettingsMain(selfColor: String, onRooms: () -> Unit, onNav: () -> Un
             Column(Modifier.weight(1f)) {
                 Txt("Frissítés", size = 14f, weight = 600)
                 Txt(when { check == "checking" -> "Keresés…"; check == "latest" -> "A legújabb verzió van telepítve."; check == "error" -> "A frissítések most nem érhetők el."
-                    avail != null && (updStatus == "ready" || updStatus == "permission") -> "v${avail!!.version} · build ${avail!!.versionCode} letöltve, telepítésre kész."
+                    avail != null && (updStatus == "ready" || updStatus == "permission") -> "v${avail!!.version} · build ${avail!!.versionCode} letöltve, telepítésre kész." +
+                        (if (g.updater.silentPossible(avail!!.versionCode)) " Magától települ, amikor nem használod az appot." else "")
                     avail != null -> "Új verzió érhető el (v${avail!!.version} · build ${avail!!.versionCode})."; else -> "Új verzió keresése a GitHub kiadásai között." }, size = 12f, color = pal.mutedForeground, lineHeight = 16f)
             }
             if (avail != null && check != "checking") PPButton({ g.updateDismissed.value = true; g.startUpdate() }, small = true, enabled = updStatus != "downloading") { BtnText(when (updStatus) { "downloading" -> "Letöltés…${updPct?.let { " $it%" } ?: ""}"; "ready", "permission" -> "Telepítés"; else -> "Letöltés" }, it, true) }

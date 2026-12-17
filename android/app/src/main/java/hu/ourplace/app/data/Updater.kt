@@ -1,21 +1,24 @@
 // ══════════════════════════════════════════════════════════════════════════════
 // Updater.kt — OTA-frissítő
 //
-// A legújabb kiadás lekérése a GitHub Releases-ből, az APK letöltése folyamatjelzéssel és átadása a rendszer
-// telepítőjének.
+// A legújabb kiadás lekérése a GitHub Releases-ből, az APK letöltése folyamatjelzéssel, telepítése: Android 12-től
+// a háttérben, megerősítés nélkül (csendes frissítés), egyébként a rendszer telepítőjével.
 //
 // Részei:
 //   • USER_AGENT – az app azonosítója minden HTTP-kérésben
 //   • Telepített verzió (versionCode / versionName)
 //   • latest() – legújabb kiadás
 //   • download() / downloaded() / install() / cleanup() – a csomag megmarad, amíg telepítésre nem kerül
+//   • Csendes frissítés – silentPossible / installSilently / markBlocked / noteFailure / updatedNotice
 //   • openInBrowser() – tartalék letöltés böngészőben
 // ══════════════════════════════════════════════════════════════════════════════
 
 package hu.ourplace.app.data
 
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInstaller
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -144,6 +147,64 @@ class Updater(private val ctx: Context) {
             InstallState.INSTALLING
         }.getOrDefault(InstallState.FAILED)
     }
+
+    // ───────── Csendes frissítés (Android 12+, megerősítő ablak nélkül) ─────────
+    // Az app saját magát frissítheti a háttérben, ha van telepítési engedélye (ismeretlen forrás) és kéri az
+    // UPDATE_PACKAGES_WITHOUT_USER_ACTION engedélyt (normál szintű, nem kell jóváhagyni). Ha a rendszer mégis megerősítést
+    // kérne (vagy többször elbukik), arra a verzióra visszaállunk a szokásos frissítési ablakra.
+    private val sp get() = ctx.getSharedPreferences("updates", Context.MODE_PRIVATE)
+
+    /** Mehet-e ez a verzió csendben: Android 12+, van telepítési engedély, a rendszer nem kért rá megerősítést, és háromszor sem bukott el. */
+    fun silentPossible(code: Long): Boolean = Build.VERSION.SDK_INT >= 31 && ctx.packageManager.canRequestPackageInstalls() &&
+        sp.getLong("blocked", 0L) != code && sp.getInt("fails_$code", 0) < 3
+
+    /** A rendszer erre a verzióra megerősítést kért: ennél a verziónál a szokásos ablak jön. */
+    fun markBlocked(code: Long) { sp.edit().putLong("blocked", code).apply() }
+
+    /** Sikertelen csendes telepítés számlálása (3 után a szokásos ablak jön). */
+    fun noteFailure(code: Long) { sp.edit().putInt("fails_$code", sp.getInt("fails_$code", 0) + 1).apply() }
+
+    /** Először előtérben ez a verzió: ha közben (a háttérben) frissült, a verziónév egyszer – különben null. */
+    fun updatedNotice(): String? {
+        val now = installedVersionCode(); val last = sp.getLong("lastRun", 0L)
+        if (last == now) return null
+        sp.edit().putLong("lastRun", now).apply()
+        return if (last in 1 until now) installedVersionName() else null
+    }
+
+    /** Egyszer szóljunk-e egy új verzióról (a háttérben települ) – verziónként csak az első alkalommal igaz. */
+    fun firstAnnounce(code: Long): Boolean {
+        if (sp.getLong("announced", 0L) == code) return false
+        sp.edit().putLong("announced", code).apply(); return true
+    }
+
+    /**
+     * Csendes telepítés PackageInstaller-munkamenettel, megerősítés nélkül. Az eredmény az [UpdateResultReceiver]-be érkezik;
+     * sikernél a rendszer leállítja a folyamatot, és a frissítés után (MY_PACKAGE_REPLACED) a BootReceiver indítja újra.
+     * @return elindult-e (a munkamenet átadva a rendszernek)
+     */
+    @androidx.annotation.RequiresApi(31)
+    fun installSilently(apk: File, code: Long): Boolean = runCatching {
+        val pi = ctx.packageManager.packageInstaller
+        val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
+            setAppPackageName(ctx.packageName)
+            setSize(apk.length())
+            setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+        }
+        val id = pi.createSession(params)
+        try {
+            pi.openSession(id).use { s ->
+                s.openWrite("base.apk", 0, apk.length()).use { out -> apk.inputStream().use { it.copyTo(out) }; s.fsync(out) }
+                val i = Intent(ctx, UpdateResultReceiver::class.java).setAction(UpdateResultReceiver.ACTION).putExtra(UpdateResultReceiver.EXTRA_CODE, code)
+                val p = PendingIntent.getBroadcast(ctx, id, i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE)
+                s.commit(p.intentSender)
+            }
+        } catch (e: Exception) { runCatching { pi.abandonSession(id) }; throw e }
+        true
+    }.getOrDefault(false)
+
+    /** Félbehagyott (megerősítésre váró) munkamenet eldobása. */
+    fun abandon(sessionId: Int) { if (sessionId >= 0) runCatching { ctx.packageManager.packageInstaller.abandonSession(sessionId) } }
 
     /** Tartalék: a böngésző veszi át a letöltést. */
     fun openInBrowser(url: String) = ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

@@ -183,6 +183,8 @@ A fejlécben lévő **OurPlace** névre duplán koppintva a színtémák sorra v
 
 ## OTA-frissítés: letöltve megmarad
 
+**Háttérfrissítés (Android 12+):** az app érintés nélkül frissíti magát. A rendszer ütemezője 6 óránként (mobilneten és Wi-Fin is) megnézi a legújabb kiadást, letölti, és megerősítő ablak nélkül telepíti (`UPDATE_PACKAGES_WITHOUT_USER_ACTION`, PackageInstaller-munkamenet) – de csak amikor nem zavar: az app nincs előtérben, nincs navigáció, senki sem néz és nem kért le. Ha előtérben talál új verziót, nem dob fel ablakot: letölti, és bezárás után fél percen belül feltelepíti. Telepítés után a megosztás magától folytatódik (`BootReceiver`), a következő megnyitáskor „Frissült: v…” jelzés jön. Ha a rendszer mégis megerősítést kér (vagy háromszor elbukik), arra a verzióra a szokásos ablak jön; az eseményeket a Szűrő napló „frissítés:” sorai mutatják. Feltétel: az „Ismeretlen alkalmazások telepítése” engedély az OurPlace-nek, és hogy legalább egyszer már a megszokott módon feltelepült egy ilyen verzió. A Play Protect ettől még átvizsgálhatja az új buildet.
+
 A letöltött APK az app saját tárhelyén (`files/updates`, nem a gyorsítótárban) marad, amíg az új verzió fel nem kerül. Ha a frissítést „Később”-re halasztod, vagy a telepítés megszakad, a következő megnyitáskor újra letöltés nélkül felajánlja („Frissítés letöltve – Telepítés / Később”). A megszakadt letöltés folytatódik; telepítés előtt ellenőrzi, hogy a csomagban a várt verziószám van.
 
 ## Saját helyek: Wi-Fi-felismerés (Android)

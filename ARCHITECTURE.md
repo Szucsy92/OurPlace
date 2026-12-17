@@ -24,7 +24,8 @@ domain/  tiszta, platformfüggetlen logika (nincs benne Android-/iOS-API)
 | `OurPlaceApp.kt` | Application + AppGraph: az app-szintű objektumok összekötése, OTA, szobaműveletek |
 | **data/** | |
 | `Store.kt` | Helyi tárolás (profil, szobák, névsorok, helyek, útvonalak, kizárások) |
-| `Updater.kt` | OTA: legújabb kiadás, APK letöltése és telepítése; közös `USER_AGENT` |
+| `Updater.kt` | OTA: legújabb kiadás, APK letöltése és telepítése (Android 12+: csendben is); közös `USER_AGENT` |
+| `BackgroundUpdate.kt` | Háttérfrissítés: ütemezés (6 óránként / bezárás után), a feladat, a csendes telepítés eredménye |
 | `Address.kt` | Címkeresés Nominatimon (beleegyezés után, gyorsítótárral) |
 | `Route.kt` | Gyalogút OSRM-en (csak kérésre) |
 | `Routing.kt` | Útvonaltervezés (Valhalla: autó, teherautó, gyalog, kerékpár, fizetős utak, alternatívák) és helykeresés (Photon) |

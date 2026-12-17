@@ -38,6 +38,8 @@
     <uses-feature android:name="android.hardware.wifi" android:required="false"/>
     <uses-feature android:name="android.hardware.telephony" android:required="false"/>
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+    <!-- Háttérfrissítés (Android 12+): az app megerősítő ablak nélkül frissítheti saját magát (normál engedély) -->
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION"/>
     <uses-feature android:name="android.hardware.camera" android:required="false"/>
     <uses-feature android:name="android.hardware.location.gps" android:required="false"/>
 
@@ -221,6 +223,9 @@
         </provider>
 
         <service android:name=".location.SharingService" android:exported="false" android:foregroundServiceType="location"/>
+        <!-- Háttérfrissítés: a rendszer ütemezője indítja; a csendes telepítés eredménye a vevőhöz jön (BackgroundUpdate.kt) -->
+        <service android:name=".data.UpdateJobService" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false"/>
+        <receiver android:name=".data.UpdateResultReceiver" android:exported="false"/>
         <receiver android:name=".location.BootReceiver" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED"/>

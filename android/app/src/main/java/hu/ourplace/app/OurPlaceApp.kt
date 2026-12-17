@@ -7,7 +7,8 @@
 // Részei:
 //   • OurPlaceApp – az Application, létrehozza a gráfot
 //   • AppGraph: állapotfolyamok (szobák, profil, beállítások, helyek)
-//   • OTA-frissítés: keresés, letöltés (megmarad), telepítés most vagy később
+//   • OTA-frissítés: keresés, letöltés (megmarad), telepítés most vagy később; háttérfrissítés (Android 12+: érintés
+//     nélkül, amikor nem zavar – BackgroundUpdate.kt)
 //   • Színtéma váltása (cycleTheme)
 //   • P2P, SharingEngine, útvonal-rögzítő, „Találjanak el hozzám”
 //   • Indítás: megosztás folytatása, hálózatfigyelés, offline térkép
@@ -39,6 +40,7 @@ import hu.ourplace.app.p2p.TurnConfig
 import hu.ourplace.app.p2p.WebRtcTransport
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.sync.withLock
 
 /** Az Application: induláskor felépíti az AppGraph-ot (ez folytatja a megosztást, indítja a P2P-t és a szolgáltatást). */
 class OurPlaceApp : Application() {
@@ -73,7 +75,8 @@ class AppGraph(val app: Application) {
     val places = MutableStateFlow(store.loadPlaces())
 
     // ───────── OTA-frissítés ─────────
-    // OTA-frissítés (GitHub Releases): induláskor, előtérbe lépéskor (legfeljebb percenként) és kézzel a Beállításokban
+    // OTA-frissítés (GitHub Releases): induláskor, előtérbe lépéskor (legfeljebb percenként), kézzel a Beállításokban, és a
+    // háttérben 6 óránként. Android 12-től csendben települ (ablak nélkül), amikor nem zavar; különben a szokásos ablak jön.
     val updater = Updater(app)
     /** OpenStreetMap-fiók a fejlesztői fülhöz (új hely beküldése). */
     val osm = hu.ourplace.app.data.OsmAccount(store)
@@ -83,11 +86,63 @@ class AppGraph(val app: Application) {
     val updatePercent = MutableStateFlow<Int?>(null)
     val updateCheck = MutableStateFlow("idle")           // idle | checking | latest | error
     private var lastCheckAt = 0L
+    /** Egyszerre csak egy letöltés fusson (előtér, háttérfeladat és kézi indítás ugyanabba a fájlba írna). */
+    private val dlLock = kotlinx.coroutines.sync.Mutex()
 
-    /** Előtérbe hozáskor: a „Később”-re tett frissítés ablaka újra megjelenik, és új verziót is keresünk. */
+    /** Előtérbe hozáskor: a „Később”-re tett frissítés ablaka újra megjelenik (ha nem a háttérben települ), és új verziót is keresünk. */
     fun onForeground() {
-        if (availableUpdate.value != null && updateStatus.value != "downloading") updateDismissed.value = false
+        updater.updatedNotice()?.let { toast("success", "Frissült: v$it") }
+        val a = availableUpdate.value
+        if (a != null && updateStatus.value != "downloading" && !updater.silentPossible(a.versionCode)) updateDismissed.value = false
         checkForUpdate(false)
+    }
+
+    /** Háttérbe kerüléskor: ha vár egy csendben telepíthető frissítés, fél perc múlva megpróbáljuk (ha addig nem jössz vissza). */
+    fun onBackground() {
+        val a = availableUpdate.value ?: return
+        if (updater.silentPossible(a.versionCode)) hu.ourplace.app.data.UpdateJobs.scheduleSoon(app, 30_000L)
+    }
+
+    /** Most nem zavar a frissítés (újraindul az app): nincs előtérben, nem navigálsz, senki sem néz és nem kért le. */
+    private fun quietNow(): Boolean = !engine.isVisible && navigator.active.value == null && !peers.watched.value && engine.state.value.pulledBy.isEmpty()
+
+    /** A csomag letöltése (ha még nincs meg), egyszerre csak egy. */
+    private suspend fun fetchApk(r: AppRelease, onProgress: (Int?) -> Unit): java.io.File? = dlLock.withLock {
+        withContext(Dispatchers.IO) { updater.downloaded(r.versionCode) } ?: updater.download(r.apk, r.versionCode, onProgress)
+    }
+
+    /**
+     * Háttérfrissítés egy lépése (a BackgroundUpdate ütemezője hívja): keresés, letöltés bármilyen hálózaton, majd csendes
+     * telepítés, ha épp nem zavar. @return kell-e hamarosan újra próbálni (letöltés megszakadt, vagy most nem alkalmas).
+     */
+    suspend fun backgroundUpdate(): Boolean {
+        val repo = BuildConfig.RELEASE_REPOSITORY
+        if (!validRepository(repo)) return false
+        val r = runCatching { updater.latest(repo) }.getOrNull() ?: availableUpdate.value ?: return false
+        if (!needsUpdate(updater.installedVersionCode(), r.versionCode)) return false
+        if (availableUpdate.value?.versionCode != r.versionCode) availableUpdate.value = r
+        if (android.os.Build.VERSION.SDK_INT < 31) return false                  // Android 12 alatt csak a szokásos ablak
+        if (!updater.silentPossible(r.versionCode)) return false                 // előtérben a szokásos ablak jön
+        if (updateStatus.value == "downloading") return true
+        val apk = fetchApk(r) {} ?: return true
+        updateStatus.value = "ready"
+        if (!quietNow()) return true
+        engine.logNote("frissítés: v${r.version} (build ${r.versionCode}) csendes telepítése")
+        val started = if (android.os.Build.VERSION.SDK_INT >= 31) updater.installSilently(apk, r.versionCode) else false
+        if (!started) { updater.noteFailure(r.versionCode); return true }
+        return false
+    }
+
+    /** A csendes telepítés eredménye: megerősítést kért → erre a verzióra a szokásos ablak; hiba → napló, később újra. */
+    fun onSilentResult(status: Int, code: Long, sessionId: Int, message: String?) {
+        when (status) {
+            android.content.pm.PackageInstaller.STATUS_SUCCESS -> engine.logNote("frissítés: build $code telepítve")
+            android.content.pm.PackageInstaller.STATUS_PENDING_USER_ACTION -> {
+                updater.abandon(sessionId); updater.markBlocked(code)
+                engine.logNote("frissítés: a rendszer megerősítést kér – build $code a szokásos ablakkal")
+            }
+            else -> { updater.noteFailure(code); engine.logNote("frissítés: build $code sikertelen ($status${message?.let { ": $it" } ?: ""})") }
+        }
     }
 
     /** Új kiadás keresése a GitHubon (automatikusan percenként legfeljebb egyszer; kézzel azonnal), és a frissítési ablak előkészítése. */
@@ -101,7 +156,17 @@ class AppGraph(val app: Application) {
             withContext(Dispatchers.IO) { updater.cleanup(updater.installedVersionCode()) }      // a már telepített verzió csomagja törölhető
             runCatching { updater.latest(repo) }.onSuccess { r ->
                 if (r != null && needsUpdate(updater.installedVersionCode(), r.versionCode)) {
-                    availableUpdate.value = r; updateDismissed.value = false; updateCheck.value = "idle"
+                    // Csendben telepíthető (Android 12+): nincs felugró ablak – letöltjük, és bezáráskor magától feltelepül
+                    val silent = !manual && updater.silentPossible(r.versionCode)
+                    availableUpdate.value = r; updateDismissed.value = silent; updateCheck.value = "idle"
+                    if (silent) {
+                        if (updater.firstAnnounce(r.versionCode)) toast("info", "Új verzió: v${r.version} – bezáráskor magától települ")
+                        if (updateStatus.value != "downloading") scope.launch {
+                            updateStatus.value = "downloading"; updatePercent.value = null
+                            updateStatus.value = if (fetchApk(r) { updatePercent.value = it } != null) "ready" else "idle"
+                        }
+                        return@onSuccess
+                    }
                     // Ha a csomag már le van töltve (korábban „Később”, vagy megszakadt a telepítés), újra letöltés nélkül felajánljuk
                     if (updateStatus.value != "downloading") updateStatus.value = if (withContext(Dispatchers.IO) { updater.downloaded(r.versionCode) } != null) "ready" else "idle"
                 }
@@ -118,7 +183,7 @@ class AppGraph(val app: Application) {
             var apk = withContext(Dispatchers.IO) { updater.downloaded(r.versionCode) }
             if (apk == null) {
                 updateStatus.value = "downloading"; updatePercent.value = null
-                apk = updater.download(r.apk, r.versionCode) { updatePercent.value = it }
+                apk = fetchApk(r) { updatePercent.value = it }
                 if (apk == null) { updateStatus.value = "idle"; updateDismissed.value = true; updater.openInBrowser(r.apk); return@launch }   // tartalék: böngésző
             }
             updateStatus.value = "ready"
@@ -192,6 +257,8 @@ class AppGraph(val app: Application) {
         watchNetwork()
         scope.launch { peers.departures.collect { (dev, name, t) -> notifyDeparture(dev, name, t) } }
         offlineMap.ensureLast()
+        // Háttérfrissítés: 6 óránként a rendszer ütemezője indítja (BackgroundUpdate.kt)
+        hu.ourplace.app.data.UpdateJobs.schedulePeriodic(app)
         scope.launch { engine.state.map { it.point }.filterNotNull().first().let { offlineMap.ensure(it.lat, it.lng) } }
     }
 
