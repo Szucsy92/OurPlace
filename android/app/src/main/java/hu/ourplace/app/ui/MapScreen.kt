@@ -935,7 +935,7 @@ fun CapsuleAvatar(name: String, avatar: String?, color: Color, size: androidx.co
     val bmp = remember(avatar) { decodeDataUrl(avatar) }
     Box(Modifier.size(size)) {
         Box(Modifier.fillMaxSize().clip(CircleShape).background(pal.surfaceStrong, CircleShape)
-            .then(if (plus) Modifier.dashedBorder(pal.mutedForeground, 3.dp) else Modifier.border(3.dp, color, CircleShape)), contentAlignment = Alignment.Center) {
+            .then(if (plus) Modifier.dashedBorder(pal.mutedForeground, 3.dp) else Modifier.border(3.dp, color, CircleShape).edgeFade()), contentAlignment = Alignment.Center) {
             when {
                 plus -> LIcon("plus", size = 24.dp, tint = pal.mutedForeground)
                 bmp != null -> androidx.compose.foundation.Image(bmp.asImageBitmap(), null, Modifier.fillMaxSize().clip(CircleShape), contentScale = androidx.compose.ui.layout.ContentScale.Crop)   // a keretig ér, a keret rárajzolódik

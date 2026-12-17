@@ -264,11 +264,11 @@ internal fun MapMarker(p: MapPerson, s: MState, onLongPress: () -> Unit = {}, on
         Box(Modifier.align(Alignment.Center).size(48.dp)
             .drawBehind { drawCircle(pl.tint.copy(alpha = .12f), radius = size.minDimension / 2f + 0.5.dp.toPx(), style = Stroke(1.dp.toPx())) }
             .shadow(9.dp, CircleShape, ambientColor = pl.shade.copy(alpha = .6f), spotColor = pl.shade.copy(alpha = .6f))
-            .clip(CircleShape).background(pl.glassStrong, CircleShape).border(3.dp, color, CircleShape)
+            .clip(CircleShape).background(pl.glassStrong, CircleShape).border(3.dp, color, CircleShape).edgeFade()
             .combinedClickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onLongClick = onLongPress, onClick = onClick)
             .padding(if (bmp != null) 0.dp else 6.dp),   // a profilkép a keretig ér (nincs kitöltő gyűrű; a keret rárajzolódik)
             contentAlignment = Alignment.Center) {
-            if (bmp != null) androidx.compose.foundation.Image(bmp.asImageBitmap(), null, Modifier.fillMaxSize().clip(CircleShape).edgeFade(), contentScale = ContentScale.Crop)
+            if (bmp != null) androidx.compose.foundation.Image(bmp.asImageBitmap(), null, Modifier.fillMaxSize().clip(CircleShape), contentScale = ContentScale.Crop)
             else ShieldLetter((p.name.ifBlank { "?" }).take(1).uppercase(), color, 48f / 54f)   // kiemelt betű, mint a kapszulán
         }
     }
@@ -325,11 +325,14 @@ internal fun ColorRing(p: MapPerson, s: MState, open: Boolean, onPick: (String) 
     }
 }
 
-/** Lágy árnyék a profilkép szélén (befelé halványodik): a kép nem ér véget hirtelen a színes keretnél. */
-private fun Modifier.edgeFade(): Modifier = this.drawWithContent {
+/**
+ * Befelé halványodó árnyék a kör alakú avatar szélén (profilkép és monogram is): a kép nem ér véget hirtelen a színes
+ * keretnél, és térhatású, mélyített hatást ad. A keret ([border]) UTÁN kell láncolni, így az árnyék a keret alá kerül.
+ */
+fun Modifier.edgeFade(): Modifier = this.drawWithContent {
     drawContent()
     val r = size.minDimension / 2f
-    drawCircle(androidx.compose.ui.graphics.Brush.radialGradient(0f to androidx.compose.ui.graphics.Color.Transparent, .72f to androidx.compose.ui.graphics.Color.Transparent,
-        1f to androidx.compose.ui.graphics.Color.Black.copy(alpha = .30f),
+    drawCircle(androidx.compose.ui.graphics.Brush.radialGradient(0f to androidx.compose.ui.graphics.Color.Transparent, .55f to androidx.compose.ui.graphics.Color.Transparent,
+        .85f to androidx.compose.ui.graphics.Color.Black.copy(alpha = .16f), 1f to androidx.compose.ui.graphics.Color.Black.copy(alpha = .48f),
         center = center, radius = r), radius = r, center = center)
 }
