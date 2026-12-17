@@ -41,6 +41,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Path
@@ -267,7 +268,7 @@ internal fun MapMarker(p: MapPerson, s: MState, onLongPress: () -> Unit = {}, on
             .combinedClickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onLongClick = onLongPress, onClick = onClick)
             .padding(if (bmp != null) 0.dp else 6.dp),   // a profilkép a keretig ér (nincs kitöltő gyűrű; a keret rárajzolódik)
             contentAlignment = Alignment.Center) {
-            if (bmp != null) androidx.compose.foundation.Image(bmp.asImageBitmap(), null, Modifier.fillMaxSize().clip(CircleShape), contentScale = ContentScale.Crop)
+            if (bmp != null) androidx.compose.foundation.Image(bmp.asImageBitmap(), null, Modifier.fillMaxSize().clip(CircleShape).edgeFade(), contentScale = ContentScale.Crop)
             else ShieldLetter((p.name.ifBlank { "?" }).take(1).uppercase(), color, 48f / 54f)   // kiemelt betű, mint a kapszulán
         }
     }
@@ -322,4 +323,13 @@ internal fun ColorRing(p: MapPerson, s: MState, open: Boolean, onPick: (String) 
             }
         }
     }
+}
+
+/** Lágy árnyék a profilkép szélén (befelé halványodik): a kép nem ér véget hirtelen a színes keretnél. */
+private fun Modifier.edgeFade(): Modifier = this.drawWithContent {
+    drawContent()
+    val r = size.minDimension / 2f
+    drawCircle(androidx.compose.ui.graphics.Brush.radialGradient(0f to androidx.compose.ui.graphics.Color.Transparent, .72f to androidx.compose.ui.graphics.Color.Transparent,
+        1f to androidx.compose.ui.graphics.Color.Black.copy(alpha = .30f),
+        center = center, radius = r), radius = r, center = center)
 }
