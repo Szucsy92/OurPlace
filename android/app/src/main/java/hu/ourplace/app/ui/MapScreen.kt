@@ -938,7 +938,7 @@ fun CapsuleAvatar(name: String, avatar: String?, color: Color, size: androidx.co
             .then(if (plus) Modifier.dashedBorder(pal.mutedForeground, 3.dp) else Modifier.border(3.dp, color, CircleShape)), contentAlignment = Alignment.Center) {
             when {
                 plus -> LIcon("plus", size = 24.dp, tint = pal.mutedForeground)
-                bmp != null -> androidx.compose.foundation.Image(bmp.asImageBitmap(), null, Modifier.fillMaxSize().padding(3.dp).clip(CircleShape), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                bmp != null -> androidx.compose.foundation.Image(bmp.asImageBitmap(), null, Modifier.fillMaxSize().clip(CircleShape), contentScale = androidx.compose.ui.layout.ContentScale.Crop)   // a keretig ér, a keret rárajzolódik
                 else -> ShieldLetter((name.ifBlank { "?" }).take(1).uppercase(), color, size.value / 54f)
             }
         }

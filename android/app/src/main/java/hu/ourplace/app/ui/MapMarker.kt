@@ -265,7 +265,7 @@ internal fun MapMarker(p: MapPerson, s: MState, onLongPress: () -> Unit = {}, on
             .shadow(9.dp, CircleShape, ambientColor = pl.shade.copy(alpha = .6f), spotColor = pl.shade.copy(alpha = .6f))
             .clip(CircleShape).background(pl.glassStrong, CircleShape).border(3.dp, color, CircleShape)
             .combinedClickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onLongClick = onLongPress, onClick = onClick)
-            .padding(6.dp),
+            .padding(if (bmp != null) 0.dp else 6.dp),   // a profilkép a keretig ér (nincs kitöltő gyűrű; a keret rárajzolódik)
             contentAlignment = Alignment.Center) {
             if (bmp != null) androidx.compose.foundation.Image(bmp.asImageBitmap(), null, Modifier.fillMaxSize().clip(CircleShape), contentScale = ContentScale.Crop)
             else Txt((p.name.ifBlank { "?" }).take(1).uppercase(), size = 18.4f, weight = 600)
