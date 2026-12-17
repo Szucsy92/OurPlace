@@ -8,7 +8,7 @@
 // Részei:
 //   • ICE-szerverek (STUN, opcionális TURN)
 //   • Link – egy társ kapcsolata
-//   • Takarékos jelentkezés (háttérben ritkuló „hi”), rövid ébrenlét bejövő jelzésre
+//   • Takarékos jelentkezés (háttérben ritkuló „hi”), rövid ébrenlét bejövő jelzésre (10 mp csak teendőnél, különben 1,5 mp)
 //   • A „hi” tartalma: néz-e (w), kiket (f), kitől kér helyzetet (a) – gyors ébredés csak megosztó telefonnál
 //   • Room: bejelentkezés, takarítás, tartalék út a reléken (ritkítva), szóró esemény (pl. „elindult”)
 //   • Kapcsolatépítés (ajánlat, válasz, adatcsatorna)
@@ -128,7 +128,21 @@ class WebRtcTransport(
         private val selfId = java.util.UUID.randomUUID().toString().replace("-", "").take(24)
         private val crypto = RoomCrypto(token)
         private val links = ConcurrentHashMap<String, Link>()
-        private val signaling = NostrSignaling(pool, crypto) { s -> brief(SIGNAL_AWAKE_MS); main.post { onSignal(s) } }
+        private val signaling = NostrSignaling(pool, crypto) { s -> brief(if (needsWork(s)) SIGNAL_AWAKE_MS else SIGNAL_QUICK_MS); main.post { onSignal(s) } }
+        /**
+         * Kell-e hosszabban (10 mp) ébren maradni a jelzés miatt: kapcsolatépítés (nekünk szóló ajánlat / válasz), üzenet (pl. kérés,
+         * „elindult”), vagy olyan „hi”, amely miatt kapcsolódni / válaszolni kell (még nem kapcsolódó társ, vagy minket néz / tőlünk
+         * kér). Egy már kapcsolódó társ rendszeres (pihenő telefonnál percenkénti) „hi”-jához egy pillanat elég – különben a két
+         * pihenő telefon percenként 10 mp-re ébren tartaná egymás processzorát.
+         */
+        private fun needsWork(s: JSONObject): Boolean {
+            val from = s.optString("from"); if (from.isEmpty() || from == selfId) return false
+            return when (s.optString("t")) {
+                "hi" -> s.optString("to", "").let { it.isEmpty() || it == selfId } && (!linked(from) || wantsMe(s))
+                "offer", "answer" -> s.optString("to", "") == selfId
+                else -> true
+            }
+        }
         @Volatile private var left = false
         /** Kapcsolat nélküli egymás utáni jelentkezések száma (háttérben ettől ritkul: 4 → 8 → 16 → 32 → 60 mp). */
         private var quiet = 0
@@ -385,6 +399,8 @@ open class NoopSdp : SdpObserver {
 // ───────── Időzítések ─────────
 /** Ennyi ideig marad ébren a CPU egy bejövő jelzés feldolgozására (háttérben). */
 const val SIGNAL_AWAKE_MS = 10_000L
+/** Teendő nélküli jelzés (kapcsolódó társ rendszeres „hi”-ja): csak a feldolgozásig maradunk ébren. */
+const val SIGNAL_QUICK_MS = 1_500L
 /** Ennyi ideje csendes relékapcsolatot tekintünk megszakadtnak ébredéskor. */
 const val KEEPALIVE_STALE_MS = 5 * 60_000L
 /** Ennyi ideig várunk a közvetlen kapcsolatra, mielőtt a tartalék (relés) útra váltunk. */
