@@ -68,6 +68,8 @@ data class MapPerson(
     val measuredAt: Long? = null,              // mérés ideje a küldő óráján (a késés-ingadozás kiszűréséhez)
     val online: Boolean = true,
     val place: hu.ourplace.app.domain.PlaceVisit? = null,
+    /** Tartózkodás: a mostani (bármely helyen) és az előző (honnan, mettől meddig). */
+    val stay: hu.ourplace.app.domain.StayInfo? = null, val prevStay: hu.ourplace.app.domain.StayInfo? = null,
     /** Autóban ül (még nem állt vissza gyalogosra, nem érkezett meg): a jelölő az útra kerül. */
     val car: Boolean = false,
 )
@@ -968,7 +970,10 @@ fun LiveMap(
         for (r in recs) key("rec-" + r.id) {
             recMarks[r.id]?.let { mk -> RecPins(r, mk) { at -> selected = null; selRec = r.id to MLatLng(at.lat, at.lng) } }
         }
-        for (p in people) key(p.id) {
+        // Rajzolási sorrend: a követett személy legfelül, alatta a saját jelölő, legalul a többiek – egy helyen állva így a
+        // követett (vagy a saját) jelölő látszik és koppintható, nem takarja el a másik
+        val order = people.sortedBy { when { it.id == follow?.id -> 2; it.isSelf -> 1; else -> 0 } }
+        for (p in order) key(p.id) {
             markers[p.id]?.let { st -> MapMarker(p, st, onLongPress = {
                 hapticRing.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
                 selected = null; selRec = null; ringFor = p.id; ringOpen = true

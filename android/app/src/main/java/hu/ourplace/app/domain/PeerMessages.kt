@@ -24,6 +24,8 @@ data class LocationMessage(
     val lat: Double, val lng: Double, val t: Long, val acc: Double?, val speed: Double?,
     val heading: Double? = null, val battery: Double? = null, val since: Long? = null,
     val stoppedSince: Long? = null, val transport: TransportMode? = null, val place: PlaceVisit? = null,
+    /** A mostani tartózkodás (bármely helyen; megerősítve, legalább 5 perce ott) és az előző (honnan, mettől meddig). */
+    val stay: StayInfo? = null, val prev: StayInfo? = null,
 )
 
 /** Ok(null) = a küldő kikapcsolta a megosztást. */
@@ -70,7 +72,24 @@ fun parseLocation(d: Any?, now: Long = System.currentTimeMillis()): ParsedLoc {
     val stopped = num(o, "stoppedSince")?.toLong()?.takeIf { it in 0..t }
     val placeSince = num(o, "placeSince")?.toLong()?.takeIf { it in 0..t }
     val place = (o.opt("placeName") as? String)?.take(60)?.let { name -> placeSince?.let { PlaceVisit(name, it, num(o, "placeLeft")?.toLong()?.takeIf { l -> l in it..t }) } }
-    return ParsedLoc.Ok(LocationMessage(lat, lng, t, acc, speed, heading, battery, since, stopped, TransportMode.fromWire(o.opt("transport")), place))
+    return ParsedLoc.Ok(LocationMessage(lat, lng, t, acc, speed, heading, battery, since, stopped, TransportMode.fromWire(o.opt("transport")), place,
+        stay = parseVisit(o.opt("stay"), t), prev = parseVisit(o.opt("prev"), t)?.takeIf { it.left != null }))
+}
+
+/** Tartózkodás kiolvasása (érvénytelen helynél / időnél null). */
+private fun parseVisit(d: Any?, t: Long): StayInfo? {
+    val o = d as? JSONObject ?: return null
+    val lat = num(o, "lat")?.takeIf { it in -90.0..90.0 } ?: return null
+    val lng = num(o, "lng")?.takeIf { it in -180.0..180.0 } ?: return null
+    val since = num(o, "since")?.toLong()?.takeIf { it in 0..t } ?: return null
+    val left = num(o, "left")?.toLong()?.let { if (it in since..t) it else return null }
+    return StayInfo(lat, lng, since, left, (o.opt("name") as? String)?.take(60), o.opt("approx") == true, o.opt("leftApprox") == true)
+}
+
+/** Tartózkodás → JSON. */
+private fun StayInfo.toJson() = JSONObject().apply {
+    put("lat", lat); put("lng", lng); put("since", since); left?.let { put("left", it) }; name?.let { put("name", it) }
+    if (approx) put("approx", true); if (leftApprox) put("leftApprox", true)
 }
 
 /** Helyzetüzenet → JSON (null: „nem oszt meg”). */
@@ -81,6 +100,7 @@ fun LocationMessage?.toJson(): Any = if (this == null) JSONObject.NULL else JSON
     put("since", since ?: JSONObject.NULL); put("stoppedSince", stoppedSince ?: JSONObject.NULL)
     transport?.let { put("transport", it.wire) }
     place?.let { v -> put("placeName", v.name); put("placeSince", v.since); v.left?.let { put("placeLeft", it) } }
+    stay?.let { put("stay", it.toJson()) }; prev?.let { put("prev", it.toJson()) }
 }
 
 /** Bemutatkozás → JSON. */

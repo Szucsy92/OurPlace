@@ -66,15 +66,34 @@ class Store(context: Context) {
     /** Szöveges érték írása. */
     private fun put(k: String, v: String) = sp.edit().putString(k, v).apply()
 
-    /** A legutóbbi saját helyen tartózkodás (újraindítás után folytatódik). */
-    fun loadPlaceStay(): hu.ourplace.app.domain.PlaceStay? = runCatching {
-        val o = org.json.JSONObject(get("placeStay") ?: return null)
-        hu.ourplace.app.domain.PlaceStay(o.getString("id"), o.getString("name"), o.getLong("since"), o.getLong("in"),
-            if (o.has("left")) o.getLong("left") else null)
+    /** A tartózkodások állapota (Visits.kt; újraindítás után folytatódik). Az előző verzió mentett helyes tartózkodását átveszi. */
+    fun loadStays(): hu.ourplace.app.domain.StayState? = runCatching {
+        val raw = get("stays")
+        if (raw == null) {
+            // Átvétel a régi formátumból (csak mentett helyen, és ha még ott volt): a középpont a hely első pontja
+            val o = org.json.JSONObject(get("placeStay") ?: return null)
+            if (o.has("left")) return null
+            val pl = loadPlaces().firstOrNull { it.id == o.getString("id") } ?: return null
+            val spot = pl.spots.firstOrNull() ?: return null
+            val since = o.getLong("since"); val last = o.getLong("in")
+            return hu.ourplace.app.domain.StayState(spot.lat, spot.lng, pl.id, pl.name, since, last, last, confirmed = last - since >= hu.ourplace.app.domain.ARRIVE_MS)
+        }
+        val o = org.json.JSONObject(raw)
+        /** Egy tartózkodás kiolvasása. */
+        fun visit(v: org.json.JSONObject) = hu.ourplace.app.domain.StayInfo(v.getDouble("lat"), v.getDouble("lng"), v.getLong("since"),
+            if (v.has("left")) v.getLong("left") else null, v.optString("name").ifEmpty { null }, v.optBoolean("approx"), v.optBoolean("leftApprox"))
+        hu.ourplace.app.domain.StayState(o.getDouble("lat"), o.getDouble("lng"), o.optString("placeId").ifEmpty { null }, o.optString("name").ifEmpty { null },
+            o.getLong("since"), o.getLong("near"), o.getLong("obs"), o.optBoolean("confirmed"), o.optBoolean("approx"),
+            if (o.has("out")) o.getLong("out") else null, o.optJSONObject("prev")?.let { visit(it) })
     }.getOrNull()
-    /** A saját helyen tartózkodás mentése. */
-    fun savePlaceStay(s: hu.ourplace.app.domain.PlaceStay) = put("placeStay", org.json.JSONObject()
-        .put("id", s.placeId).put("name", s.name).put("since", s.since).put("in", s.lastInside).apply { s.left?.let { put("left", it) } }.toString())
+    /** A tartózkodások állapotának mentése. */
+    fun saveStays(s: hu.ourplace.app.domain.StayState) = put("stays", org.json.JSONObject()
+        .put("lat", s.lat).put("lng", s.lng).put("since", s.since).put("near", s.lastNear).put("obs", s.lastObs)
+        .put("confirmed", s.confirmed).put("approx", s.approx).apply {
+            s.placeId?.let { put("placeId", it) }; s.name?.let { put("name", it) }; s.outsideSince?.let { put("out", it) }
+            s.prev?.let { v -> put("prev", org.json.JSONObject().put("lat", v.lat).put("lng", v.lng).put("since", v.since)
+                .put("approx", v.approx).put("leftApprox", v.leftApprox).apply { v.left?.let { put("left", it) }; v.name?.let { put("name", it) } }) }
+        }.toString())
 
     // ───────── Profil, azonosítók ─────────
     fun loadProfile(): LocalProfile? = runCatching {

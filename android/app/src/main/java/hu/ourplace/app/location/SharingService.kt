@@ -127,6 +127,7 @@ class SharingService : Service() {
             if (!graph.engine.deepSleep.value && !graph.engine.awake.value) {
                 pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "OurPlace:keepalive").apply { setReferenceCounted(false) }.acquire(8_000)
                 graph.peers.keepAlive()
+                graph.engine.placeTick()          // kikapcsolt megosztásnál: ritka saját hely-ellenőrzés (otthonról elment-e)
                 scheduleKeepAlive()
             }
             return START_STICKY

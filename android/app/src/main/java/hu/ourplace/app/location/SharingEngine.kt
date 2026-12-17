@@ -8,6 +8,8 @@
 //   • SelfState / WifiStatus – a felület állapota
 //   • Szűrő, mérés-rögzítés
 //   • Érzékelők és környezeti jelek
+//   • Tartózkodások (bármely helyen érkezés / indulás, mentett helyen névvel), és ritka ellenőrzésük, amikor a követés nem fut
+//     (Wi-Fi-váltás, 30 percenként)
 //   • Wi-Fi-felismerés
 //   • Energia-mód: pontos (látható / navigáció / néző) vagy takarékos (ritkított, állva szünetelő GPS)
 //   • Irány (iránytű / GPS)
@@ -33,6 +35,8 @@ import kotlinx.coroutines.flow.*
 data class SelfState(
     val point: LatLng? = null, val rawPoint: LatLng? = null, val acc: Double? = null, val speed: Double? = null,
     val heading: Double? = null, val at: Long? = null, val still: Boolean = false, val stoppedSince: Long? = null, val place: PlaceVisit? = null,
+    /** Tartózkodás (Visits.kt): a mostani (bármely helyen, legalább 5 perce) és az előző (honnan, mettől meddig). */
+    val stay: StayInfo? = null, val prevStay: StayInfo? = null,
     val transport: TransportMode = TransportMode.WALK, val manualTransport: TransportMode? = null,
     val sharing: Boolean = false, val sharingSince: Long? = null, val battery: Int? = null,
     val tracking: Boolean = false, val error: String? = null, val gpsIntervalMs: Long = ACTIVE_GPS_MS,
@@ -108,16 +112,64 @@ class SharingEngine(
     private var lastSent = 0L; private var curInterval = ACTIVE_GPS_MS
     private var places: List<Place> = store.loadPlaces()
     private var anchorForWake: LatLng? = null
-    private var placeStay: PlaceStay? = store.loadPlaceStay()
-    private var placeStaySaved: PlaceStay? = placeStay
-    /** Melyik saját helyen vagyunk (Wi-Fi vagy távolság szerint), és mióta. */
-    private fun trackPlace(p: LatLng, wifiPlaceId: String?, now: Long): PlaceVisit? {
-        placeStay = updatePlaceStay(placeStay, places, p, wifiPlaceId, now)
-        placeStay?.let { s ->
-            val old = placeStaySaved
-            if (old == null || old.since != s.since || old.left != s.left || s.lastInside - old.lastInside >= 60_000) { store.savePlaceStay(s); placeStaySaved = s }
+    private var visits: StayState? = store.loadStays()
+    private var visitsSaved: StayState? = visits
+    /**
+     * Hol tartózkodunk (Visits.kt): bármely helyen érkezés / indulás, mentett helyen a nevével (Wi-Fi vagy távolság szerint).
+     * [leftHint] / [arriveHint]: a Wi-Fi elvesztése / visszatérése (ritka mérésnél ezekből az időpontok).
+     */
+    private fun trackPlace(p: LatLng, wifiPlaceId: String?, now: Long, acc: Double?, leftHint: Long = 0L, arriveHint: Long = 0L): StayState? {
+        val v = updateVisits(visits, places, p, acc, now, wifiPlaceId, leftHint, arriveHint)
+        visits = v
+        if (v != null) {
+            val old = visitsSaved
+            // Mentés: ha változott a tartózkodás, vagy percenként (az utolsó ott mért idő miatt)
+            if (old == null || old.since != v.since || old.confirmed != v.confirmed || old.prev != v.prev || old.placeId != v.placeId || v.lastObs - old.lastObs >= 60_000) {
+                store.saveStays(v); visitsSaved = v
+            }
         }
-        return placeStay?.visit()
+        return v
+    }
+
+    // ───────── Saját hely ellenőrzése, amikor a követés nem fut ─────────
+    // Kikapcsolt megosztásnál (készenlétben) nincs helymérés: nem látnánk, hogy elmentünk, hová érkeztünk, és visszaérve azt
+    // hinnénk, végig ott voltunk („Otthon: tegnap 17:17 óta”). Ezért ilyenkor egy-egy pontot kérünk: a Wi-Fi elvesztése után 4
+    // (ha kell, 8) perccel műholdasan, visszatérésekor 20 mp múlva műholdasan, és 30 percenként energiatakarékosan (Wi-Fi / cella).
+    // Az indulás ideje a Wi-Fi elvesztése, az érkezésé a visszatérése, ha a két mérés közé esik; különben becsült („~”). Éjszakai
+    // Wi-Fi-kiesés nem számít indulásnak: a pont ilyenkor bent van, a tartózkodás folytatódik. Bármely helyre érvényes (Visits.kt).
+    private var lostSince = 0L; private var lastLossStart = 0L; private var lossTries = 2
+    private var wifiBackAt = 0L; private var backChecked = true
+    private var lastPlaceCheck = 0L; private var placeChecking = false
+    /** Hálózatváltás (AppGraph): Wi-Fi-n vagyunk-e most. */
+    fun onNetwork(onWifi: Boolean) {
+        val now = System.currentTimeMillis()
+        if (!onWifi && lostSince == 0L) { lostSince = now; lastLossStart = now; lossTries = 0 }
+        if (onWifi && lostSince != 0L) { if (now - lostSince >= 60_000L) { wifiBackAt = now; backChecked = false }; lostSince = 0L }
+        placeTick(now)
+    }
+    /** Ritka helyellenőrzés (4 percenkénti ébresztéskor és hálózatváltáskor); követés közben nem kell, a fixek úgyis jönnek. */
+    fun placeTick(now: Long = System.currentTimeMillis()) {
+        if (job?.isActive == true || placeChecking || !granted) return
+        val high = when {
+            lostSince != 0L && lossTries < 2 && now - lostSince >= 4 * 60_000L * (lossTries + 1) -> { lossTries++; true }
+            !backChecked && now - wifiBackAt >= 20_000L -> { backChecked = true; true }
+            now - lastPlaceCheck >= 30 * 60_000L -> false
+            else -> return
+        }
+        lastPlaceCheck = now; placeChecking = true
+        val wl = (ctx.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager)
+            .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "OurPlace:place").apply { setReferenceCounted(false); acquire(40_000L) }
+        scope.launch(Dispatchers.Main) {
+            try {
+                val f = location.single(high) ?: return@launch
+                if ((f.acc ?: 99.0) > 80.0 || job?.isActive == true) return@launch   // pontatlan pont nem dönt; közben indult követés: az dönt
+                val t = System.currentTimeMillis()
+                // Az indulás / érkezés ideje a Wi-Fi elvesztése / visszatérése, ha a két mérés közé esik (Visits.kt dönt)
+                val vs = trackPlace(LatLng(f.lat, f.lng), wifiMatcher.active(t)?.placeId, t, f.acc, leftHint = lastLossStart, arriveHint = wifiBackAt)
+                _state.update { it.copy(place = vs?.legacyPlace(), stay = vs?.current(), prevStay = vs?.prev) }
+                logNote("helyellenőrzés (${if (high) "műholdas" else "takarékos"}): ${vs?.current()?.let { (it.name ?: "itt") + " – tartózkodás" } ?: if (vs?.confirmed == false) "úton / új helyen" else "–"}")
+            } finally { placeChecking = false; if (wl.isHeld) wl.release() }
+        }
     }
     private var physicallyStill = false; private var envWakeUntil = 0L
     private var stepsAllowed = false
@@ -414,15 +466,16 @@ class SharingEngine(
             val paused = curInterval == PAUSED_GPS_MS
             if ((!paused && now - lastFixAt < 8000) || !physicallyStill || stepping || sensors.steps.active(now)) continue
             if ((s.acc ?: 99.0) > 60.0) continue
-            val visit = trackPlace(p, wifiMatcher.active(now)?.placeId, now)
-            _state.update { it.copy(at = now, still = true, place = visit) }
+            val vs = trackPlace(p, wifiMatcher.active(now)?.placeId, now, s.acc)
+            _state.update { it.copy(at = now, still = true, place = vs?.legacyPlace(), stay = vs?.current(), prevStay = vs?.prev) }
             // Szüneteltetett GPS mellett nem jön fix, ami a módot frissítené: a hosszú állás itt is leváltja az autós / biciklis módot
             transportState = updateTransport(transportState, 0.0, now, s.manualTransport, stillForMs = now - (s.stoppedSince ?: now))
             if (s.transport != transportState.mode) _state.update { it.copy(transport = transportState.mode) }
             // Álló helyzetben is csak akkor megy, ha valaki néz (az elindulás-felismeréshez itt is frissül az állapot)
             if (s.sharing) stayEvent(p, now, s.acc, s.stoppedSince ?: now, 0.0)
             if (s.live) {
-                val m = LocationMessage(p.lat, p.lng, now, s.acc, 0.0, s.heading, s.battery?.toDouble(), s.sharingSince, s.stoppedSince ?: now, transportState.mode, visit)
+                val m = LocationMessage(p.lat, p.lng, now, s.acc, 0.0, s.heading, s.battery?.toDouble(), s.sharingSince, s.stoppedSince ?: now, transportState.mode,
+                    vs?.legacyPlace(), stay = vs?.current(), prev = vs?.prev)
                 if (peers().watched.value && now - lastSent >= publishEveryMs(precise(powerContext()), visible, true)) {
                     lastSent = now; lastLive = m; powerStats.onSent()
                     peers().sendLocation(m, toAll = false)
@@ -492,9 +545,9 @@ class SharingEngine(
             (savedAnchor == null || distanceMeters(savedAnchor!!, an) > 0.5 || now - savedAnchorAt > 5 * 60_000)) {
             savedAnchor = an; savedAnchorAt = now; store.saveAnchor(an, now)
         }
-        val visit = trackPlace(shown, if (snapped != null) wifiMatcher.active(now)?.placeId else null, now)
+        val vs = trackPlace(shown, if (snapped != null) wifiMatcher.active(now)?.placeId else null, now, f.acc)
         val s = _state.value
-        val next = s.copy(place = visit, point = shown, rawPoint = LatLng(f.lat, f.lng), acc = f.acc, speed = f.speed, heading = headingState.angle,
+        val next = s.copy(place = vs?.legacyPlace(), stay = vs?.current(), prevStay = vs?.prev, point = shown, rawPoint = LatLng(f.lat, f.lng), acc = f.acc, speed = f.speed, heading = headingState.angle,
             at = at, still = still, stoppedSince = f.stoppedSince, transport = transportState.mode, placeShiftM = applied.shiftM, wifiSnapped = snapped != null, error = null)
         _track.value = appendTrackPoint(_track.value, TrackPoint(shown.lat, shown.lng, at), now)
         _state.value = next
@@ -514,7 +567,7 @@ class SharingEngine(
                                    else shouldPublishLocation(true, now, lastSent, publishEveryMs(isPrecise, visible, still))))
         if (next.live) {
             val m = LocationMessage(shown.lat, shown.lng, at, f.acc, f.speed, headingState.angle, next.battery?.toDouble(),
-                next.sharingSince, f.stoppedSince, transportState.mode, visit)   // eredeti mérési idő: elavult mérést nem álcázunk frissnek
+                next.sharingSince, f.stoppedSince, transportState.mode, vs?.legacyPlace(), stay = vs?.current(), prev = vs?.prev)   // eredeti mérési idő: elavult mérést nem álcázunk frissnek
             if (due) { lastSent = now; lastLive = m; powerStats.onSent(); pm.sendLocation(m, toAll = false) }
             else pm.remember(m)          // nem megy ki, de a csatlakozó néző azonnal ezt kapja (nem kell a következő mérésre várnia)
         }

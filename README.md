@@ -138,7 +138,7 @@ A natív UI az eredeti (webes) app felülete alapján készült, nem szabad ért
 - **Színek**: a `styles.css` oklch-tokenjei sRGB-re átszámítva (`Palette.kt` / `Palette.swift`), sötét és világos téma (a térkép-téma az egész felületet váltja). Újragenerálás: a tokenek a `scripts`-ben nincsenek, a fájlok a forrás értékeiből készültek.
 - **Betűk**: Androidon a rendszer betűje + monospace a márkanévhez, alcímekhez és számokhoz (mint az AudioPull-ban); iOS-en DM Sans (törzs) + Space Grotesk (cím). **Ikonok**: ugyanaz a Lucide-készlet és verzió, mint a lucide-react-ben. Mindkettőt a `scripts/fetch-assets.py` tölti le (a CI minden build előtt lefuttatja; helyben: `python3 scripts/fetch-assets.py`). Letöltés nélkül a felület rendszerbetűvel és ikonok nélkül indul.
 - **Elrendezés**: fejléc („OurPlace” márkanév, megosztás-kapszula, beállítások az online társak számával; a szobák a Beállításokból nyílnak) → lekerekített (28) térképablak, amelyen kívül a térkép **elmosva** látszik (veil) → iránytű és téma gomb jobbra fent, közlekedés-választó és címkérdés lent → személykapszulák (176×72) a sávban, szélein elhalványulva.
-- **Térkép**: ugyanaz a stílus (OpenFreeMap dark) a webes `applyMapContrast` átszínezésével (víz, épületek, parkok, utak, feliratok +25%); avatár-jelölők, haladási irány nyíl, folyékony saját jelölő, hosszú nyomásra színválasztó kör, glow-os nyomvonal; a webes követés-logika (kézi mozgatás után 4 mp-re visszaáll, északra simítás, irány szerinti forgatás); személy-buborék (akku, távolság, cím, mióta áll).
+- **Térkép**: ugyanaz a stílus (OpenFreeMap dark) a webes `applyMapContrast` átszínezésével (víz, épületek, parkok, utak, feliratok +25%); avatár-jelölők, haladási irány nyíl, folyékony saját jelölő, hosszú nyomásra színválasztó kör, glow-os nyomvonal; a webes követés-logika (kézi mozgatás után 4 mp-re visszaáll, északra simítás, irány szerinti forgatás); személy-buborék (akku, távolság, cím, hol és mióta tartózkodik, előtte hol volt). Egy helyen álló jelölők közül a követett személy van legfelül, alatta a saját: így az látszik és az koppintható.
 - **Ablakok**: középre igazított üveg-ablakok (Üdvözlő, Engedélyek, Csatlakozás, Megosztás-QR lekerekített kóddal, Szobák, Beállítások → Saját helyek, Fejlesztői beállítások → Nyomvonalak), az eredeti szövegekkel; a szoba-sorok és szakaszok **harmónikaként** (240 ms) nyílnak, a nézetváltás és az ablak magassága lágyan igazodik.
 - **Súgóbuborékok**: az eredeti üveges stílus, rövid szövegekkel, a képernyőn fentről lefelé végigvezetve az egész appon (13 lépés: színtéma, megosztás, beállítások, térképgombok, jelölő, közlekedés, útvonaltervező, cím, követés és lekérés, kapszula-menü, „elindult” értesítés, navigáció, háttérfrissítés); bármikor kihagyható, a Beállítások → Súgó újraindítja. Ha a tartalom bővül (`HINTS_VERSION`), egyszer magától újra elindul. Mini-bemutatók: a közlekedés-választó magától nyílik-csukódik, a jelölős lépésnél pedig a saját jelölőn látszik a hosszú nyomás (ujjnyomás-kör, majd kinyílik a színválasztó); a buborék ilyenkor a jelölő és a színkör fölött áll.
 - **Értesítések**: üveg-toast (akciógombbal, pl. „Megosztás”, „Kérés”).
@@ -201,6 +201,18 @@ Bent a GPS 10–25 m-t téved, és a falak miatt egy irányba húz – gyakran a
 - **Háttérben** az Android ritkán keres Wi-Fi-t; 3 percnél régebbi felmérés nem számít, ilyenkor a GPS dönt.
 - **Adatvédelem**: a hálózatok azonosítója telepítésenként sózott hash, csak a telefonon tárolódik; a megosztott mérésben újra-hash-elve szerepel.
 - Logika és küszöbök: `domain/WifiPlaces.kt`.
+- **Mióta vagy ott**: lásd lent, az „Érkezés és indulás” részt.
+
+## Érkezés és indulás (bármely helyen)
+
+Nem csak a saját helyeken: a telefon minden helyen észreveszi, ha ott maradsz, és azt is, mikor indultál el. A saját telefon számolja és küldi (`domain/Visits.kt`), a társ csak megjeleníti.
+
+- **Érkezés**: ha 5 percig egy ~100 m-es körön belül maradsz, ott tartózkodsz; az érkezés ideje az első ott mért pont. A piros lámpa vagy egy rövid megállás nem számít. Saját helyen (pl. Otthon) a hely neve látszik, és a hely saját sugara számít; ha a tanított Wi-Fi ismer fel, rögtön érvényes.
+- **Indulás**: ha 60 mp-ig kint vagy (vagy egy ritka mérés messze mutat), a tartózkodás lezárul; az indulás ideje a Wi-Fi elvesztése (ha az közé esik), különben az utolsó bent mért pont.
+- **Mi megy át** (a megosztott helyzetben és lekéréskor is): a mostani tartózkodás (hely, név, mióta) és az előző (hely, név, mettől meddig). A buborékban: „Otthon: 13:13 óta” vagy „Itt: 14:02 óta”, alatta „Előtte: Otthon · 08:10 – 12:00”. Névtelen előző helynél a cím (ha a címek be vannak kapcsolva), különben a távolság („1,2 km-re innen”).
+- **„~” jel**: becsült időpont. Kikapcsolt megosztásnál ritkák a mérések, ezért az érkezés vagy indulás csak két mérés közé tehető; ilyenkor a pontosan nem ismert időt „~” jelöli.
+- **Kikapcsolt megosztásnál** (készenlétben) a telefon ritkán egy-egy pontot kér: a Wi-Fi elvesztése után 4 (szükség esetén 8) perccel műholdasan, a visszatérése után 20 mp-cel, és 30 percenként energiatakarékosan (Wi-Fi / cella). Az éjszakai Wi-Fi-kiesés nem számít indulásnak (a pont ilyenkor bent van). A Szűrő naplóban „helyellenőrzés” sorok látszanak.
+- **Régebbi verzió**: a régi „Otthon: … óta” adat átkerül; egy régi appot használó társnál csak a saját helyek neve látszik, az előző hely nem.
 
 ## Sebességhatár-túllépés jelzése
 

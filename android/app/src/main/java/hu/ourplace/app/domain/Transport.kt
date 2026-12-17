@@ -38,14 +38,19 @@ private const val CAR_EXIT_KMH = 8.0
 private const val CAR_EXIT_HOLD_MS = 15_000L
 private const val CAR_EXIT_NO_SENSOR_MS = 60_000L   // lépésérzékelő nélkül hosszabb türelem
 
-/** Ennyi ideje tartó állás után (parkolt, bement a házba) az autós / biciklis mód gyalogosra áll vissza: álló helyen nincs jármű-piktogram. */
+/** Ennyi ideje tartó állás után (parkolt, bement a házba) az autós mód gyalogosra áll vissza: álló helyen nincs jármű-piktogram. */
 const val PARKED_AFTER_MS = 3 * 60_000L
+/** Biciklivel ennyi állás után már gyalogos (a bicikli nem áll sokáig a lámpánál; otthon ne maradjon biciklis a jelzés). */
+const val BIKE_PARKED_AFTER_MS = 90_000L
+/** Biciklis módban ennyi ideig tartó lassúság / sebességadat nélküliség (pl. bent a házban, ahol a pont nem „áll” stabilan) után gyalogos. */
+private const val BIKE_SLOW_EXIT_MS = 120_000L
 
 /**
  * speed: m/s. Becslés, nem járműazonosítás. `walking`: a lépésérzékelő szerint épp lépkedünk-e (null = nincs érzékelő).
  * `stillForMs`: mióta áll a pont (a szűrő „állás” állapota); null = nem áll / nem ismert.
  * Az autós mód rövid megállás és lassú haladás után is megmarad (lámpa, dugó), de:
  *  • [PARKED_AFTER_MS] állás után gyalogosra vált (a jármű parkolt, a személy már a házban van – nincs sebesség, ami leváltaná);
+ *  • biciklivel gyorsabban: [BIKE_PARKED_AFTER_MS] állás, [BIKE_SLOW_EXIT_MS] lassúság, vagy lépések után [WHEEL_EXIT_HOLD_MS];
  *  • lassan (< 8 km/h, vagy sebességadat nélkül) járva, lépésekkel [CAR_EXIT_HOLD_MS] után szintén gyalogos.
  * Biciklire autóból soha nem vált.
  */
@@ -53,9 +58,12 @@ fun updateTransport(previous: TransportState, speed: Double?, now: Long, manual:
     if (manual != null) return TransportState(manual, null, now)
     if (stillForMs != null && stillForMs >= PARKED_AFTER_MS && previous.mode != TransportMode.WALK) return TransportState(TransportMode.WALK, null, now)
     val car = previous.mode == TransportMode.CAR
+    val bike = previous.mode == TransportMode.BIKE
+    if (bike && stillForMs != null && stillForMs >= BIKE_PARKED_AFTER_MS) return TransportState(TransportMode.WALK, null, now)
     if (speed == null || !speed.isFinite() || speed < 0.8) {
-        // Autóból kiszállva, bent járkálva nincs használható sebesség: a tartós lépésjelzés önmagában is elég
+        // Járműből kiszállva, bent járkálva nincs használható sebesség: a tartós lépésjelzés önmagában is elég
         if (car && walking == true) return advance(previous, TransportMode.WALK, now, CAR_EXIT_HOLD_MS)
+        if (bike) return advance(previous, TransportMode.WALK, now, if (walking == true) WHEEL_EXIT_HOLD_MS else BIKE_SLOW_EXIT_MS)
         return previous.copy(candidate = null, candidateAt = now)
     }
     val kmh = speed * 3.6

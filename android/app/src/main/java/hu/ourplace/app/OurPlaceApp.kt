@@ -262,7 +262,7 @@ class AppGraph(val app: Application) {
         scope.launch { engine.state.map { it.point }.filterNotNull().first().let { offlineMap.ensure(it.lat, it.lng) } }
     }
 
-    /** A webes `online` esemény megfelelője: hálózat-visszatérés / hálózatváltás után azonnal újracsatlakozunk és újraközlünk. */
+    /** A webes `online` esemény megfelelője: hálózat-visszatérés / hálózatváltás után azonnal újracsatlakozunk és újraközlünk; a Wi-Fi-váltás a saját hely ellenőrzését is indítja. */
     private var lastNetWake = 0L
     /** Hálózatváltás figyelése: újracsatlakozás a szobákhoz, offline térkép frissítése. */
     private fun watchNetwork() {
@@ -276,6 +276,12 @@ class AppGraph(val app: Application) {
                     lastNetWake = now
                     main.post { peers.wake(); offlineMap.ensureLast() }
                 }
+                // Wi-Fi ↔ mobil: a saját hely ellenőrzéséhez (a Wi-Fi elvesztése / visszatérése az indulás / érkezés jele)
+                override fun onCapabilitiesChanged(network: android.net.Network, caps: android.net.NetworkCapabilities) {
+                    val wifi = caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)
+                    main.post { engine.onNetwork(wifi) }
+                }
+                override fun onLost(network: android.net.Network) { main.post { engine.onNetwork(false) } }
             })
         }
     }

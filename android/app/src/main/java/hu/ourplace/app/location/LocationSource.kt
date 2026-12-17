@@ -8,6 +8,7 @@
 //   • toFix – Location → RawFix
 //   • fixes(): Fused ág (kérés, gyors fix, őrkutya)
 //   • fixes(): LocationManager tartalék ág
+//   • single() – egyetlen pont (a saját hely ellenőrzéséhez, amikor a követés nem fut)
 // ══════════════════════════════════════════════════════════════════════════════
 
 package hu.ourplace.app.location
@@ -126,5 +127,34 @@ class LocationSource(context: Context) {
             cleanup = { lm.removeUpdates(gps); lm.removeUpdates(net) }
         }
         awaitClose { cleanup(); runCatching { if (brief?.isHeld == true) brief.release() } }
+    }
+
+    // ───────── Egyetlen pont ─────────
+    /**
+     * Egyetlen friss pont, amikor a követés nem fut (pl. kikapcsolt megosztásnál a saját hely ellenőrzése): [high] = műholdas
+     * pontosság, különben energiatakarékos (Wi-Fi / cella). [timeoutMs] után null. Szimulált pontot nem ad vissza.
+     */
+    @SuppressLint("MissingPermission")
+    suspend fun single(high: Boolean, timeoutMs: Long = 30_000L): RawFix? = kotlinx.coroutines.withTimeoutOrNull(timeoutMs) {
+        kotlinx.coroutines.suspendCancellableCoroutine<RawFix?> { cont ->
+            /** Egyszeri eredmény (a lekésett vagy kettős válasz nem számít). */
+            fun done(l: Location?) { if (cont.isActive) cont.resumeWith(Result.success(l?.takeIf { !it.isSimulated() }?.toFix(if (high) "gps" else "network"))) }
+            runCatching {
+                if (hasPlayServices) {
+                    val cts = CancellationTokenSource()
+                    fused.getCurrentLocation(if (high) Priority.PRIORITY_HIGH_ACCURACY else Priority.PRIORITY_BALANCED_POWER_ACCURACY, cts.token)
+                        .addOnSuccessListener { done(it) }.addOnFailureListener { done(null) }
+                    cont.invokeOnCancellation { cts.cancel() }
+                } else {
+                    val lm = app.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+                    val prov = if (high && lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) LocationManager.GPS_PROVIDER else LocationManager.NETWORK_PROVIDER
+                    if (Build.VERSION.SDK_INT >= 30) {
+                        val cs = android.os.CancellationSignal()
+                        lm.getCurrentLocation(prov, cs, app.mainExecutor) { done(it) }
+                        cont.invokeOnCancellation { cs.cancel() }
+                    } else done(lm.getLastKnownLocation(prov))
+                }
+            }.onFailure { done(null) }
+        }
     }
 }

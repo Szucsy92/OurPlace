@@ -252,18 +252,18 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
             .distinctBy { it.deviceId }.map { e -> RemotePerson(e.deviceId, e.name, avatar = net.avatars[e.deviceId], online = false) }
         (net.people.values + offline).map { p -> colors[p.deviceId]?.let { p.copy(color = it) } ?: p }.sortedWith(compareBy<RemotePerson>({ !it.online }).thenComparator { a, b -> coll.compare(a.name, b.name) })
     }
-    val mapPeople = remember(profile, selfTrack, remote, self.heading, self.battery, self.speed, selfColor, self.stoppedSince, meeting, self.wifiSnapped, self.still, self.point, self.place) {
+    val mapPeople = remember(profile, selfTrack, remote, self.heading, self.battery, self.speed, selfColor, self.stoppedSince, meeting, self.wifiSnapped, self.still, self.point, self.place, self.stay, self.prevStay) {
         // Ha engem a Wi-Fi a mentett pontra rögzített, a mellettem álló társ jelölője is oda kerül (csak az én képernyőmön)
         val home = self.point?.takeIf { self.wifiSnapped && self.still }
         buildList {
-            if (profile != null && selfTrack.isNotEmpty()) add(MapPerson(SELF, profile!!.name, profile!!.avatar, selfColor, selfTrack, true, self.heading, self.battery, self.stoppedSince, self.speed, meeting, place = self.place,
+            if (profile != null && selfTrack.isNotEmpty()) add(MapPerson(SELF, profile!!.name, profile!!.avatar, selfColor, selfTrack, true, self.heading, self.battery, self.stoppedSince, self.speed, meeting, place = self.place, stay = self.stay, prevStay = self.prevStay,
                 car = self.transport == hu.ourplace.app.domain.TransportMode.CAR))
             for (p in remote) if (p.sharing && p.points.isNotEmpty()) add(MapPerson(p.deviceId, p.name, p.avatar, p.color, p.points.let { pts ->
                 val l = pts.last()
                 if (home != null && p.online && p.stoppedSince != null && hu.ourplace.app.domain.distanceMeters(LatLng(l.lat, l.lng), home) <= 15.0)
                     pts.dropLast(1) + l.copy(lat = home.lat, lng = home.lng) else pts
             }, false, p.heading, p.battery?.toInt(), p.stoppedSince, p.speed, p.meeting && p.online, 
-                p.nav?.takeIf { p.online }?.line ?: emptyList(), p.measurementAt, online = p.online, place = p.place,
+                p.nav?.takeIf { p.online }?.line ?: emptyList(), p.measurementAt, online = p.online, place = p.place, stay = p.stay, prevStay = p.prevStay,
                 car = p.online && p.transport == hu.ourplace.app.domain.TransportMode.CAR))
         }
     }
@@ -951,12 +951,34 @@ fun PersonBubble(person: MapPerson, people: List<MapPerson>, addressAllowed: Boo
                 if (roadFailed) Txt("Az útvonal most nem érhető el.", size = 10f, color = pal.mutedForeground, align = TextAlign.Center)
             }
         }
-        Txt(stopLabel(person.stoppedSince, clock, moving), size = 11f, color = pal.mutedForeground)
-        person.place?.takeIf { it.left == null || clock - it.left < 24 * 3_600_000L }?.let { v ->
-            val day = java.text.SimpleDateFormat("MM.dd", Locale.US)
-            val time = java.text.SimpleDateFormat("HH:mm", Locale.US)
-            fun at(t: Long) = (if (day.format(java.util.Date(t)) == day.format(java.util.Date(clock))) "" else day.format(java.util.Date(t)) + " ") + time.format(java.util.Date(t))
+        // ── Tartózkodás: hol és mióta van, honnan jött (bármely helyen; mentett helyen a nevével) ──
+        val day = remember { java.text.SimpleDateFormat("MM.dd", Locale.US) }; val time = remember { java.text.SimpleDateFormat("HH:mm", Locale.US) }
+        /** Időpont: ma csak óra:perc, más napon dátummal; becsült időnél (ritka mérés) „~”. */
+        fun at(t: Long, approx: Boolean = false) = (if (approx) "~" else "") +
+            (if (day.format(java.util.Date(t)) == day.format(java.util.Date(clock))) "" else day.format(java.util.Date(t)) + " ") + time.format(java.util.Date(t))
+        val stay = person.stay
+        val prev = person.prevStay?.takeIf { it.left != null && clock - it.left < 24 * 3_600_000L }
+        // Az előző hely címe (ha nem mentett hely): a megnyitott buborékhoz egyszer lekérve, gyorsítótárból azonnal
+        var prevAddr by remember(prev?.lat, prev?.lng) { mutableStateOf(prev?.takeIf { it.name == null }?.let { hu.ourplace.app.data.cachedAddress(it.lat, it.lng, 30.0)?.title }) }
+        LaunchedEffect(prev?.lat, prev?.lng, addressAllowed) {
+            val pv = prev ?: return@LaunchedEffect
+            if (pv.name != null || prevAddr != null || !addressAllowed) return@LaunchedEffect
+            prevAddr = runCatching { hu.ourplace.app.data.lookupAddress(pv.lat, pv.lng, 30.0).title }.getOrNull()
+        }
+        // A tartózkodás megbízhatóbb a szűrő „mióta áll” jelzésénél (az bent járkálva újraindul): ha van, az áll helyette
+        if (stay == null) Txt(stopLabel(person.stoppedSince, clock, moving), size = 11f, color = pal.mutedForeground)
+        if (stay != null) Txt("${stay.name ?: "Itt"}: ${at(stay.since, stay.approx)} óta", size = 11f, weight = 600)
+        else if (person.prevStay == null) person.place?.takeIf { it.left == null || clock - it.left < 24 * 3_600_000L }?.let { v ->
+            // régebbi verziójú társ: csak a mentett helyes adat jön
             Txt(if (v.left == null) "${v.name}: ${at(v.since)} óta" else "${v.name}: ${at(v.since)} – ${at(v.left)}", size = 11f, weight = 600)
+        }
+        if (prev != null) {
+            val label = prev.name ?: prevAddr ?: last?.let { l ->
+                val dm = distanceMeters(LatLng(prev.lat, prev.lng), LatLng(l.lat, l.lng))
+                (if (dm < 1000) "${Math.round(dm)} m" else "%.1f km".format(Locale.US, dm / 1000).replace('.', ',')) + "-re innen"
+            } ?: "előző hely"
+            Txt("Előtte: $label · ${at(prev.since, prev.approx)} – ${at(prev.left!!, prev.leftApprox)}", size = 11f, color = pal.mutedForeground,
+                align = TextAlign.Center, lineHeight = 15f)
         }
     }
 }
