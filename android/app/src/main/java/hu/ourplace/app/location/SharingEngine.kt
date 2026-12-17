@@ -405,6 +405,11 @@ class SharingEngine(
             val now = System.currentTimeMillis(); val s = _state.value
             updateDeepSleep(now)
             recordPower(now)
+            // Biztonsági háló: kikapcsolt képernyővel semmi sem „látható” – ha valamiért bent ragadt (pl. elmaradt életciklus-jelzés), itt elengedjük
+            if (visible && !(ctx.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).isInteractive) {
+                logNote("láthatóság bent ragadt kikapcsolt képernyővel – visszaállítva")
+                scope.launch(Dispatchers.Main) { setVisible(false); peers().setWatching(false) }
+            }
             val p = s.point ?: continue
             val paused = curInterval == PAUSED_GPS_MS
             if ((!paused && now - lastFixAt < 8000) || !physicallyStill || stepping || sensors.steps.active(now)) continue

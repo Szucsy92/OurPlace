@@ -28,9 +28,8 @@ fun powerStateOf(c: PowerContext, intervalMs: Long, deepSleep: Boolean): PowerSt
     else -> PowerState.ECO
 }
 
-/** A szolgáltatás wake lockja: megosztás közben tart, kivéve mélyalvásban (SharingService). */
-/** A szolgáltatás csak pontos módban (látható / navigáció / néző) tartja ébren a CPU-t; takarékos módban alhat. */
-fun wakeLockHeld(c: PowerContext, deepSleep: Boolean) = (c.sharing || c.navigating) && precise(c) && !deepSleep
+/** A szolgáltatás wake lockja (SharingService): pontos módban (látható / navigáció / néző) tart, takarékos módban és mélyalvásban nem. */
+fun wakeLockHeld(c: PowerContext, deepSleep: Boolean) = precise(c) && !deepSleep
 
 /** Napi energia-napló: idő állapotonként, küldött üzenetek, ellenőrzések, akku. */
 class PowerStats {

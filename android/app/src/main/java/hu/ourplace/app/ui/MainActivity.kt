@@ -134,7 +134,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); handleIntent(intent) }
     override fun onResume() { super.onResume(); updateKeepOn(); refreshPerms(); graph.peers.wake(); checkLocationSettings() }
-    override fun onDestroy() { runCatching { unregisterReceiver(screenRx) }; ProcessLifecycleOwner.get().lifecycle.removeObserver(appVisible); super.onDestroy() }
+    override fun onDestroy() {
+        runCatching { unregisterReceiver(screenRx) }
+        // Kisöprés a legutóbbiak közül / kilépés: az ablak azonnal megszűnik, a folyamat „háttérbe került” jelzése (~0,7 mp
+        // késéssel) már nem érne ide – a „látható” különben órákig bent ragadna (pontos GPS, és a társak is nekünk küldenének).
+        if (!isChangingConfigurations) { started = false; syncVisible() }
+        ProcessLifecycleOwner.get().lifecycle.removeObserver(appVisible)
+        super.onDestroy()
+    }
 
     // ───────── Képernyő ébren tartása (csak feloldott telefonon) ─────────
     private val screenRx = object : android.content.BroadcastReceiver() {
