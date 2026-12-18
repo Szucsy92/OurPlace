@@ -45,7 +45,7 @@ data class Waypoint(val id: String, val name: String, val lat: Double, val lng: 
 // ───────── Útvonal ─────────
 /**
  * Egy manőver (forduló, lehajtó, körforgalom…). Az indexek a teljes útvonal pontjaira mutatnak; `alert`: előre
- * jelzés („Forduljon jobbra a Fő utcára”), `pre`: a manőver pontján mondandó szöveg.
+ * jelzés („Fordulj jobbra a Fő utcára”), `pre`: a manőver pontján mondandó szöveg.
  */
 data class Maneuver(val type: Int, val text: String, val alert: String?, val pre: String?, val street: String?,
                     val begin: Int, val end: Int, val lengthM: Double, val timeS: Double, val leg: Int, val names: List<String> = emptyList(),
@@ -256,20 +256,20 @@ internal fun osrmText(type: String, mod: String, exit: Int, road: String): Pair<
     val on = if (road.isNotEmpty()) " – $road" else ""
     /** A manőver típusa és iránya (ikonhoz, bemondáshoz). */
     fun turn(): Pair<Int, String> = when (mod) {
-        "uturn" -> 12 to "Forduljon vissza$on"
-        "sharp right" -> 11 to "Forduljon élesen jobbra$on"; "right" -> 10 to "Forduljon jobbra$on"; "slight right" -> 9 to "Tartson enyhén jobbra$on"
-        "sharp left" -> 14 to "Forduljon élesen balra$on"; "left" -> 15 to "Forduljon balra$on"; "slight left" -> 16 to "Tartson enyhén balra$on"
-        else -> 8 to "Haladjon tovább egyenesen$on"
+        "uturn" -> 12 to "Fordulj vissza$on"
+        "sharp right" -> 11 to "Fordulj élesen jobbra$on"; "right" -> 10 to "Fordulj jobbra$on"; "slight right" -> 9 to "Tarts enyhén jobbra$on"
+        "sharp left" -> 14 to "Fordulj élesen balra$on"; "left" -> 15 to "Fordulj balra$on"; "slight left" -> 16 to "Tarts enyhén balra$on"
+        else -> 8 to "Haladj tovább egyenesen$on"
     }
     return when (type) {
-        "depart" -> 1 to "Induljon el$on"
-        "arrive" -> (if (mod.contains("right")) 5 else if (mod.contains("left")) 6 else 4) to "Megérkezett az úti célhoz"
-        "roundabout", "rotary", "exit roundabout", "exit rotary" -> 26 to (if (exit > 0) "A körforgalomból ${article(exit.toString())} $exit. kijáraton hajtson ki$on" else "Hajtson be a körforgalomba$on")
-        "on ramp" -> (if (mod.contains("left")) 19 else 18) to "Hajtson fel a felhajtón$on"
-        "off ramp" -> (if (mod.contains("left")) 21 else 20) to "Hajtson le a lehajtón$on"
-        "merge" -> 25 to "Csatlakozzon a forgalomhoz$on"
-        "fork" -> if (mod.contains("left")) 24 to "Az elágazásnál tartson balra$on" else if (mod.contains("right")) 23 to "Az elágazásnál tartson jobbra$on" else 22 to "Az elágazásnál haladjon egyenesen$on"
-        "new name", "continue" -> if (mod == "straight" || mod.isEmpty()) 8 to "Haladjon tovább$on" else turn()
+        "depart" -> 1 to "Indulj el$on"
+        "arrive" -> (if (mod.contains("right")) 5 else if (mod.contains("left")) 6 else 4) to "Megérkeztél"
+        "roundabout", "rotary", "exit roundabout", "exit rotary" -> 26 to (if (exit > 0) "A körforgalomból ${ordinalWithArticle(exit)} kijáraton hajts ki$on" else "Hajts be a körforgalomba$on")
+        "on ramp" -> (if (mod.contains("left")) 19 else 18) to "Hajts fel$on"
+        "off ramp" -> (if (mod.contains("left")) 21 else 20) to "Hajts le$on"
+        "merge" -> 25 to "Sorolj be a forgalomba$on"
+        "fork" -> if (mod.contains("left")) 24 to "Az elágazásnál tarts balra$on" else if (mod.contains("right")) 23 to "Az elágazásnál tarts jobbra$on" else 22 to "Az elágazásnál haladj egyenesen$on"
+        "new name", "continue" -> if (mod == "straight" || mod.isEmpty()) 8 to "Haladj tovább$on" else turn()
         else -> turn()
     }
 }

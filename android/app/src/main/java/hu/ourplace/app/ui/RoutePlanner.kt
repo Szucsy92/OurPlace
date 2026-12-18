@@ -253,7 +253,7 @@ fun RoutePlannerSheet(people: List<PersonTarget>, compact: Boolean, onCompact: (
                         onDismiss = { nav.markOffered(v) }) }
                     favs.filter { it.kind == FavKind.STAR }.take(5).forEach { f -> HitRow("star", f.name, "Kedvenc", pal.primary) { add(f.name, f.pos) } }
                     val recent = rankVisits(visits, System.currentTimeMillis()).filter { v -> favs.none { distanceMeters(it.pos, v.pos) < SAME_PLACE_M } }.take(6)
-                    if (recent.isNotEmpty()) Txt("Korábbi úticélok", size = 12f, weight = 600, color = pal.mutedForeground, modifier = Modifier.padding(start = 8.dp, top = 6.dp))
+                    if (recent.isNotEmpty()) Txt("Korábbi úti célok", size = 12f, weight = 600, color = pal.mutedForeground, modifier = Modifier.padding(start = 8.dp, top = 6.dp))
                     recent.forEach { v -> HitRow("history", v.name, "${v.count}× · ${java.text.SimpleDateFormat("MMM d.", Locale("hu")).format(Date(v.lastAt))}", pal.mutedForeground,
                         onRemove = { nav.removeVisit(v) }) { add(v.name, v.pos) } }
                     people.take(4).forEach { p -> HitRow("user-round", p.name, "Szobatárs – a mostani helye", parseColor(p.color)) { add(p.name, p.at) } }

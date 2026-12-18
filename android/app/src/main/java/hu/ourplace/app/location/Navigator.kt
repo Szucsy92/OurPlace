@@ -335,7 +335,7 @@ class Navigator(
             offerAsks++
             val offer = ReturnOffer(gain, enterM); _offer.value = offer
             val min = Math.round(gain / 60).toInt()
-            cues.tryEmit(NavCue("route", "Autópálya: $min perccel gyorsabb")); say("Visszamenjek az autópályára? Körülbelül $min perccel gyorsabb lenne.")
+            cues.tryEmit(NavCue("route", "Autópálya: $min perccel gyorsabb")); say("Visszamenjünk az autópályára? Körülbelül $min perccel hamarabb odaérünk.")
             delay(45_000)
             if (_offer.value === offer) { _offer.value = null; offerNotBefore = System.currentTimeMillis() + 180_000 }
         }
@@ -580,7 +580,7 @@ class Navigator(
             _detour.value = offer
             val why = worst?.let { incidentPhrase(it, it.from - along) + " " } ?: ""
             engine.logNote("Forgalom: kerülő ajánlat, −$min perc")
-            say(why + "Kerülő úton körülbelül $min perccel gyorsabb. Szeretné kerülő úton folytatni?", flush = true)
+            say(why + "Kerülő úton körülbelül $min perccel gyorsabb. Menjünk kerülő úton?", flush = true)
             // Válasz nélkül marad az eredeti út (a következő frissítéskor újra mérlegelünk)
             delay(60_000)
             if (_detour.value === offer) _detour.value = null
@@ -603,7 +603,7 @@ class Navigator(
         hint = null; speechFor = -1; spoken.clear(); preset = -1; offSince = 0
         traffic.seed(o.route, o.list); _navTraffic.value = o.route to o.list
         cues.tryEmit(NavCue("route", "Kerülő úton tovább"))
-        say("Rendben, kerülő úton folytatjuk.", flush = true)
+        say("Rendben, megyünk kerülő úton.", flush = true)
         sendPeers(true)
     }
 
@@ -612,7 +612,7 @@ class Navigator(
         val o = _detour.value ?: return
         _detour.value = null
         detourQuietUntil = System.currentTimeMillis() + 10 * 60_000; detourDeclinedGain = o.gainS
-        say("Rendben, maradunk az útvonalon.", flush = true)
+        say("Rendben, maradunk az eredeti úton.", flush = true)
     }
 
     private var planJob: Job? = null
@@ -657,7 +657,7 @@ class Navigator(
         resetLimit()
         engine.setNavigating(true)
         if (prefs.value.navVoice) voice.warm()
-        // az első bemondás („Haladjon tovább a … utcán, majd …”) az első helyzettel jön
+        // az első bemondás („Haladj tovább a … utcán, majd …”) az első helyzettel jön
         sendPeers(true)
         watch?.cancel()
         watch = scope.launch { engine.state.mapNotNull { s -> s.point?.let { Triple(it, s.acc, s.speed) } }.distinctUntilChanged().collect { (p, acc, sp) -> onPosition(p, acc, sp) } }
@@ -733,8 +733,8 @@ class Navigator(
                 val sideText: String? = when (side) { 1 -> "jobb oldalon"; -1 -> "bal oldalon"; else -> null }
                 val msg = "Megérkeztél" + (leg?.let { ": ${it.name}" } ?: "") + (sideText?.let { " ($it)" } ?: "")
                 val who = leg?.name?.takeIf { n -> n.isNotBlank() }?.let { n -> cap(article(n)) + " " + n } ?: "Az úti cél"
-                val sideSpeech = if (sideText != null) " $who $sideText található." else ""
-                say("Megérkezett az úti célhoz.$sideSpeech"); cues.tryEmit(NavCue("flag", msg)); notifText.value = msg
+                val sideSpeech = if (sideText != null) " $who a $sideText van." else ""
+                say("Megérkeztél.$sideSpeech"); cues.tryEmit(NavCue("flag", msg)); notifText.value = msg
                 navNotif.value = NavNotif("Megérkeztél", leg?.name, "flag", 0, ++alertSeq)
                 peers().sendNav(null)
                 scope.launch { delay(8000); if (_active.value?.arrived == true) stop(silent = true) }
@@ -743,12 +743,12 @@ class Navigator(
             if (leg != null) {
                 // köztes megálló: a következő szakasz indul (az útvonal ugyanaz, a megállólista rövidül)
                 _active.value = a.copy(legStops = a.legStops.drop(1), progress = pr, offRoute = false)
-                say("Megérkezett: ${leg.name}. Folytatjuk a következő megállóhoz."); cues.tryEmit(NavCue("flag", "Megálló: ${leg.name}"))
+                say("Itt vagy: ${leg.name}. Irány a következő megálló."); cues.tryEmit(NavCue("flag", "Megálló: ${leg.name}"))
                 return
             }
         }
         _active.value = a.copy(progress = pr, offRoute = snap.off > limit)
-        // ── Bemondások: „Haladjon tovább …, majd …”, előre jelzés (3 km / 1 km / pár száz méter), a manőver pontján rövid felszólítás ──
+        // ── Bemondások: „Haladj tovább …, majd …”, előre jelzés (3 km / 1 km / pár száz méter), a manőver pontján rövid felszólítás ──
         val ni = pr.next
         if (ni != null) {
             val m = r.maneuvers[ni]
@@ -832,7 +832,7 @@ class Navigator(
         }
         when (st) {
             Stage.CONTINUE -> {
-                // Közeli manőver (a „pár száz méter” ablakon belül): nincs „haladjon tovább …, majd …” – a táv szerinti
+                // Közeli manőver (a „pár száz méter” ablakon belül): nincs „haladj tovább …, majd …” – a táv szerinti
                 // előre jelzés és a „most” elég, különben ugyanaz hangozna el kétszer egymás után
                 val shortM = if (slow) 90.0 else maxOf(220.0, v * 13)
                 if (dist <= shortM * 1.3) return
@@ -842,7 +842,7 @@ class Navigator(
                 if (sayRoad && road != null) lastRoadSaid = road
                 say(continuePhrase(cur, dist, tm, sayRoad, names, prevT))
                 // Ha a mondat a következő manővert a távjával már bejelentette, a hamarosan jövő azonos előre jelzést nem
-                // mondjuk el újra (pl. „…, majd 1,2 km múlva hajtson ki” után 10 mp-cel ne jöjjön „1 kilométer múlva hajtson ki”)
+                // mondjuk el újra (pl. „…, majd 1,2 km múlva hajts ki” után 10 mp-cel ne jöjjön „1 kilométer múlva hajts ki”)
                 if (dist <= FAR_NEXT_M) {
                     if (dist < 3500) spoken.add(Stage.KM3)
                     if (dist < 1600) spoken.add(Stage.KM1)
@@ -868,7 +868,7 @@ class Navigator(
         val a = _active.value ?: return
         lastReroute = System.currentTimeMillis()
         _active.value = a.copy(rerouting = true)
-        cues.tryEmit(NavCue("route", "Újratervezés…")); say("Útvonal újratervezése.")
+        cues.tryEmit(NavCue("route", "Újratervezés…")); say("Újratervezem az utat.")
         scope.launch {
             // Menetirány csak a GPS-ből (az iránytű a telefon tájolása – tartóban / zsebben rossz irányba kényszerítené az útvonalat)
             val heading = engine.travelCourse()

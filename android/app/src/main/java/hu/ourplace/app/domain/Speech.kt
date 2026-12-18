@@ -1,15 +1,15 @@
 // ══════════════════════════════════════════════════════════════════════════════
-// Speech.kt — A navigáció magyar bemondásai
+// Speech.kt — A navigáció magyar bemondásai (tegezve, közvetlen hangnemben)
 //
-// Saját, rövid és nem ismétlődő mondatok a manőverekből: „Haladjon tovább a Csillagfény utcán 2 kilométert, majd
-// forduljon jobbra a Fő utca felé.” – előre jelzés 3 és 1 kilométerrel (gyors úton), városban pár száz méterrel, a
+// Saját, rövid és nem ismétlődő mondatok a manőverekből: „Haladj tovább a Csillagfény utcán 2 kilométert, majd
+// fordulj jobbra a Fő utca felé.” – előre jelzés 3 és 1 kilométerrel (gyors úton), városban pár száz méterrel, a
 // manőver pontján egy rövid felszólítás. Autópályán felhajtó / lehajtó (kijárat száma, irány), körforgalomnál a
 // kijárat sorszáma. A névelő (a / az) és a ragok (utcán, úton, az M7-es autópályán) a név alapján.
 //
 // Részei:
 //   • névelő, rag: article / onRoad / toward
 //   • actionPhrase – mit kell tenni (táv nélkül)
-//   • continuePhrase – „Haladjon tovább …, majd …”
+//   • continuePhrase – „Haladj tovább …, majd …”
 //   • Stage / nextStage – mikor mit mondjunk (egy manőverhez minden szakasz egyszer)
 // ══════════════════════════════════════════════════════════════════════════════
 
@@ -96,7 +96,7 @@ private fun target(m: Maneuver): String? = m.streetName ?: m.ref
  * a továbbhaladásnál, egyszer mondja, a manővereknél csak az irányt; NAV – csak az irány és a táv (3 km, 1 km, ott).
  */
 enum class VoiceMode(val key: String, val label: String) {
-    INFO("info", "Informatív"), NORMAL("normal", "Normál"), NAV("nav", "Navigáció");
+    INFO("info", "Részletes"), NORMAL("normal", "Normál"), NAV("nav", "Rövid");
     /** A következő hangmód (körbe). */
     fun next() = entries[(ordinal + 1) % entries.size]
     companion object { fun of(k: String?) = entries.firstOrNull { it.key == k } ?: NORMAL }
@@ -110,36 +110,36 @@ fun actionPhrase(m: Maneuver, names: Boolean = true, prev: Maneuver? = null): St
     val t = target(m)
     val to = t?.let { " ${toward(it)}" } ?: ""
     return when (m.type) {
-        4, 5, 6 -> when (m.type) { 5 -> "megérkezik, az úti cél jobb oldalon lesz"; 6 -> "megérkezik, az úti cél bal oldalon lesz"; else -> "megérkezik az úti célhoz" }
-        9 -> "tartson jobbra$to"; 10 -> "forduljon jobbra$to"; 11 -> "forduljon élesen jobbra$to"
-        16 -> "tartson balra$to"; 15 -> "forduljon balra$to"; 14 -> "forduljon élesen balra$to"
-        12, 13 -> "forduljon vissza"
+        4, 5, 6 -> when (m.type) { 5 -> "megérkezel, a cél a jobb oldalon lesz"; 6 -> "megérkezel, a cél a bal oldalon lesz"; else -> "megérkezel" }
+        9 -> "tarts jobbra$to"; 10 -> "fordulj jobbra$to"; 11 -> "fordulj élesen jobbra$to"
+        16 -> "tarts balra$to"; 15 -> "fordulj balra$to"; 14 -> "fordulj élesen balra$to"
+        12, 13 -> "fordulj vissza"
         17, 18, 19 -> {
             val side = when (m.type) { 18 -> " jobbra"; 19 -> " balra"; else -> "" }
-            "hajtson fel$side a felhajtóra" + (m.ref?.let { " ${toward(it)}" } ?: m.toward?.let { " ${signToward(it)}" } ?: to)
+            "hajts fel$side a felhajtóra" + (m.ref?.let { " ${toward(it)}" } ?: m.toward?.let { " ${signToward(it)}" } ?: to)
         }
         20, 21 -> {
             val n = m.exitNo?.substringBefore(',')?.trim()?.takeWhile { it.isDigit() }.orEmpty()
-            (if (n.isNotEmpty()) "hajtson le ${article(n)} $n-${numSuffix(n)} kijáraton" else "hajtson le a kijáraton") + (m.toward?.let { " ${signToward(it)}" } ?: to)
+            (if (n.isNotEmpty()) "hajts le ${article(n)} $n-${numSuffix(n)} kijáraton" else "hajts le a kijáraton") + (m.toward?.let { " ${signToward(it)}" } ?: to)
         }
-        22 -> "haladjon egyenesen$to"; 23 -> "tartson jobbra$to"; 24 -> "tartson balra$to"
-        25, 37, 38 -> "csatlakozzon a forgalomhoz" + (m.ref?.let { " ${onRoad(it) ?: toward(it)}" } ?: "")
-        26 -> if (m.exitCount > 0) "a körforgalomból ${ordinalWithArticle(m.exitCount)} kijáraton hajtson ki$to" else "hajtson be a körforgalomba"
-        27 -> "hajtson ki a körforgalomból$to"
-        28 -> "hajtson fel a kompra"; 29 -> "hajtson le a kompról"
-        else -> "haladjon tovább$to"
+        22 -> "haladj egyenesen$to"; 23 -> "tarts jobbra$to"; 24 -> "tarts balra$to"
+        25, 37, 38 -> "sorolj be a forgalomba" + (m.ref?.let { " ${onRoad(it) ?: toward(it)}" } ?: "")
+        26 -> if (m.exitCount > 0) "a körforgalomból ${ordinalWithArticle(m.exitCount)} kijáraton hajts ki$to" else "hajts be a körforgalomba"
+        27 -> "hajts ki a körforgalomból$to"
+        28 -> "hajts fel a kompra"; 29 -> "hajts le a kompról"
+        else -> "haladj tovább$to"
     }
 }
 
 /**
- * Autópálya / gyorsút elhagyása: a tervező ezt gyakran „tartson jobbra”-ként adja; ha a manőver kijárat (táblaszám,
- * irány-tábla, vagy autópályáról / gyorsútról tér le), „hajtson ki a jobb oldali kijáraton” lesz belőle. Visszaad: "jobb" / "bal" / null.
+ * Autópálya / gyorsút elhagyása: a tervező ezt gyakran „tarts jobbra”-ként adja; ha a manőver kijárat (táblaszám,
+ * irány-tábla, vagy autópályáról / gyorsútról tér le), „hajts ki a jobb oldali kijáraton” lesz belőle. Visszaad: "jobb" / "bal" / null.
  */
 fun exitSide(m: Maneuver, prev: Maneuver?): String? {
     val right = m.type in setOf(9, 20, 23); val left = m.type in setOf(16, 21, 24)
     if (!right && !left) return null
     val fromFast = prev?.ref?.let { it.startsWith("M") || it.startsWith("E") } == true
-    // autópályáról másik autópályára (pl. M0 → M7) nem „kijárat”, hanem „tartson jobbra”
+    // autópályáról másik autópályára (pl. M0 → M7) nem „kijárat”, hanem „tarts jobbra”
     val ontoFast = m.ref?.let { it.startsWith("M") || it.startsWith("E") } == true
     val leaving = m.type == 20 || m.type == 21 || (!ontoFast && (m.exitNo != null || fromFast))
     return if (!leaving) null else if (right) "jobb" else "bal"
@@ -147,63 +147,63 @@ fun exitSide(m: Maneuver, prev: Maneuver?): String? {
 
 /** Kihajtás-mondat (körforgalom / lehajtó). */
 private fun exitPhrase(m: Maneuver, side: String, names: Boolean): String {
-    if (!names) return "hajtson ki a $side oldali kijáraton"
+    if (!names) return "hajts ki a $side oldali kijáraton"
     val n = m.exitNo?.substringBefore(',')?.trim()?.takeWhile { it.isDigit() }.orEmpty()
     val no = if (n.isNotEmpty()) " $n-${numSuffix(n)}" else ""
     val to = m.toward?.let { " ${signToward(it)}" } ?: target(m)?.let { " ${toward(it)}" } ?: ""
-    return "hajtson ki a $side oldali$no kijáraton$to"
+    return "hajts ki a $side oldali$no kijáraton$to"
 }
 
 private val ORD = listOf("első", "második", "harmadik", "negyedik", "ötödik", "hatodik", "hetedik", "nyolcadik")
-/** Körforgalom: „hajtson ki a második kijáraton” (előre jelzésnél „a körforgalomban …”). */
+/** Körforgalom: „hajts ki a második kijáraton” (előre jelzésnél „a körforgalomban …”). */
 fun roundaboutPhrase(m: Maneuver, names: Boolean, inRoundabout: Boolean): String {
-    if (m.exitCount <= 0) return "hajtson be a körforgalomba"
+    if (m.exitCount <= 0) return "hajts be a körforgalomba"
     val to = if (names) target(m)?.let { " ${toward(it)}" } ?: "" else ""
     // névelő a sorszám szerint: „az első”, „a második”, „a harmadik”, „a negyedik”, „az ötödik”…
-    return (if (inRoundabout) "a körforgalomban " else "") + "hajtson ki ${ordinalWithArticle(m.exitCount)} kijáraton$to"
+    return (if (inRoundabout) "a körforgalomban " else "") + "hajts ki ${ordinalWithArticle(m.exitCount)} kijáraton$to"
 }
 
-/** Csak az irány, nevek nélkül: „forduljon jobbra”, „hajtson le a jobb oldali kijáraton”, „a körforgalomból a 2. kijáraton hajtson ki”. */
+/** Csak az irány, nevek nélkül: „fordulj jobbra”, „hajts le a jobb oldali kijáraton”, „a körforgalomból a 2. kijáraton hajts ki”. */
 private fun bareAction(m: Maneuver): String = when (m.type) {
-    4, 5, 6 -> when (m.type) { 5 -> "megérkezik, az úti cél jobb oldalon lesz"; 6 -> "megérkezik, az úti cél bal oldalon lesz"; else -> "megérkezik az úti célhoz" }
-    9, 23 -> "tartson jobbra"; 10 -> "forduljon jobbra"; 11 -> "forduljon élesen jobbra"
-    16, 24 -> "tartson balra"; 15 -> "forduljon balra"; 14 -> "forduljon élesen balra"
-    12, 13 -> "forduljon vissza"
-    17 -> "hajtson fel a felhajtóra"; 18 -> "hajtson fel jobbra a felhajtóra"; 19 -> "hajtson fel balra a felhajtóra"
-    20 -> "hajtson le a jobb oldali kijáraton"; 21 -> "hajtson le a bal oldali kijáraton"
-    22 -> "haladjon egyenesen"
-    25, 37, 38 -> "csatlakozzon a forgalomhoz"
-    26 -> if (m.exitCount > 0) "a körforgalomból ${ordinalWithArticle(m.exitCount)} kijáraton hajtson ki" else "hajtson be a körforgalomba"
-    27 -> "hajtson ki a körforgalomból"
-    28 -> "hajtson fel a kompra"; 29 -> "hajtson le a kompról"
-    else -> "haladjon tovább"
+    4, 5, 6 -> when (m.type) { 5 -> "megérkezel, a cél a jobb oldalon lesz"; 6 -> "megérkezel, a cél a bal oldalon lesz"; else -> "megérkezel" }
+    9, 23 -> "tarts jobbra"; 10 -> "fordulj jobbra"; 11 -> "fordulj élesen jobbra"
+    16, 24 -> "tarts balra"; 15 -> "fordulj balra"; 14 -> "fordulj élesen balra"
+    12, 13 -> "fordulj vissza"
+    17 -> "hajts fel a felhajtóra"; 18 -> "hajts fel jobbra a felhajtóra"; 19 -> "hajts fel balra a felhajtóra"
+    20 -> "hajts le a jobb oldali kijáraton"; 21 -> "hajts le a bal oldali kijáraton"
+    22 -> "haladj egyenesen"
+    25, 37, 38 -> "sorolj be a forgalomba"
+    26 -> if (m.exitCount > 0) "a körforgalomból ${ordinalWithArticle(m.exitCount)} kijáraton hajts ki" else "hajts be a körforgalomba"
+    27 -> "hajts ki a körforgalomból"
+    28 -> "hajts fel a kompra"; 29 -> "hajts le a kompról"
+    else -> "haladj tovább"
 }
 
 /** Nagy kezdőbetű. */
 fun cap(s: String) = s.replaceFirstChar { it.uppercase() }
 
-/** „Haladjon tovább a Csillagfény utcán 2 kilométert, majd forduljon jobbra a Fő utca felé.” */
+/** „Haladj tovább a Csillagfény utcán 2 kilométert, majd fordulj jobbra a Fő utca felé.” */
 fun continuePhrase(current: Maneuver?, distM: Double, next: Maneuver, sayRoad: Boolean = true, names: Boolean = true, prevOfNext: Maneuver? = current): String {
-    // Normál mód: „Haladjon tovább egyenesen a Kossuth utcán, majd forduljon jobbra.” – utcanévvel (ha még nem hangzott el),
+    // Normál mód: „Haladj tovább egyenesen a Kossuth utcán, majd fordulj jobbra.” – utcanévvel (ha még nem hangzott el),
     // de útszám (84106-os út…) és táv nélkül; körforgalomnál a kijárat sorszámával.
     if (!names) {
         val street = if (sayRoad) current?.streetName?.let { onRoad(it) } else null
-        // A következő manőver mindig a távolságával hangzik el („…, majd 1,5 kilométer múlva hajtson ki a jobb oldali kijáraton.”),
+        // A következő manőver mindig a távolságával hangzik el („…, majd 1,5 kilométer múlva hajts ki a jobb oldali kijáraton.”),
         // hogy a „majd” ne tűnjön azonnalinak, és a később jövő „1 kilométer múlva …” ne legyen meglepetés
         val dist = if (distM >= 60) "${spokenDist(distM)} " else ""
         // Messzi manővert (3 km fölött, pl. autópályán 47 km múlva) nem jelzünk előre: azt a 3 km / 1 km bemondás hozza
-        if (distM > FAR_NEXT_M) return listOfNotNull("Haladjon tovább egyenesen", street).joinToString(" ") + "."
-        return listOfNotNull("Haladjon tovább egyenesen", street).joinToString(" ") + ", majd $dist${actionPhrase(next, false, prevOfNext)}."
+        if (distM > FAR_NEXT_M) return listOfNotNull("Haladj tovább egyenesen", street).joinToString(" ") + "."
+        return listOfNotNull("Haladj tovább egyenesen", street).joinToString(" ") + ", majd $dist${actionPhrase(next, false, prevOfNext)}."
     }
     val on = if (!sayRoad) (if (distM >= 950) "egyenesen" else null) else current?.let { c -> (c.streetName ?: c.ref)?.let { onRoad(it) } }
     val how = if (distM >= 950) "${kmWords(distM)}t" else null           // „2 kilométert”
-    val head = listOfNotNull("Haladjon tovább", on, how).joinToString(" ")
+    val head = listOfNotNull("Haladj tovább", on, how).joinToString(" ")
     if (distM > FAR_NEXT_M) return "$head."
     val then = if (distM < 950) "majd ${spokenDist(distM)} ${actionPhrase(next, names, prevOfNext)}" else "majd ${actionPhrase(next, names, prevOfNext)}"
     return "$head, $then."
 }
 
-/** Ennél messzebbi következő manővert a „haladjon tovább” mondat nem említ. */
+/** Ennél messzebbi következő manővert a „haladj tovább” mondat nem említ. */
 const val FAR_NEXT_M = 3000.0
 
 /** Kilométer szóban (bemondáshoz). */
@@ -236,14 +236,14 @@ fun nextStage(dist: Double, speedMs: Double, fast: Boolean, slow: Boolean, done:
 
 // ───────── Navigációs tábla (rövid, lényegre törő) ─────────
 /**
- * A tábla szövege: fő sor a teendő röviden („Hajtson ki a 2. kijáraton”, „Hajtson ki a jobb oldali kijáraton”,
- * „Forduljon balra”), mellék sor a részletek (útszám, kijárat száma, irány, utca) – ez lehet levágva.
+ * A tábla szövege: fő sor a teendő röviden („Hajts ki a 2. kijáraton”, „Hajts ki a jobb oldali kijáraton”,
+ * „Fordulj balra”), mellék sor a részletek (útszám, kijárat száma, irány, utca) – ez lehet levágva.
  */
 fun bannerText(m: Maneuver, prev: Maneuver?): Pair<String, String?> {
     val toward = m.toward?.let { signToward(it) }
     return when {
-        m.type == 26 && m.exitCount > 0 -> "Hajtson ki ${article(m.exitCount.toString())} ${m.exitCount}. kijáraton" to listOfNotNull(target(m), toward).joinToString(" · ").ifEmpty { null }
-        m.type == 26 -> "Hajtson be a körforgalomba" to target(m)
+        m.type == 26 && m.exitCount > 0 -> "Hajts ki ${ordinalWithArticle(m.exitCount)} kijáraton" to listOfNotNull(target(m), toward).joinToString(" · ").ifEmpty { null }
+        m.type == 26 -> "Hajts be a körforgalomba" to target(m)
         exitSide(m, prev) != null -> cap(exitPhrase(m, exitSide(m, prev)!!, false)) to
             listOfNotNull(m.exitNo?.substringBefore(',')?.trim()?.let { "$it. kijárat" }, toward ?: target(m)).joinToString(" · ").ifEmpty { null }
         else -> cap(bareAction(m)) to listOfNotNull(target(m), toward).joinToString(" · ").ifEmpty { null }
