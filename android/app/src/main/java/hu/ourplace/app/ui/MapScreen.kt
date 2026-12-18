@@ -1125,6 +1125,10 @@ fun PersonBubble(person: MapPerson, people: List<MapPerson>, addressAllowed: Boo
                 val since = if (m < 60) "$m perce" else "${m / 60} ó ${m % 60} p óta"
                 Txt("Úton: ${if (prev.leftApprox) "~" else ""}$since", size = 11f, weight = 600)
                 Txt("Indult: $label, ${at(prev.left!!, prev.leftApprox)}", size = 11f, color = pal.mutedForeground, align = TextAlign.Center, lineHeight = 15f)
+            } else if (distanceMeters(LatLng(prev.lat, prev.lng), LatLng(stay.lat, stay.lng)) < 150 || (prev.name != null && prev.name == stay.name)) {
+                // Ugyanoda tért vissza (pl. otthonról el és vissza): az előző (ugyanitteni) tartózkodás helyett a távollét a hasznos
+                Txt("Távol: ${at(prev.left!!, prev.leftApprox)} – ${at(stay.since, stay.approx)}", size = 11f, color = pal.mutedForeground,
+                    align = TextAlign.Center, lineHeight = 15f)
             } else Txt("Előtte: $label · ${at(prev.since, prev.approx)} – ${at(prev.left!!, prev.leftApprox)}", size = 11f, color = pal.mutedForeground,
                 align = TextAlign.Center, lineHeight = 15f)
         }
