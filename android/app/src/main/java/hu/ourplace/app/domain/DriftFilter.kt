@@ -462,7 +462,17 @@ class DriftFilter {
                 return emit(fix, toLL(shown), at, hasSpeed = true, speed = 0.0)
             }
             if (at - initAt!! >= max(ACQ_MAX_MS.toDouble(), 8 * dtS * 1000).toLong()) {
-                say("Indításkor sem 20 s alatt nem állt össze stabil klaszter: a Kalman-szűrő viszi tovább")
+                // Szórt (pl. beltéri) jel, de semmi sem utal mozgásra (se Doppler, se lépés, se tényleges elmozdulás): álló helyzet
+                // ideiglenes horgonnyal a mediánon (gyorsan korrigálható) – nem „mozgás”, ami hamis indulást / utat jelezne
+                if (acq.size >= 3 && initFastHits < 2 && acqStepHits < ACQ_STEP_FIXES && !acqPositionsMoved()) {
+                    val rms = sqrt(acq.sumOf { (it.p.x - est.x).pow(2) + (it.p.y - est.y).pow(2) } / acq.size)
+                    say("Indításkor 20 s alatt sem állt össze stabil klaszter, de mozgásjel nincs: ideiglenes horgony a mediánon (szórás ${f1(rms)} m)")
+                    toStill(est, max(rms * rms, 25.0), acq[0].at)
+                    provisionalUntil = at + PROV_MS
+                    recent = ArrayList(acq.takeLast(8).map { Rec(it.p, it.w, it.at, it.speed) })
+                    return emit(fix, toLL(shown), at, hasSpeed = true, speed = 0.0)
+                }
+                say("Indításkor sem 20 s alatt nem állt össze stabil klaszter, és mozgásjel is van: a Kalman-szűrő viszi tovább")
                 toMoving(est, sigma * sigma); return emit(fix, toLL(est), at)
             }
             return emit(fix, toLL(est), at, hasSpeed = true, speed = null)
