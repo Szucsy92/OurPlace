@@ -501,21 +501,19 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
                 Box(Modifier.align(Alignment.TopEnd).padding(top = btnTop + 52.dp, end = 12.dp).size(44.dp).glass(shape = CircleShape).clip(CircleShape)
                     .clickable { g.updatePrefs { it.copy(mapTheme = if (it.mapTheme == "dark") "light" else "dark") } }, contentAlignment = Alignment.Center) {
                     LIcon(if (prefs.mapTheme == "dark") "sun" else "moon", size = 16.dp) }
-                // Réteg: térkép → Google-műholdkép (ha van kulcs) → MapTiler-műholdkép → hazai légifotó (régi) → térkép
+                // Réteg: térkép → műholdkép (Google; ha nincs kulcs vagy nem ad képet, helyette a MapTiler) → hazai légifotó (régi) → térkép
                 val imagery = prefs.satellite || prefs.ortho || prefs.gsat
                 val hasGoogle = prefs.googleKey.isNotBlank() || hu.ourplace.app.BuildConfig.GOOGLE_KEY.isNotBlank()
                 Box(Modifier.align(Alignment.TopEnd).padding(top = btnTop + 104.dp, end = 12.dp).size(44.dp).glass(shape = CircleShape).indicator(imagery).clip(CircleShape)
                     .clickable {
-                        // (Google, MapTiler, légifotó)
+                        // (Google, MapTiler, légifotó) – a műholdkép lépés: Google, ha van kulcs (kiesésekor magától a MapTiler)
                         val (gs, sat, orto) = when {
                             prefs.ortho -> Triple(false, false, false)
-                            prefs.satellite -> Triple(false, false, true)
-                            prefs.gsat -> Triple(false, true, false)
-                            hasGoogle -> Triple(true, false, false)
-                            else -> Triple(false, true, false)
+                            prefs.satellite || prefs.gsat -> Triple(false, false, true)
+                            else -> Triple(hasGoogle, !hasGoogle, false)
                         }
                         g.updatePrefs { it.copy(gsat = gs, satellite = sat, ortho = orto) }
-                        toasts.post(ToastMsg("info", when { orto -> "Légifotó (2015–16)"; gs -> "Műholdkép (Google)"; sat -> "Műholdkép (MapTiler)"; else -> "Térkép" }, icon = "layers", ms = 2000, group = "layer"))
+                        toasts.post(ToastMsg("info", when { orto -> "Légifotó (2015–16)"; gs || sat -> "Műholdkép"; else -> "Térkép" }, icon = "layers", ms = 2000, group = "layer"))
                     }, contentAlignment = Alignment.Center) {
                     LIcon("layers", size = 17.dp, tint = if (imagery) pal.primary else pal.foreground) }
                 if (imagery) Txt(when { prefs.ortho -> ORTO_ATTRIBUTION; prefs.gsat && googleActive.value -> googleAttribution.value; else -> satAttribution.value }, Modifier.align(Alignment.BottomCenter).padding(bottom = 2.dp + mapInBottom), size = 9f, color = pal.mutedForeground, maxLines = 1)
