@@ -782,23 +782,27 @@ private fun TrafficInfo(list: List<RouteIncident>?, note: String?) {
     }
 }
 
-/** Beállítás: a műholdkép forrása – saját MapTiler-kulcs (üres: a buildbe tett kulcs; annak híján az Esri tartalék). */
+/** Beállítás: a műholdkép forrásai – saját Google- és MapTiler-kulcs (üres: a buildbe tett kulcs; MapTiler híján az Esri tartalék). */
 @Composable
 private fun SatelliteSettings(prefs: hu.ourplace.app.data.Prefs, update: ((hu.ourplace.app.data.Prefs) -> hu.ourplace.app.data.Prefs) -> Unit) {
     val built = hu.ourplace.app.BuildConfig.MAPTILER_KEY.isNotBlank()
     var open by remember { mutableStateOf(false) }
     var key by remember { mutableStateOf(prefs.maptilerKey) }
+    val gBuilt = hu.ourplace.app.BuildConfig.GOOGLE_KEY.isNotBlank()
+    var gKey by remember { mutableStateOf(prefs.googleKey) }
     Column(Modifier.fillMaxWidth().glassInset(16.dp).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).press { open = !open }) {
             Txt("Műholdkép", size = 14f, weight = 600)
-            Txt(when { prefs.maptilerKey.isNotBlank() -> "MapTiler (saját kulcs) · tartalék: Esri"; built -> "MapTiler · tartalék: Esri"; else -> "Esri (nincs MapTiler-kulcs)" },
+            Txt((if (prefs.googleKey.isNotBlank() || gBuilt) "Google · " else "") + when { prefs.maptilerKey.isNotBlank() -> "MapTiler (saját kulcs) · tartalék: Esri"; built -> "MapTiler · tartalék: Esri"; else -> "Esri (nincs MapTiler-kulcs)" },
                 size = 12f, color = pal.mutedForeground, lineHeight = 16f)
         }
         Expansion(open) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                PillInput(gKey, { gKey = it.trim() }, if (gBuilt) "Saját Google-kulcs (nem kötelező)" else "Google-kulcs (Map Tiles API)", max = 64, height = 40.dp,
+                    onDone = { update { it.copy(googleKey = gKey) } })
                 PillInput(key, { key = it.trim() }, if (built) "Saját MapTiler-kulcs (nem kötelező)" else "MapTiler-kulcs", max = 64, height = 40.dp,
                     onDone = { update { it.copy(maptilerKey = key) } })
-                TextBtn("Mentés", { update { it.copy(maptilerKey = key) }; open = false }, Modifier.fillMaxWidth(), variant = Variant.Outline, small = true)
+                TextBtn("Mentés", { update { it.copy(maptilerKey = key, googleKey = gKey) }; open = false }, Modifier.fillMaxWidth(), variant = Variant.Outline, small = true)
             }
         }
     }

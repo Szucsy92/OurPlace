@@ -10,6 +10,7 @@
 //   • addHighwayLayers – autópályák / gyorsforgalmi utak kiemelése útszám-táblákkal
 //   • rememberMapView / BlurredBackdrop
 //   • MState – jelölő-állapot
+//   • Műholdkép (MapTiler / Esri), hazai légifotó, Google-műholdkép (Map Tiles API)
 //   • LiveMap
 // ══════════════════════════════════════════════════════════════════════════════
 
@@ -494,6 +495,120 @@ fun dimRoads(style: Style, on: Boolean) {
     }
 }
 
+// ───────── Google műholdkép (Map Tiles API) ─────────
+private const val G_SOURCE = "gsat"; private const val G_LAYER = "gsat-layer"
+/**
+ * A Google 2D-csempék: előbb munkamenet (createSession: műholdkép + a Google saját út- és névrétege, nagy felbontás),
+ * azzal a csempék. A Google feltételei szerint a képére nem rajzolunk más térkép útjait: Google-módban az alaptérkép
+ * (OSM) rétegei rejtve vannak ([hideBaseMap]), az útvonal, a jelölők és a navigáció fölötte maradnak.
+ */
+private const val G_SESSION = "https://tile.googleapis.com/v1/createSession?key="
+private const val G_TILES = "https://tile.googleapis.com/v1/2dtiles/{z}/{x}/{y}?session="
+private const val G_VIEWPORT = "https://tile.googleapis.com/tile/v1/viewport?session="
+/** A munkamenet beállításai: műholdkép, rajta a Google út- és névrétege, magyar feliratok, nagy felbontású csempék. */
+private const val G_SESSION_BODY = """{"mapType":"satellite","layerTypes":["layerRoadmap"],"language":"hu-HU","region":"HU","scale":"scaleFactor2x","highDpi":true}"""
+/** Elutasítás (kulcs, napi keret) után ennyi ideig nem próbáljuk: addig a MapTiler megy. */
+private const val G_RETRY_MS = 30 * 60_000L
+/** Kulcs → (munkamenet, meddig használható); null munkamenet: elutasítva, addig ne próbáljuk. */
+private val gSessions = java.util.concurrent.ConcurrentHashMap<String, Pair<String?, Long>>()
+/** A jelenleg betöltött csempecím (váltáskor a forrás újraépül). */
+@Volatile private var gUrl: String? = null
+/** Él-e most a Google-kép (a térkép alján ilyenkor a [googleAttribution] látszik). */
+val googleActive = mutableStateOf(false)
+/** A Google-kép kötelező forrásmegjelölése (a látott területre a Google adja meg). */
+val googleAttribution = mutableStateOf("Google")
+/** Google-módban elrejtett alaptérkép-rétegek eredeti láthatósága (visszakapcsoláskor ezt állítjuk vissza). */
+private val gHidden = mutableMapOf<String, String>()
+
+/** Egy HTTP-kérés: (kód, válaszszöveg), vagy null hálózati hibánál. */
+private fun gHttp(url: String, body: String? = null): Pair<Int, String?>? = runCatching {
+    val c = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+    c.connectTimeout = 6000; c.readTimeout = 8000; c.setRequestProperty("User-Agent", hu.ourplace.app.data.USER_AGENT)
+    if (body != null) { c.requestMethod = "POST"; c.doOutput = true; c.setRequestProperty("Content-Type", "application/json"); c.outputStream.use { it.write(body.toByteArray()) } }
+    try { val code = c.responseCode; code to (if (code == 200) c.inputStream else c.errorStream)?.use { it.readBytes().decodeToString() } } finally { c.disconnect() }
+}.getOrNull()
+
+/**
+ * Google-munkamenet a kulccsal (gyorsítótárazva a lejárata előtt egy óráig). Null: nincs kulcs, a Google elutasította
+ * (ilyenkor fél óráig nem próbáljuk), vagy nincs hálózat és korábbi munkamenet sem.
+ */
+fun googleSession(key: String): String? {
+    if (key.isBlank()) return null
+    val now = System.currentTimeMillis()
+    gSessions[key]?.let { (s, until) -> if (now < until) return s }
+    val (code, text) = gHttp(G_SESSION + key, G_SESSION_BODY) ?: return null
+    if (code != 200) { gSessions[key] = null to now + G_RETRY_MS; return null }
+    val o = runCatching { JSONObject(text ?: "") }.getOrNull() ?: return null
+    val s = o.optString("session").ifBlank { null } ?: return null
+    val exp = o.optString("expiry").toLongOrNull()?.times(1000) ?: (now + 86_400_000L)
+    gSessions[key] = s to (exp - 3_600_000L).coerceAtLeast(now + 10 * 60_000L)
+    return s
+}
+
+/**
+ * Ad-e most képet a Google (egy csempe a pontnál): igen / nem (pl. elfogyott a napi keret – ilyenkor a munkamenetet
+ * fél órára elvetjük, addig a MapTiler megy) / null (hálózati hiba).
+ */
+fun googleTileOk(key: String, session: String, lat: Double, lng: Double, zoom: Int): Boolean? {
+    val n = 1 shl zoom; val x = ((lng + 180) / 360 * n).toInt()
+    val r = Math.toRadians(lat); val y = ((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * n).toInt()
+    val (code, _) = gHttp(G_TILES.replace("{z}", "$zoom").replace("{x}", "$x").replace("{y}", "$y") + session + "&key=" + key) ?: return null
+    if (code == 200) return true
+    gSessions[key] = null to System.currentTimeMillis() + G_RETRY_MS
+    return false
+}
+
+/** A látott terület forrásmegjelölése a Google-től (pl. „Képek ©2025 Airbus, Maxar…”); null hibánál. */
+fun googleCopyright(key: String, session: String, zoom: Int, north: Double, south: Double, east: Double, west: Double): String? {
+    val (code, text) = gHttp("$G_VIEWPORT$session&key=$key&zoom=$zoom&north=$north&south=$south&east=$east&west=$west") ?: return null
+    if (code != 200) return null
+    return runCatching { JSONObject(text ?: "").optString("copyright") }.getOrNull()?.ifBlank { null }
+}
+
+/** A réteg forrása (csak a vektoros rétegeknél van). */
+private fun sourceOf(l: Layer): String? = when (l) {
+    is LineLayer -> l.sourceId; is FillLayer -> l.sourceId; is SymbolLayer -> l.sourceId
+    is FillExtrusionLayer -> l.sourceId; is CircleLayer -> l.sourceId; else -> null
+}
+
+/** Az alaptérkép (OSM) rétegeinek elrejtése / visszaállítása; az útra illesztés láthatatlan rétege marad. */
+private fun hideBaseMap(style: Style, hide: Boolean) {
+    if (hide) {
+        for (l in style.layers) {
+            if (l.id == SNAP_LAYER || sourceOf(l) != "openmaptiles") continue
+            if (l.id !in gHidden) gHidden[l.id] = l.visibility.value ?: Property.VISIBLE
+            l.setProperties(visibility(Property.NONE))
+        }
+    } else if (gHidden.isNotEmpty()) {
+        for ((id, v) in gHidden) style.getLayer(id)?.setProperties(visibility(v))
+        gHidden.clear()
+    }
+}
+
+/**
+ * Google-kép be (munkamenettel) / ki (null): bekapcsolva a kép a felületek fölé kerül, az alaptérkép rétegei rejtve.
+ * Kikapcsoláskor az alaptérkép visszajön; utána a hívó a [dimRoads]-szal állítja be a kép nélküli állapotot.
+ */
+fun applyGoogle(style: Style, key: String, session: String?) {
+    if (session == null) {
+        style.getLayer(G_LAYER)?.setProperties(visibility(Property.NONE))
+        hideBaseMap(style, false); googleActive.value = false
+        return
+    }
+    val url = "$G_TILES$session&key=$key"
+    if (style.getSource(G_SOURCE) != null && url != gUrl) { style.removeLayer(G_LAYER); style.removeSource(G_SOURCE) }
+    if (style.getSource(G_SOURCE) == null) {
+        style.addSource(RasterSource(G_SOURCE, TileSet("2.1.0", url).apply { maxZoom = 22f; attribution = "Google" }, 256))
+        val firstRoad = style.layers.firstOrNull { it is LineLayer && (it.id.startsWith("highway_") || it.id.startsWith("road_")) }?.id
+            ?: style.layers.firstOrNull { it is SymbolLayer }?.id
+        val l = RasterLayer(G_LAYER, G_SOURCE).withProperties(rasterFadeDuration(200f))
+        if (firstRoad != null) style.addLayerBelow(l, firstRoad) else style.addLayer(l)
+    }
+    gUrl = url
+    style.getLayer(G_LAYER)?.setProperties(visibility(Property.VISIBLE))
+    hideBaseMap(style, true); googleActive.value = true
+}
+
 // ───────── Útra illesztés (autóban) ─────────
 const val SNAP_LAYER = "snap-roads"
 /** Legfeljebb ennyire lévő útra illeszt (messzebb: parkoló, magánterület – marad a mért pont). */
@@ -671,6 +786,10 @@ fun LiveMap(
     mapTilerKey: String = "",
     /** Hazai légifotó (FÖMI/Lechner archív, a legélesebb, de régi) a műholdkép helyett. */
     ortho: Boolean = false,
+    /** Google-műholdkép (a [satellite] mellett): ha a kulcs működik, ez látszik; ha nem, a MapTiler. */
+    google: Boolean = false,
+    /** Google Maps Platform kulcs (Map Tiles API). */
+    googleKey: String = "",
 ) {
     val ctx = LocalContext.current; val palette = pal; val fonts = LocalFonts.current
     val view = rememberMapView()
@@ -963,20 +1082,56 @@ fun LiveMap(
     val primaryHex = hex(palette.primary)
     // Színtéma-váltás: a világos térkép tónusa és az utak a stílus újratöltése nélkül kapják az új árnyalatokat
     LaunchedEffect(ortho, satellite, ready) { if (ready) map?.style?.let { runCatching { applyOrtho(it, ortho); dimRoads(it, satellite || ortho) } } }
+    // Google-kép: munkamenet (tízpercenként egy próbacsempével ellenőrizve, hogy ad-e még képet); ha nem megy, a MapTiler veszi át
+    val gKey = googleKey.trim()
+    var gFailed by remember(google, gKey) { mutableStateOf(false) }
+    LaunchedEffect(google, ready, gKey) {
+        if (!ready) return@LaunchedEffect
+        if (!google || gKey.isEmpty()) { map?.style?.let { runCatching { applyGoogle(it, gKey, null); dimRoads(it, satellite || ortho) } }; return@LaunchedEffect }
+        var lastProbe = 0L; var lastView = ""; var applied: String? = "-"
+        while (true) {
+            val m = map
+            var s = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { googleSession(gKey) }
+            val cam = m?.cameraPosition; val t = cam?.target
+            if (s != null && cam != null && t != null && System.currentTimeMillis() - lastProbe > 10 * 60_000L) {
+                lastProbe = System.currentTimeMillis()
+                val z = cam.zoom.toInt().coerceIn(3, 18)
+                if (kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { googleTileOk(gKey, s!!, t.latitude, t.longitude, z) } == false) s = null
+            }
+            gFailed = s == null
+            // Csak változáskor (új munkamenet, kiesés, vagy stílus-újratöltés után hiányzó forrás)
+            m?.style?.let { st -> if (s != applied || (s != null && st.getSource(G_SOURCE) == null)) runCatching {
+                val was = googleActive.value; applyGoogle(st, gKey, s); applied = s
+                if (was && s == null) dimRoads(st, satellite || ortho)
+            } }
+            // A forrásmegjelölés a látott területre (csak ha a nézet érdemben változott)
+            if (s != null && m != null && cam != null) {
+                val b = m.projection.visibleRegion.latLngBounds; val z = cam.zoom.toInt().coerceIn(0, 22)
+                val view = "$z/${"%.3f".format(b.latitudeNorth)}/${"%.3f".format(b.longitudeWest)}"
+                if (view != lastView) {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { googleCopyright(gKey, s!!, z, b.latitudeNorth, b.latitudeSouth, b.longitudeEast, b.longitudeWest) }
+                        ?.let { lastView = view; googleAttribution.value = "Google · $it" }
+                }
+            }
+            kotlinx.coroutines.delay(if (s == null) 60_000L else 3000L)
+        }
+    }
+    // A MapTiler / Esri műholdkép csak akkor, ha nem a Google-kép látszik
+    val satOn = satellite && !(google && gKey.isNotEmpty() && !gFailed)
     val mtKey = mapTilerKey.trim()
     // Több jelölt kulcs is megadható vesszővel (pl. ha egy betű kétértelmű: kis l / nagy I) – az első működő számít
     val mtKeys = remember(mtKey) { mtKey.split(',').map { it.trim() }.filter { it.isNotEmpty() } }
-    LaunchedEffect(satellite, ready, mtKey) {
+    LaunchedEffect(satOn, ready, mtKey) {
         if (!ready) return@LaunchedEffect
         // Előbb a forrás (hogy ne töltsön feleslegesen az Esriből, ha a MapTiler megy), utána a réteg
-        if (satellite) {
+        if (satOn) {
             val good = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { mtKeys.firstOrNull { mapTilerUsable(it) } }
             map?.style?.let { st -> runCatching { setSatelliteProvider(st, good ?: "") } }
         }
-        map?.style?.let { runCatching { applySatellite(it, satellite) } }
+        map?.style?.let { runCatching { applySatellite(it, satOn) } }
         // Bekapcsolt műholdas módban: forrásválasztás (MapTiler, ha a kulcs működik; különben Esri), és Esrinél közelről
         // megnézzük, van-e a területen élesebb kép, és ahhoz igazítjuk a forrást
-        while (satellite) {
+        while (satOn) {
             val m = map
             val good = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { mtKeys.firstOrNull { mapTilerUsable(it) } }
             val usable = good != null

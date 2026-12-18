@@ -457,7 +457,8 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
                 }) {
                 LiveMap(mapPeople, follow, prefs.showTrails, prefs.trailIds, prefs.orientation, prefs.mapTheme == "dark", cam, { compassRot = it }, addressAllowed,
                     { g.updatePrefs { it.copy(addressConsent = "yes") } }, recsShown, recActions, selectReq, fitReq, Modifier.fillMaxSize(), centerRef,
-                    focus = focusReq, onUserTouch = { openJump = 0; mapTouchAt = System.currentTimeMillis() }, snapshotRef = snapRef, ringDemo = ringDemo, satellite = prefs.satellite && !prefs.ortho, ortho = prefs.ortho, mapTilerKey = prefs.maptilerKey.ifBlank { hu.ourplace.app.BuildConfig.MAPTILER_KEY },
+                    focus = focusReq, onUserTouch = { openJump = 0; mapTouchAt = System.currentTimeMillis() }, snapshotRef = snapRef, ringDemo = ringDemo, satellite = (prefs.satellite || prefs.gsat) && !prefs.ortho, ortho = prefs.ortho, mapTilerKey = prefs.maptilerKey.ifBlank { hu.ourplace.app.BuildConfig.MAPTILER_KEY },
+                    google = prefs.gsat && !prefs.ortho, googleKey = prefs.googleKey.ifBlank { hu.ourplace.app.BuildConfig.GOOGLE_KEY },
                     nav = NavMap(plan.routes.takeIf { navActive == null && (plannerOpen || pickNav) } ?: emptyList(), plan.selected, navActive?.route,
                         navActive?.progress?.snap?.seg?.let { it / 5 * 5 } ?: 0, navActive?.legStops ?: if (plannerOpen || pickNav) plan.stops else emptyList(),
                         remote.mapNotNull { p -> p.nav?.takeIf { p.online && p.sharing }?.let { p.color to it } }, navFitN, if (!plannerOpen) 0f else if (plannerCompact) .18f else .5f,
@@ -500,16 +501,24 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
                 Box(Modifier.align(Alignment.TopEnd).padding(top = btnTop + 52.dp, end = 12.dp).size(44.dp).glass(shape = CircleShape).clip(CircleShape)
                     .clickable { g.updatePrefs { it.copy(mapTheme = if (it.mapTheme == "dark") "light" else "dark") } }, contentAlignment = Alignment.Center) {
                     LIcon(if (prefs.mapTheme == "dark") "sun" else "moon", size = 16.dp) }
-                // Réteg: térkép → műholdkép → hazai légifotó (legélesebb, de régi) → térkép
-                val imagery = prefs.satellite || prefs.ortho
+                // Réteg: térkép → Google-műholdkép (ha van kulcs) → MapTiler-műholdkép → hazai légifotó (régi) → térkép
+                val imagery = prefs.satellite || prefs.ortho || prefs.gsat
+                val hasGoogle = prefs.googleKey.isNotBlank() || hu.ourplace.app.BuildConfig.GOOGLE_KEY.isNotBlank()
                 Box(Modifier.align(Alignment.TopEnd).padding(top = btnTop + 104.dp, end = 12.dp).size(44.dp).glass(shape = CircleShape).indicator(imagery).clip(CircleShape)
                     .clickable {
-                        val (sat, orto) = when { prefs.ortho -> false to false; prefs.satellite -> false to true; else -> true to false }
-                        g.updatePrefs { it.copy(satellite = sat, ortho = orto) }
-                        toasts.post(ToastMsg("info", when { orto -> "Légifotó (2015–16, legélesebb)"; sat -> "Műholdkép"; else -> "Térkép" }, icon = "layers", ms = 2000, group = "layer"))
+                        // (Google, MapTiler, légifotó)
+                        val (gs, sat, orto) = when {
+                            prefs.ortho -> Triple(false, false, false)
+                            prefs.satellite -> Triple(false, false, true)
+                            prefs.gsat -> Triple(false, true, false)
+                            hasGoogle -> Triple(true, false, false)
+                            else -> Triple(false, true, false)
+                        }
+                        g.updatePrefs { it.copy(gsat = gs, satellite = sat, ortho = orto) }
+                        toasts.post(ToastMsg("info", when { orto -> "Légifotó (2015–16)"; gs -> "Műholdkép (Google)"; sat -> "Műholdkép (MapTiler)"; else -> "Térkép" }, icon = "layers", ms = 2000, group = "layer"))
                     }, contentAlignment = Alignment.Center) {
                     LIcon("layers", size = 17.dp, tint = if (imagery) pal.primary else pal.foreground) }
-                if (imagery) Txt(if (prefs.ortho) ORTO_ATTRIBUTION else satAttribution.value, Modifier.align(Alignment.BottomCenter).padding(bottom = 2.dp + mapInBottom), size = 9f, color = pal.mutedForeground, maxLines = 1)
+                if (imagery) Txt(when { prefs.ortho -> ORTO_ATTRIBUTION; prefs.gsat && googleActive.value -> googleAttribution.value; else -> satAttribution.value }, Modifier.align(Alignment.BottomCenter).padding(bottom = 2.dp + mapInBottom), size = 9f, color = pal.mutedForeground, maxLines = 1)
 
                 // Közlekedés
                 key(follow?.id ?: SELF) {
