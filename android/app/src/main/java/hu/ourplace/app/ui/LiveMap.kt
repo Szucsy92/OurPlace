@@ -327,8 +327,106 @@ fun addContextLayers(style: Style, dark: Boolean, hue: Float) {
 
 // ───────── Műholdas kép ─────────
 private const val SAT_SOURCE = "sat"; private const val SAT_LAYER = "sat-layer"
-/** Esri World Imagery (műholdas és légifotó, kulcs nélkül; a forrást fel kell tüntetni – a térkép alján kiírjuk). */
+/**
+ * Elsődleges forrás: MapTiler műholdkép (kulccsal; sok helyen egészen közelig éles, 512 px-es csempék, 20-as szintig).
+ * Tartalék: Esri World Imagery (kulcs nélkül) – ha nincs MapTiler-kulcs, vagy a MapTiler elutasítja (kulcs, keret).
+ * A forrást fel kell tüntetni: a térkép alján kiírjuk ([satAttribution]).
+ */
+private const val MT_TILES = "https://api.maptiler.com/tiles/satellite-v2/{z}/{x}/{y}.jpg?key="
+private const val MT_ATTRIBUTION = "Kép: © MapTiler, © OpenStreetMap"
+/** A használt MapTiler-kulcs (üres: Esri). */
+@Volatile private var satKey = ""
+/** A térkép alján kiírt forrásmegjelölés (a használt forrás szerint). */
+val satAttribution = mutableStateOf("Kép: Esri, Maxar, Earthstar Geographics")
+/** A MapTiler-kulcs ellenőrzése: kulcs → (érvényes-e, mikor néztük). */
+private val mtChecked = java.util.concurrent.ConcurrentHashMap<String, Pair<Boolean, Long>>()
+
+/**
+ * Használható-e a MapTiler a kulccsal: egy kis csempe letöltése; 200 → igen, 401/403/429 → nem (kulcs hibás, keret elfogyott),
+ * hálózati hiba → a korábbi eredmény (vagy igen). Félóránként újra (a keret közben újra feltöltődhet).
+ */
+fun mapTilerUsable(key: String): Boolean {
+    if (key.isBlank()) return false
+    mtChecked[key]?.let { (ok, at) -> if (System.currentTimeMillis() - at < 30 * 60_000L) return ok }
+    val code = runCatching {
+        val c = java.net.URL(MT_TILES.replace("{z}", "5").replace("{x}", "17").replace("{y}", "11") + key).openConnection() as java.net.HttpURLConnection
+        c.connectTimeout = 6000; c.readTimeout = 8000; c.setRequestProperty("User-Agent", hu.ourplace.app.data.USER_AGENT)
+        try { c.responseCode } finally { c.disconnect() }
+    }.getOrNull() ?: return mtChecked[key]?.first ?: true
+    val ok = code == 200
+    mtChecked[key] = ok to System.currentTimeMillis()
+    return ok
+}
+
+/** A forrás váltása (MapTiler-kulcs vagy üres = Esri); bekapcsolt módban a forrás újraépül. */
+fun setSatelliteProvider(style: Style, key: String) {
+    if (key == satKey) return
+    satKey = key
+    satAttribution.value = if (key.isNotBlank()) MT_ATTRIBUTION else SAT_ATTRIBUTION
+    if (style.getSource(SAT_SOURCE) == null) return
+    style.removeLayer(SAT_LAYER); style.removeSource(SAT_SOURCE)
+    applySatellite(style, true)
+}
+
+/** Esri World Imagery (tartalék, kulcs nélkül). */
 private const val SAT_TILES = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
+/**
+ * Alapból ennél nagyobb nagyításon nem kérünk új csempét (a 17-es képet nagyítjuk tovább): vidéken a forrás 18–19-es szinten
+ * gyakran csak „Map data not yet available” feliratú helyettesítő csempét ad. Ahol van élesebb kép, a [satProbe] feljebb engedi.
+ */
+private const val SAT_MAX_ZOOM = 17f
+/** A legnagyobb szint, amit valaha kérünk (efölött mindig nagyítás). */
+private const val SAT_TOP_ZOOM = 19
+/** A forrás jelenlegi legnagyobb szintje (a terület szerint változik). */
+@Volatile private var satMax = SAT_MAX_ZOOM
+/** Hálózati hiba után eddig nem vizsgálunk. */
+@Volatile private var satProbeFailUntil = 0L
+/** A már megvizsgált területek (14-es csempe) legjobb szintje. */
+private val satBest = java.util.concurrent.ConcurrentHashMap<String, Int>()
+
+/** Egy csempe letöltése (bájtok; üres, ha a szerver nem adott képet, pl. 404), vagy null hálózati hibánál. */
+private fun satTile(z: Int, x: Int, y: Int): ByteArray? = runCatching {
+    val c = java.net.URL(SAT_TILES.replace("{z}", "$z").replace("{x}", "$x").replace("{y}", "$y")).openConnection() as java.net.HttpURLConnection
+    c.connectTimeout = 6000; c.readTimeout = 8000; c.setRequestProperty("User-Agent", hu.ourplace.app.data.USER_AGENT)
+    try { if (c.responseCode == 200) c.inputStream.use { it.readBytes() } else ByteArray(0) } finally { c.disconnect() }
+}.getOrNull()
+
+/**
+ * Milyen részletes kép van a pont körül: a 19-es, majd a 18-as szinten két szomszédos csempét tölt le; ha a kettő
+ * bájtra azonos, az a helyettesítő („nincs adat”) kép (valódi felvétel sosem egyezik), különben ott van éles kép.
+ * Eredmény: 19, 18 vagy 17; területenként (14-es csempe) egyszer, gyorsítótárazva.
+ */
+fun satProbe(lat: Double, lng: Double): Int {
+    /** A pontot tartalmazó csempe x, y a [z] szinten. */
+    fun tile(z: Int): Pair<Int, Int> {
+        val n = 1 shl z; val x = ((lng + 180) / 360 * n).toInt()
+        val r = Math.toRadians(lat); val y = ((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * n).toInt()
+        return x to y
+    }
+    val key = tile(14).let { "${it.first}/${it.second}" }
+    satBest[key]?.let { return it }
+    if (System.currentTimeMillis() < satProbeFailUntil) return satMax.toInt()
+    var best = SAT_MAX_ZOOM.toInt()
+    for (z in SAT_TOP_ZOOM downTo 18) {
+        val (x, y) = tile(z)
+        // Hálózati hiba: nem jegyezzük meg, de fél percig nem próbáljuk újra
+        val a = satTile(z, x, y) ?: run { satProbeFailUntil = System.currentTimeMillis() + 30_000; return satMax.toInt() }
+        val b = satTile(z, x + 1, y) ?: run { satProbeFailUntil = System.currentTimeMillis() + 30_000; return satMax.toInt() }
+        if (!a.contentEquals(b)) { best = z; break }
+    }
+    satBest[key] = best
+    return best
+}
+
+/** A forrás legnagyobb szintjének váltása (a forrás újraépítésével); csak bekapcsolt műholdas módban. */
+fun setSatelliteMaxZoom(style: Style, z: Int) {
+    if (z.toFloat() == satMax) return
+    satMax = z.toFloat()
+    if (satKey.isNotBlank()) return                              // MapTiler: nincs helyettesítő kép, nem kell
+    if (style.getSource(SAT_SOURCE) == null) return
+    style.removeLayer(SAT_LAYER); style.removeSource(SAT_SOURCE)
+    applySatellite(style, true)
+}
 /** A műholdas kép forrásmegjelölése (a térkép alján, bekapcsolt módban). */
 const val SAT_ATTRIBUTION = "Kép: Esri, Maxar, Earthstar Geographics"
 
@@ -339,7 +437,9 @@ const val SAT_ATTRIBUTION = "Kép: Esri, Maxar, Earthstar Geographics"
  */
 fun applySatellite(style: Style, on: Boolean) {
     if (on && style.getSource(SAT_SOURCE) == null) {
-        style.addSource(RasterSource(SAT_SOURCE, TileSet("2.1.0", SAT_TILES).apply { maxZoom = 19f; attribution = SAT_ATTRIBUTION }, 256))
+        val key = satKey
+        style.addSource(if (key.isNotBlank()) RasterSource(SAT_SOURCE, TileSet("2.1.0", MT_TILES + key).apply { maxZoom = 20f; attribution = MT_ATTRIBUTION }, 512)
+                        else RasterSource(SAT_SOURCE, TileSet("2.1.0", SAT_TILES).apply { maxZoom = satMax; attribution = SAT_ATTRIBUTION }, 256))
         val firstRoad = style.layers.firstOrNull { it is LineLayer && (it.id.startsWith("highway_") || it.id.startsWith("road_")) }?.id
             ?: style.layers.firstOrNull { it is SymbolLayer }?.id
         val l = RasterLayer(SAT_LAYER, SAT_SOURCE).withProperties(rasterFadeDuration(200f))
@@ -526,6 +626,8 @@ fun LiveMap(
     ringDemo: Boolean = false,
     /** Műholdas kép az alaptérkép helyett (az utak, feliratok, jelölők fölötte maradnak). */
     satellite: Boolean = false,
+    /** MapTiler-kulcs a műholdképhez (üres: csak az Esri tartalék). */
+    mapTilerKey: String = "",
 ) {
     val ctx = LocalContext.current; val palette = pal; val fonts = LocalFonts.current
     val view = rememberMapView()
@@ -817,7 +919,33 @@ fun LiveMap(
     // ── Navigáció rajzolása ──
     val primaryHex = hex(palette.primary)
     // Színtéma-váltás: a világos térkép tónusa és az utak a stílus újratöltése nélkül kapják az új árnyalatokat
-    LaunchedEffect(satellite, ready) { if (ready) map?.style?.let { runCatching { applySatellite(it, satellite) } } }
+    val mtKey = mapTilerKey.trim()
+    // Több jelölt kulcs is megadható vesszővel (pl. ha egy betű kétértelmű: kis l / nagy I) – az első működő számít
+    val mtKeys = remember(mtKey) { mtKey.split(',').map { it.trim() }.filter { it.isNotEmpty() } }
+    LaunchedEffect(satellite, ready, mtKey) {
+        if (!ready) return@LaunchedEffect
+        // Előbb a forrás (hogy ne töltsön feleslegesen az Esriből, ha a MapTiler megy), utána a réteg
+        if (satellite) {
+            val good = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { mtKeys.firstOrNull { mapTilerUsable(it) } }
+            map?.style?.let { st -> runCatching { setSatelliteProvider(st, good ?: "") } }
+        }
+        map?.style?.let { runCatching { applySatellite(it, satellite) } }
+        // Bekapcsolt műholdas módban: forrásválasztás (MapTiler, ha a kulcs működik; különben Esri), és Esrinél közelről
+        // megnézzük, van-e a területen élesebb kép, és ahhoz igazítjuk a forrást
+        while (satellite) {
+            val m = map
+            val good = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { mtKeys.firstOrNull { mapTilerUsable(it) } }
+            val usable = good != null
+            m?.style?.let { st -> runCatching { setSatelliteProvider(st, good ?: "") } }
+            val cam = m?.cameraPosition
+            if (m != null && !usable && cam?.target != null && cam.zoom >= 16.5) {
+                val t = cam.target!!
+                val best = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { satProbe(t.latitude, t.longitude) }
+                m.style?.let { st -> runCatching { setSatelliteMaxZoom(st, best) } }
+            }
+            kotlinx.coroutines.delay(2000)
+        }
+    }
     LaunchedEffect(primaryHex, palette.hue, ready) { if (ready) map?.style?.let { runCatching { applyMapContrast(it, dark, palette.hue); applyRoadTint(it, roadTint(palette.primary, dark, palette.hue)); applySatellite(it, satellite) } } }
     val routeHex = hex(palette.route)       // az útvonal a téma kiegészítő színében (erős kontraszt)
     LaunchedEffect(nav.routes, nav.selected, nav.active, nav.activeFrom, nav.stops, nav.peers, ready, routeHex) {

@@ -698,6 +698,7 @@ fun NavSettingsPanel(onBack: () -> Unit) {
                 PPSwitch(prefs.wakeOnTurn, { on -> g.updatePrefs { it.copy(wakeOnTurn = on) } })
             }
             TrafficSettings(prefs) { f -> g.updatePrefs(f) }
+            SatelliteSettings(prefs) { f -> g.updatePrefs(f) }
             Txt("Bemondási mód", size = 13f, weight = 600, modifier = Modifier.padding(start = 4.dp))
             VoiceModePicker(VoiceMode.of(prefs.voiceMode)) { m -> g.updatePrefs { it.copy(voiceMode = m.key) } }
             Txt("Alapértelmezett jármű", size = 13f, weight = 600, modifier = Modifier.padding(start = 4.dp))
@@ -778,6 +779,28 @@ private fun TrafficInfo(list: List<RouteIncident>?, note: String?) {
             list.take(5).forEach { ri -> Txt(incidentCue(ri, ri.from.coerceAtLeast(50.0)), size = 11.5f, color = pal.mutedForeground, maxLines = 1) }
         }
         note?.let { Txt(it, size = 11f, color = pal.mutedForeground, maxLines = 1) }
+    }
+}
+
+/** Beállítás: a műholdkép forrása – saját MapTiler-kulcs (üres: a buildbe tett kulcs; annak híján az Esri tartalék). */
+@Composable
+private fun SatelliteSettings(prefs: hu.ourplace.app.data.Prefs, update: ((hu.ourplace.app.data.Prefs) -> hu.ourplace.app.data.Prefs) -> Unit) {
+    val built = hu.ourplace.app.BuildConfig.MAPTILER_KEY.isNotBlank()
+    var open by remember { mutableStateOf(false) }
+    var key by remember { mutableStateOf(prefs.maptilerKey) }
+    Column(Modifier.fillMaxWidth().glassInset(16.dp).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).press { open = !open }) {
+            Txt("Műholdkép", size = 14f, weight = 600)
+            Txt(when { prefs.maptilerKey.isNotBlank() -> "MapTiler (saját kulcs) · tartalék: Esri"; built -> "MapTiler · tartalék: Esri"; else -> "Esri (nincs MapTiler-kulcs)" },
+                size = 12f, color = pal.mutedForeground, lineHeight = 16f)
+        }
+        Expansion(open) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                PillInput(key, { key = it.trim() }, if (built) "Saját MapTiler-kulcs (nem kötelező)" else "MapTiler-kulcs", max = 64, height = 40.dp,
+                    onDone = { update { it.copy(maptilerKey = key) } })
+                TextBtn("Mentés", { update { it.copy(maptilerKey = key) }; open = false }, Modifier.fillMaxWidth(), variant = Variant.Outline, small = true)
+            }
+        }
     }
 }
 

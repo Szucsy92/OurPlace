@@ -449,7 +449,7 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
                 }) {
                 LiveMap(mapPeople, follow, prefs.showTrails, prefs.trailIds, prefs.orientation, prefs.mapTheme == "dark", cam, { compassRot = it }, addressAllowed,
                     { g.updatePrefs { it.copy(addressConsent = "yes") } }, recsShown, recActions, selectReq, fitReq, Modifier.fillMaxSize(), centerRef,
-                    focus = focusReq, onUserTouch = { openJump = 0; mapTouchAt = System.currentTimeMillis() }, snapshotRef = snapRef, ringDemo = ringDemo, satellite = prefs.satellite,
+                    focus = focusReq, onUserTouch = { openJump = 0; mapTouchAt = System.currentTimeMillis() }, snapshotRef = snapRef, ringDemo = ringDemo, satellite = prefs.satellite, mapTilerKey = prefs.maptilerKey.ifBlank { hu.ourplace.app.BuildConfig.MAPTILER_KEY },
                     nav = NavMap(plan.routes.takeIf { navActive == null && (plannerOpen || pickNav) } ?: emptyList(), plan.selected, navActive?.route,
                         navActive?.progress?.snap?.seg?.let { it / 5 * 5 } ?: 0, navActive?.legStops ?: if (plannerOpen || pickNav) plan.stops else emptyList(),
                         remote.mapNotNull { p -> p.nav?.takeIf { p.online && p.sharing }?.let { p.color to it } }, navFitN, if (!plannerOpen) 0f else if (plannerCompact) .18f else .5f,
@@ -495,8 +495,8 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
                 // Műholdas kép be/ki
                 Box(Modifier.align(Alignment.TopEnd).padding(top = btnTop + 104.dp, end = 12.dp).size(44.dp).glass(shape = CircleShape).indicator(prefs.satellite).clip(CircleShape)
                     .clickable { g.updatePrefs { it.copy(satellite = !it.satellite) } }, contentAlignment = Alignment.Center) {
-                    LIcon(if (prefs.satellite) "map" else "satellite", size = 17.dp, tint = if (prefs.satellite) pal.primary else pal.foreground) }
-                if (prefs.satellite) Txt(SAT_ATTRIBUTION, Modifier.align(Alignment.BottomCenter).padding(bottom = 2.dp + mapInBottom), size = 9f, color = pal.mutedForeground, maxLines = 1)
+                    LIcon("layers", size = 17.dp, tint = if (prefs.satellite) pal.primary else pal.foreground) }
+                if (prefs.satellite) Txt(satAttribution.value, Modifier.align(Alignment.BottomCenter).padding(bottom = 2.dp + mapInBottom), size = 9f, color = pal.mutedForeground, maxLines = 1)
 
                 // Közlekedés
                 key(follow?.id ?: SELF) {

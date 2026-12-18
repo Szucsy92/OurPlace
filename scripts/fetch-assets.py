@@ -22,7 +22,7 @@ ICONS = [
     "search", "navigation", "info", "house", "briefcase", "star", "history", "grip-vertical", "minus", "user-round", "truck", "volume-2", "volume-x", "external-link",
     "arrow-up", "arrow-up-right", "arrow-up-left", "corner-up-right", "corner-up-left", "undo-2", "rotate-cw", "merge", "ship",
     "circle-alert",   # sebességhatár-figyelmeztetés: csak jelzés
-    "satellite", "map",   # műholdas mód ki/be
+    "layers",   # műholdas mód ki/be
 ]
 # A lucide időnként átnevez ikont (a régi név alias marad, de nincs külön fájl): ilyenkor az új nevet is megpróbáljuk.
 ALIASES = {"circle-help": ["circle-question-mark", "help-circle", "message-circle-question"], "settings-2": ["sliders-horizontal"],
