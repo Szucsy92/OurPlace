@@ -56,6 +56,8 @@ import org.maplibre.android.style.expressions.Expression.get
 import org.maplibre.android.style.layers.*
 import org.maplibre.android.style.layers.PropertyFactory.*
 import org.maplibre.android.style.sources.GeoJsonSource
+import org.maplibre.android.style.sources.RasterSource
+import org.maplibre.android.style.sources.TileSet
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -323,6 +325,34 @@ fun addContextLayers(style: Style, dark: Boolean, hue: Float) {
     }
 }
 
+// ───────── Műholdas kép ─────────
+private const val SAT_SOURCE = "sat"; private const val SAT_LAYER = "sat-layer"
+/** Esri World Imagery (műholdas és légifotó, kulcs nélkül; a forrást fel kell tüntetni – a térkép alján kiírjuk). */
+private const val SAT_TILES = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
+/** A műholdas kép forrásmegjelölése (a térkép alján, bekapcsolt módban). */
+const val SAT_ATTRIBUTION = "Kép: Esri, Maxar, Earthstar Geographics"
+
+/**
+ * Műholdas mód be/ki: a kép a felületek (víz, épület, településfolt) fölé és az utak alá kerül, így az utak, útszámok,
+ * feliratok és jelölők rajta maradnak; bekapcsolva a kisebb utak áttetszőbbek (a kép a lényeg). Kikapcsolva csak elrejtjük
+ * (nem töltünk csempét). Stílus-újratöltés után újra meg kell hívni.
+ */
+fun applySatellite(style: Style, on: Boolean) {
+    if (on && style.getSource(SAT_SOURCE) == null) {
+        style.addSource(RasterSource(SAT_SOURCE, TileSet("2.1.0", SAT_TILES).apply { maxZoom = 19f; attribution = SAT_ATTRIBUTION }, 256))
+        val firstRoad = style.layers.firstOrNull { it is LineLayer && (it.id.startsWith("highway_") || it.id.startsWith("road_")) }?.id
+            ?: style.layers.firstOrNull { it is SymbolLayer }?.id
+        val l = RasterLayer(SAT_LAYER, SAT_SOURCE).withProperties(rasterFadeDuration(200f))
+        if (firstRoad != null) style.addLayerBelow(l, firstRoad) else style.addLayer(l)
+    }
+    style.getLayer(SAT_LAYER)?.setProperties(visibility(if (on) Property.VISIBLE else Property.NONE))
+    for (layer in style.layers) runCatching {
+        val id = layer.id
+        if (layer is LineLayer && (id.startsWith("highway_") || id.startsWith("road_") || id == "ctx-roads") && !id.contains("motorway") && !id.contains("major"))
+            layer.setProperties(lineOpacity(if (on) 0.55f else 1f))
+    }
+}
+
 // ───────── Útra illesztés (autóban) ─────────
 const val SNAP_LAYER = "snap-roads"
 /** Legfeljebb ennyire lévő útra illeszt (messzebb: parkoló, magánterület – marad a mért pont). */
@@ -494,6 +524,8 @@ fun LiveMap(
     onNavigateTo: (MapPerson) -> Unit = {},
     /** Súgó-bemutató: igaz → a saját jelölőn „hosszú nyomás” (ujjnyomás-kör), majd kinyílik a színválasztó; hamis → visszacsukódik. */
     ringDemo: Boolean = false,
+    /** Műholdas kép az alaptérkép helyett (az utak, feliratok, jelölők fölötte maradnak). */
+    satellite: Boolean = false,
 ) {
     val ctx = LocalContext.current; val palette = pal; val fonts = LocalFonts.current
     val view = rememberMapView()
@@ -785,7 +817,8 @@ fun LiveMap(
     // ── Navigáció rajzolása ──
     val primaryHex = hex(palette.primary)
     // Színtéma-váltás: a világos térkép tónusa és az utak a stílus újratöltése nélkül kapják az új árnyalatokat
-    LaunchedEffect(primaryHex, palette.hue, ready) { if (ready) map?.style?.let { runCatching { applyMapContrast(it, dark, palette.hue); applyRoadTint(it, roadTint(palette.primary, dark, palette.hue)) } } }
+    LaunchedEffect(satellite, ready) { if (ready) map?.style?.let { runCatching { applySatellite(it, satellite) } } }
+    LaunchedEffect(primaryHex, palette.hue, ready) { if (ready) map?.style?.let { runCatching { applyMapContrast(it, dark, palette.hue); applyRoadTint(it, roadTint(palette.primary, dark, palette.hue)); applySatellite(it, satellite) } } }
     val routeHex = hex(palette.route)       // az útvonal a téma kiegészítő színében (erős kontraszt)
     LaunchedEffect(nav.routes, nav.selected, nav.active, nav.activeFrom, nav.stops, nav.peers, ready, routeHex) {
         val m = map ?: return@LaunchedEffect; if (!ready) return@LaunchedEffect

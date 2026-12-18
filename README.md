@@ -172,6 +172,8 @@ Navigáció közben fent felugró sáv mutatja a következő manővert (ikon, t�
 
 **Útvonal:** a navigációs vonal a téma kiegészítő színében fut, hogy erősen elváljon az utaktól: lilához zöld, kékhez sárga, sárgához kék, zöldhöz rózsaszín-bíbor, korallhoz türkiz (világos térképen sötétebb árnyalat).
 
+**Műholdas mód:** a térkép jobb felső gombjai között (az iránytű és a nap/hold alatt) a műhold-gomb ki/be kapcsolja a légifotót (Esri World Imagery, kulcs nélkül; a forrás a térkép alján kiírva). Az utak, útszámok, feliratok, jelölők és a tervezett út a képen maradnak, a kisebb utak áttetszőbben. Beállításként megmarad.
+
 **Tájékozódás távolról:** a térkép kistávolságból is mutatja, hol vagy: a települések beépített területe halvány foltként (6-os nagyítástól), az erdők (7-estől), a fő- és mellékutak vékony vonallal (7-estől), a településnevek pedig a méretük szerint (város 6-tól, kisváros 8-tól, falu 10-től). Közelről a stílus saját, részletes rétegei veszik át.
 
 **Autópályák:** az utak a színtéma kiemelő színének árnyalatait kapják (sötét és világos térképen is): az autópályák (M0, M5, M7…) magát a színt, vastagabb vonallal, a gyorsforgalmi / főutak (trunk, pl. a 8-as 2×2 sávos része) világosabb, a többi főút tompított árnyalatot; rajtuk útszám-tábla. Ez az egész térképen így van, nem csak a tervezett úton.

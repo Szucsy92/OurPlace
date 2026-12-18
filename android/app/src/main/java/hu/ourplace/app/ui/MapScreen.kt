@@ -449,7 +449,7 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
                 }) {
                 LiveMap(mapPeople, follow, prefs.showTrails, prefs.trailIds, prefs.orientation, prefs.mapTheme == "dark", cam, { compassRot = it }, addressAllowed,
                     { g.updatePrefs { it.copy(addressConsent = "yes") } }, recsShown, recActions, selectReq, fitReq, Modifier.fillMaxSize(), centerRef,
-                    focus = focusReq, onUserTouch = { openJump = 0; mapTouchAt = System.currentTimeMillis() }, snapshotRef = snapRef, ringDemo = ringDemo,
+                    focus = focusReq, onUserTouch = { openJump = 0; mapTouchAt = System.currentTimeMillis() }, snapshotRef = snapRef, ringDemo = ringDemo, satellite = prefs.satellite,
                     nav = NavMap(plan.routes.takeIf { navActive == null && (plannerOpen || pickNav) } ?: emptyList(), plan.selected, navActive?.route,
                         navActive?.progress?.snap?.seg?.let { it / 5 * 5 } ?: 0, navActive?.legStops ?: if (plannerOpen || pickNav) plan.stops else emptyList(),
                         remote.mapNotNull { p -> p.nav?.takeIf { p.online && p.sharing }?.let { p.color to it } }, navFitN, if (!plannerOpen) 0f else if (plannerCompact) .18f else .5f,
@@ -492,6 +492,11 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
                 Box(Modifier.align(Alignment.TopEnd).padding(top = btnTop + 52.dp, end = 12.dp).size(44.dp).glass(shape = CircleShape).clip(CircleShape)
                     .clickable { g.updatePrefs { it.copy(mapTheme = if (it.mapTheme == "dark") "light" else "dark") } }, contentAlignment = Alignment.Center) {
                     LIcon(if (prefs.mapTheme == "dark") "sun" else "moon", size = 16.dp) }
+                // Műholdas kép be/ki
+                Box(Modifier.align(Alignment.TopEnd).padding(top = btnTop + 104.dp, end = 12.dp).size(44.dp).glass(shape = CircleShape).indicator(prefs.satellite).clip(CircleShape)
+                    .clickable { g.updatePrefs { it.copy(satellite = !it.satellite) } }, contentAlignment = Alignment.Center) {
+                    LIcon(if (prefs.satellite) "map" else "satellite", size = 17.dp, tint = if (prefs.satellite) pal.primary else pal.foreground) }
+                if (prefs.satellite) Txt(SAT_ATTRIBUTION, Modifier.align(Alignment.BottomCenter).padding(bottom = 2.dp + mapInBottom), size = 9f, color = pal.mutedForeground, maxLines = 1)
 
                 // Közlekedés
                 key(follow?.id ?: SELF) {
@@ -1147,7 +1152,7 @@ val HINTS = listOf(
     Hint("Dupla koppintás a néven: színtéma", "brand"),
     Hint("Megosztás be/ki", "share"),
     Hint("Beállítások. A szám: hány társ online", "settings"),
-    Hint("Iránytű: észak vagy menetirány. Nap/hold: világos vagy sötét", "mapbtns"),
+    Hint("Iránytű: észak vagy menetirány. Nap/hold: világos vagy sötét. Műhold: légifotó", "mapbtns"),
     Hint("Jelölőre koppintva: adatok. Hosszan nyomva: szín", "marker"),
     Hint("Közlekedési mód: magától vált, vagy válassz", "transport"),
     Hint("Útvonaltervező: cím, kedvenc, társ, több megálló", "search"),
