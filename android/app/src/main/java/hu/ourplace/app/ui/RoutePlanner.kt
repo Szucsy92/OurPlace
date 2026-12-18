@@ -808,6 +808,7 @@ private fun SatelliteSettings(prefs: hu.ourplace.app.data.Prefs, update: ((hu.ou
 @Composable
 private fun TrafficSettings(prefs: hu.ourplace.app.data.Prefs, update: ((hu.ourplace.app.data.Prefs) -> hu.ourplace.app.data.Prefs) -> Unit) {
     val built = hu.ourplace.app.BuildConfig.TOMTOM_KEY.isNotBlank()
+    val napOn = prefs.napUrl.isNotBlank() || hu.ourplace.app.BuildConfig.NAP_URL.isNotBlank()
     var open by remember { mutableStateOf(false) }
     var key by remember { mutableStateOf(prefs.tomtomKey) }
     var url by remember { mutableStateOf(prefs.napUrl) }
@@ -817,8 +818,8 @@ private fun TrafficSettings(prefs: hu.ourplace.app.data.Prefs, update: ((hu.ourp
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).press { open = !open }) {
                 Txt("Forgalmi infó", size = 14f, weight = 600)
-                Txt(when { prefs.tomtomKey.isNotBlank() -> "TomTom (saját kulcs)"; built -> "TomTom"; prefs.napUrl.isNotBlank() -> "Útinform"; else -> "Nincs kulcs" } +
-                    if (prefs.napUrl.isNotBlank() && (built || prefs.tomtomKey.isNotBlank())) " · tartalék: Útinform" else "",
+                Txt(when { prefs.tomtomKey.isNotBlank() -> "TomTom (saját kulcs)"; built -> "TomTom"; napOn -> "Útinform"; else -> "Nincs kulcs" } +
+                    if (napOn && (built || prefs.tomtomKey.isNotBlank())) " · tartalék: Útinform" else "",
                     size = 12f, color = pal.mutedForeground, lineHeight = 16f)
             }
             PPSwitch(prefs.traffic, { on -> update { it.copy(traffic = on) } })
@@ -827,7 +828,7 @@ private fun TrafficSettings(prefs: hu.ourplace.app.data.Prefs, update: ((hu.ourp
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 PillInput(key, { key = it.trim() }, if (built) "Saját TomTom-kulcs (nem kötelező)" else "TomTom-kulcs", max = 64, height = 40.dp,
                     onDone = { update { it.copy(tomtomKey = key) } })
-                PillInput(url, { url = it.trim() }, "Útinform (NAP) letöltési cím", max = 300, height = 40.dp, onDone = { update { it.copy(napUrl = url) } })
+                PillInput(url, { url = it.trim() }, "Saját Útinform (NAP) cím (nem kötelező)", max = 300, height = 40.dp, onDone = { update { it.copy(napUrl = url) } })
                 PillInput(user, { user = it }, "NAP felhasználó", max = 80, height = 40.dp, onDone = { update { it.copy(napUser = user) } })
                 PillInput(pass, { pass = it }, "NAP jelszó", max = 80, height = 40.dp,
                     keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Password),

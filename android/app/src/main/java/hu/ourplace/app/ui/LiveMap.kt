@@ -328,11 +328,14 @@ fun addContextLayers(style: Style, dark: Boolean, hue: Float) {
 // ───────── Műholdas kép ─────────
 private const val SAT_SOURCE = "sat"; private const val SAT_LAYER = "sat-layer"
 /**
- * Elsődleges forrás: MapTiler műholdkép (kulccsal; sok helyen egészen közelig éles, 512 px-es csempék, 20-as szintig).
+ * Elsődleges forrás: MapTiler műholdkép (kulccsal; sok helyen egészen közelig éles, 512 px-es csempék, 22-es szintig).
  * Tartalék: Esri World Imagery (kulcs nélkül) – ha nincs MapTiler-kulcs, vagy a MapTiler elutasítja (kulcs, keret).
  * A forrást fel kell tüntetni: a térkép alján kiírjuk ([satAttribution]).
  */
-private const val MT_TILES = "https://api.maptiler.com/tiles/satellite-v2/{z}/{x}/{y}.jpg?key="
+// A MapTiler TileJSON szerint a csempecím kiterjesztés nélküli ({z}/{x}/{y}?key=), 512 px-es („scale 2”), 22-es szintig
+private const val MT_TILES = "https://api.maptiler.com/tiles/satellite-v2/{z}/{x}/{y}?key="
+/** A kulcs ellenőrzése a TileJSON-nal (kicsi, és pontosan megmondja, érvényes-e a kulcs). */
+private const val MT_TILEJSON = "https://api.maptiler.com/tiles/satellite-v2/tiles.json?key="
 private const val MT_ATTRIBUTION = "Kép: © MapTiler, © OpenStreetMap"
 /** A használt MapTiler-kulcs (üres: Esri). */
 @Volatile private var satKey = ""
@@ -342,14 +345,14 @@ val satAttribution = mutableStateOf("Kép: Esri, Maxar, Earthstar Geographics")
 private val mtChecked = java.util.concurrent.ConcurrentHashMap<String, Pair<Boolean, Long>>()
 
 /**
- * Használható-e a MapTiler a kulccsal: egy kis csempe letöltése; 200 → igen, 401/403/429 → nem (kulcs hibás, keret elfogyott),
+ * Használható-e a MapTiler a kulccsal: a TileJSON lekérése; 200 → igen, 401/403/429 → nem (kulcs hibás, keret elfogyott),
  * hálózati hiba → a korábbi eredmény (vagy igen). Félóránként újra (a keret közben újra feltöltődhet).
  */
 fun mapTilerUsable(key: String): Boolean {
     if (key.isBlank()) return false
     mtChecked[key]?.let { (ok, at) -> if (System.currentTimeMillis() - at < 30 * 60_000L) return ok }
     val code = runCatching {
-        val c = java.net.URL(MT_TILES.replace("{z}", "5").replace("{x}", "17").replace("{y}", "11") + key).openConnection() as java.net.HttpURLConnection
+        val c = java.net.URL(MT_TILEJSON + key).openConnection() as java.net.HttpURLConnection
         c.connectTimeout = 6000; c.readTimeout = 8000; c.setRequestProperty("User-Agent", hu.ourplace.app.data.USER_AGENT)
         try { c.responseCode } finally { c.disconnect() }
     }.getOrNull() ?: return mtChecked[key]?.first ?: true
@@ -438,7 +441,7 @@ const val SAT_ATTRIBUTION = "Kép: Esri, Maxar, Earthstar Geographics"
 fun applySatellite(style: Style, on: Boolean) {
     if (on && style.getSource(SAT_SOURCE) == null) {
         val key = satKey
-        style.addSource(if (key.isNotBlank()) RasterSource(SAT_SOURCE, TileSet("2.1.0", MT_TILES + key).apply { maxZoom = 20f; attribution = MT_ATTRIBUTION }, 512)
+        style.addSource(if (key.isNotBlank()) RasterSource(SAT_SOURCE, TileSet("2.1.0", MT_TILES + key).apply { maxZoom = 22f; attribution = MT_ATTRIBUTION }, 512)
                         else RasterSource(SAT_SOURCE, TileSet("2.1.0", SAT_TILES).apply { maxZoom = satMax; attribution = SAT_ATTRIBUTION }, 256))
         val firstRoad = style.layers.firstOrNull { it is LineLayer && (it.id.startsWith("highway_") || it.id.startsWith("road_")) }?.id
             ?: style.layers.firstOrNull { it is SymbolLayer }?.id

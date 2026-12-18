@@ -187,6 +187,8 @@ fun parseDatex(input: java.io.InputStream): List<TrafficEvent> {
     val out = ArrayList<TrafficEvent>()
     val stack = ArrayList<String>()
     var id = ""; var type = ""; var road: String? = null; var details = StringBuilder(); var suspended = false
+    var startAt: Long? = null; var endAt: Long? = null
+    val now = System.currentTimeMillis()
     val from = ArrayList<LatLng>(); val mid = ArrayList<LatLng>(); val to = ArrayList<LatLng>()
     var lat: Double? = null
     var inRec = false
@@ -198,7 +200,7 @@ fun parseDatex(input: java.io.InputStream): List<TrafficEvent> {
                 if (n == "situationRecord") {
                     inRec = true; id = xp.getAttributeValue(null, "id") ?: "r${out.size}"
                     type = (xp.getAttributeValue(null, "xsi:type") ?: "").substringAfter(':')
-                    road = null; details = StringBuilder(); suspended = false; from.clear(); mid.clear(); to.clear(); lat = null
+                    road = null; details = StringBuilder(); suspended = false; from.clear(); mid.clear(); to.clear(); lat = null; startAt = null; endAt = null
                 }
                 stack.add(n)
             }
@@ -209,11 +211,18 @@ fun parseDatex(input: java.io.InputStream): List<TrafficEvent> {
                     n == "longitude" -> { val la = lat; val lo = t.toDoubleOrNull()
                         if (la != null && lo != null && "locationForDisplay" !in stack) {
                             val p = LatLng(la, lo)
-                            when { "from" in stack -> from.add(p); "to" in stack -> to.add(p); else -> mid.add(p) }
+                            // A szakasz eleje / vége (Útinform: startPointOfLinearElement / endPointOfLinearElement; TPEG: from / to)
+                            when {
+                                "startPointOfLinearElement" in stack || "from" in stack || "fromPoint" in stack -> from.add(p)
+                                "endPointOfLinearElement" in stack || "to" in stack || "toPoint" in stack -> to.add(p)
+                                else -> mid.add(p)
+                            }
                         }
                         lat = null }
                     n == "roadNumber" -> if (road == null) road = t
                     n == "validityStatus" -> if (t == "suspended") suspended = true
+                    n == "overallStartTime" -> startAt = isoMs(t)
+                    n == "overallEndTime" -> endAt = isoMs(t)
                     n.endsWith("Type") -> details.append(t).append(' ')
                 }
             }
@@ -222,12 +231,17 @@ fun parseDatex(input: java.io.InputStream): List<TrafficEvent> {
                 if (n == "situationRecord") {
                     inRec = false
                     val pts = from + mid + to
-                    if (!suspended && pts.isNotEmpty()) out.add(TrafficEvent(id, datexKind(type, details.toString()), pts, 0, 0, road, "Útinform"))
+                    // Csak a most érvényes (legfeljebb 10 percen belül kezdődő, még le nem járt) események
+                    val live = (startAt == null || startAt!! <= now + 10 * 60_000L) && (endAt == null || endAt!! > now)
+                    if (!suspended && live && pts.isNotEmpty()) out.add(TrafficEvent(id, datexKind(type, details.toString()), pts, 0, 0, road, "Útinform"))
                 }
             }
         }
     }
 }
+
+/** ISO-időpont (pl. 2026-12-18T16:15:00+01:00) → ezredmásodperc; null, ha nem értelmezhető. */
+private fun isoMs(t: String): Long? = runCatching { java.time.OffsetDateTime.parse(t).toInstant().toEpochMilli() }.getOrNull()
 
 /** DATEX II rekordtípus (és a részletek) → eseményfajta. */
 fun datexKind(type: String, details: String): TKind {
@@ -236,7 +250,7 @@ fun datexKind(type: String, details: String): TKind {
         "accident" in t -> TKind.ACCIDENT
         "abnormaltraffic" in t -> TKind.JAM
         "maintenanceworks" in t || "constructionworks" in t || "roadworks" in t -> TKind.WORKS
-        "management" in t -> if ("roadclosed" in d || "carriagewayclosures" in d) TKind.ROAD_CLOSED else TKind.LANE_CLOSED
+        "roadorcarriagewayorlanemanagement" in t -> if ("roadclosed" in d || "carriagewayclosures" in d) TKind.ROAD_CLOSED else TKind.LANE_CLOSED
         "vehicleobstruction" in t -> TKind.BROKEN
         "environment" in t || "weather" in t -> when {
             "fog" in d -> TKind.FOG; "ice" in d || "snow" in d || "slippery" in d || "frost" in d -> TKind.ICE

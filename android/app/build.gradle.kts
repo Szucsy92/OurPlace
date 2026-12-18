@@ -33,6 +33,8 @@ android {
         buildConfigField("String", "TOMTOM_KEY", "\"${System.getenv("TOMTOM_KEY")?.trim()?.takeIf { it.matches(Regex("[A-Za-z0-9]+")) } ?: project.findProperty("tomtomKey") ?: "5cO0TlhXiZMyiVCuDS6NBxguPqDBkIUl"}\"")
         // Műholdkép: MapTiler-kulcs – a MAPTILER_KEY GitHub-titok felülírja; enélkül a beépített (vesszővel több jelölt is megadható: az első működő számít)
         buildConfigField("String", "MAPTILER_KEY", "\"${System.getenv("MAPTILER_KEY")?.trim()?.takeIf { it.matches(Regex("[A-Za-z0-9,]+")) } ?: project.findProperty("maptilerKey") ?: "YjccfH2sBlRz3dYzdocT"}\"")
+        // Forgalmi infó tartalék: az Útinform (NAP) DATEX II letöltési címe (a feliratkozás azonosítójával); a NAP_URL titok felülírja
+        buildConfigField("String", "NAP_URL", "\"${System.getenv("NAP_URL")?.trim()?.takeIf { it.startsWith("https://") } ?: "https://napphub.kozut.hu/hub-web//datex2/2_3/8b00e833-3e6e-4b5e-a295-54090ef5f16e/getDatex2Data"}\"")
         buildConfigField("String", "TURN_CREDENTIAL", "\"${System.getenv("TURN_CREDENTIAL")?.takeIf { it.isNotBlank() } ?: project.findProperty("turnCredential") ?: ""}\"")
     }
     buildFeatures { compose = true; buildConfig = true }

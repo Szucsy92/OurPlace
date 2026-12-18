@@ -472,8 +472,9 @@ class Navigator(
         val p = prefs.value
         if (!p.traffic) return null
         val key = p.tomtomKey.trim().ifBlank { hu.ourplace.app.BuildConfig.TOMTOM_KEY }
-        if (key.isBlank() && p.napUrl.isBlank()) return null
-        return hu.ourplace.app.data.TrafficConfig(key, p.napUrl.trim(), p.napUser.trim(), p.napPass)
+        val nap = p.napUrl.trim().ifBlank { hu.ourplace.app.BuildConfig.NAP_URL }
+        if (key.isBlank() && nap.isBlank()) return null
+        return hu.ourplace.app.data.TrafficConfig(key, nap, p.napUser.trim(), p.napPass)
     }
 
     /**
