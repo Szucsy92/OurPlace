@@ -10,6 +10,7 @@
 //   • addHighwayLayers – autópályák / gyorsforgalmi utak kiemelése útszám-táblákkal
 //   • rememberMapView / BlurredBackdrop
 //   • MState – jelölő-állapot
+//   • Forgalmi szakaszok színezése az útvonalon (narancs / piros)
 //   • Műholdkép (MapTiler / Esri), hazai légifotó, Google-műholdkép (Map Tiles API)
 //   • LiveMap
 // ══════════════════════════════════════════════════════════════════════════════
@@ -96,7 +97,9 @@ class NavMap(val routes: List<NavRoute> = emptyList(), val selected: Int = 0, va
              /** Manőver-zoom 0…1 (domain/Nav.kt maneuverZoomWeight): lineárisan nő a manőver pontjáig, utána lineárisan csökken. */
              val maneuverZoom: Double = 0.0,
              /** Fix sebességmérők az útvonalon (kamera-piktogram a térképen). */
-             val cams: List<RouteCamera> = emptyList())
+             val cams: List<RouteCamera> = emptyList(),
+             /** Forgalmi események a megjelenített (aktív / kiválasztott) útvonalon: az érintett szakaszok narancs / piros színnel. */
+             val jams: List<RouteIncident> = emptyList())
 
 /** Bekarikázott kamera-piktogram (fehér korong, piros gyűrű, sötét fényképezőgép), a kijelző sűrűségéhez méretezve. */
 private fun cameraIcon(d: Float): android.graphics.Bitmap {
@@ -325,6 +328,12 @@ fun addContextLayers(style: Style, dark: Boolean, hue: Float) {
             .apply { minZoom = minZ; maxZoom = 15f })
     }
 }
+
+// ───────── Forgalom színei az útvonalon ─────────
+/** Lassabb haladás (kisebb dugó, sávlezárás, útépítés). */
+private const val JAM_SLOW_HEX = "#FF9500"
+/** Álló sor (dugó, baleset, útlezárás). */
+private const val JAM_STOP_HEX = "#E5243B"
 
 // ───────── Műholdas kép ─────────
 private const val SAT_SOURCE = "sat"; private const val SAT_LAYER = "sat-layer"
@@ -949,6 +958,12 @@ fun LiveMap(
             style.addLayer(LineLayer("nav-glow", "nav").withProperties(lineColor(hex(palette.route)), lineWidth(16f), lineOpacity(0.28f), lineBlur(6f), lineCap("round"), lineJoin("round")))
             style.addLayer(LineLayer("nav", "nav").withProperties(lineColor(hex(palette.route)), lineWidth(8f), lineCap("round"), lineJoin("round")))
             // Betanítás: a megtett út teljesen eltérő (sárga) színnel, az útvonal fölött
+            // Forgalom az útvonalon: narancs (lassú) és fölötte piros (álló sor) – az útvonal fölött, a címkék alatt
+            style.addSource(GeoJsonSource("nav-jam"))
+            style.addLayer(LineLayer("nav-jam-1", "nav-jam").withFilter(Expression.eq(get("lv"), Expression.literal(1)))
+                .withProperties(lineColor(JAM_SLOW_HEX), lineWidth(8f), lineCap("butt"), lineJoin("round")))
+            style.addLayer(LineLayer("nav-jam-2", "nav-jam").withFilter(Expression.eq(get("lv"), Expression.literal(2)))
+                .withProperties(lineColor(JAM_STOP_HEX), lineWidth(8f), lineCap("butt"), lineJoin("round")))
             style.addSource(GeoJsonSource("nav-train"))
             style.addLayer(LineLayer("nav-train-casing", "nav-train").withProperties(lineColor("#0B0F14"), lineWidth(12f), lineOpacity(0.6f), lineCap("round"), lineJoin("round")))
             style.addLayer(LineLayer("nav-train", "nav-train").withProperties(lineColor(TRAIN_HEX), lineWidth(7f), lineCap("round"), lineJoin("round")))
@@ -1176,6 +1191,17 @@ fun LiveMap(
         (style.getSource("nav-peer") as? GeoJsonSource)?.setGeoJson(fc(nav.peers.flatMap { (c, n) -> listOf(
             JSONObject().put("type", "Feature").put("properties", JSONObject().put("color", c)).put("geometry", line(n.line)),
             JSONObject().put("type", "Feature").put("properties", JSONObject().put("color", c)).put("geometry", pointGeom(n.lat, n.lng))) }))
+    }
+    // Forgalmi szakaszok: aktív navigációnál csak a még előttünk lévők (új adatnál / haladáskor frissül)
+    LaunchedEffect(nav.jams, nav.active, nav.routes, nav.selected, nav.activeFrom, ready) {
+        if (!ready) return@LaunchedEffect
+        val style = map?.style ?: return@LaunchedEffect
+        val r = nav.active ?: nav.routes.getOrNull(nav.selected)
+        val from = nav.active?.let { a -> a.cum[nav.activeFrom.coerceIn(0, a.points.size - 1)] } ?: 0.0
+        val feats = if (r == null) emptyList() else jamSpans(nav.jams, from).mapNotNull { s ->
+            val pts = routeSlice(r, s.from, minOf(s.to, r.lengthM)); if (pts.size < 2) null
+            else JSONObject().put("type", "Feature").put("properties", JSONObject().put("lv", s.level)).put("geometry", line(pts)) }
+        (style.getSource("nav-jam") as? GeoJsonSource)?.setGeoJson(fc(feats))
     }
     // Mérők: aktív navigációnál csak a még előttünk lévők
     LaunchedEffect(nav.cams, nav.active, nav.activeFrom, ready) {

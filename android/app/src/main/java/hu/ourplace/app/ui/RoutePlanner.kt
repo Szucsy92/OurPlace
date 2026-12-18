@@ -109,8 +109,7 @@ fun RoutePlannerSheet(people: List<PersonTarget>, compact: Boolean, onCompact: (
     val shape = RoundedCornerShape(Radius2xl)
     val maxH = (LocalConfiguration.current.screenHeightDp * 0.72f).dp
 
-    // Üres tervezőnél azonnal a keresőmezőbe ugrunk (a billentyűzettel együtt felemelkedik a lap)
-    LaunchedEffect(Unit) { if (plan.stops.isEmpty() && !compact) { delay(150); runCatching { fr.requestFocus() } } }
+    // (A kereső megnyitásakor nem ugrik fel a billentyűzet: csak a mezőre koppintva)
     // Üres tervezőt nincs mit összecsukni
     LaunchedEffect(plan.stops.isEmpty()) { if (plan.stops.isEmpty() && compact) onCompact(false) }
     val canCompact = plan.stops.isNotEmpty()

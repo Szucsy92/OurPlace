@@ -224,7 +224,10 @@ class Navigator(
         engine.logNote("Forgalom: $cue")
         cues.tryEmit(NavCue("circle-alert", cue))
         say(speech)
-    }, { r, along, list -> considerDetour(r, along, list) })
+    }, { r, along, list -> _navTraffic.value = r to list; considerDetour(r, along, list) })
+    private val _navTraffic = MutableStateFlow<Pair<NavRoute, List<RouteIncident>>?>(null)
+    /** Navigáció közben az útvonal forgalmi eseményei (az útvonallal együtt: csak ahhoz érvényesek) – a térkép színezi velük az érintett szakaszokat. */
+    val navTraffic: StateFlow<Pair<NavRoute, List<RouteIncident>>?> = _navTraffic.asStateFlow()
 
     private val rails = RailAlert(scope) {
         engine.logNote("Vasúti átjáró: közeli jelzés (≤ 200 m)")
@@ -598,7 +601,7 @@ class Navigator(
         if (cur.route !== o.forRoute) { engine.state.value.point?.let { reroute(it) }; return }   // közben újraterveztünk: a kizárással tervezünk újra
         _active.value = cur.copy(route = o.route, offRoute = false, progress = null)
         hint = null; speechFor = -1; spoken.clear(); preset = -1; offSince = 0
-        traffic.seed(o.route, o.list)
+        traffic.seed(o.route, o.list); _navTraffic.value = o.route to o.list
         cues.tryEmit(NavCue("route", "Kerülő úton tovább"))
         say("Rendben, kerülő úton folytatjuk.", flush = true)
         sendPeers(true)
@@ -648,7 +651,7 @@ class Navigator(
         paceActual = 0.0; paceSim = 0.0; lastRaw = null; lastRawRoute = null
         resetOffer()
         cameras.reset(); rails.reset()
-        traffic.reset(); trafficCache[r]?.let { traffic.seed(r, it) }
+        traffic.reset(); _navTraffic.value = trafficCache[r]?.let { traffic.seed(r, it); r to it }
         trafficJob?.cancel()
         detourAreas = detourOf[r] ?: emptyList(); lastDetourCheck = 0; detourJob?.cancel(); _detour.value = null; detourQuietUntil = 0; detourDeclinedGain = 0
         resetLimit()
@@ -670,7 +673,7 @@ class Navigator(
         finishTraining(); resetOffer()
         if (_active.value == null) { if (resuming) engine.setNavigating(false); return }
         _active.value = null; notifText.value = null; navNotif.value = null
-        traffic.reset(); detourJob?.cancel(); detourAreas = emptyList(); _detour.value = null
+        traffic.reset(); _navTraffic.value = null; detourJob?.cancel(); detourAreas = emptyList(); _detour.value = null
         resetLimit()
         engine.setNavigating(false)
         voice.stop()

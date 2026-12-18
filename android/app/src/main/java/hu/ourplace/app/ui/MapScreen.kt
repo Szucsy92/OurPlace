@@ -208,6 +208,7 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
     val addressAllowed = prefs.addressConsent == "yes"
     // Útvonaltervező és navigáció
     val plan by g.navigator.plan.collectAsState(); val navActive by g.navigator.active.collectAsState()
+    val navTraffic by g.navigator.navTraffic.collectAsState()
     val training by g.navigator.training.collectAsState(); val returnOffer by g.navigator.returnOffer.collectAsState()
     val detourOffer by g.navigator.detourOffer.collectAsState()
     val speedLimit by g.navigator.speedLimit.collectAsState()
@@ -464,7 +465,9 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
                         remote.mapNotNull { p -> p.nav?.takeIf { p.online && p.sharing }?.let { p.color to it } }, navFitN, if (!plannerOpen) 0f else if (plannerCompact) .18f else .5f,
                         navActive?.let { a -> a.progress?.snap?.seg?.let { routeBearing(a.route, it) } }, train = training?.points ?: emptyList(),
                         maneuverZoom = navActive?.let { a -> if (a.arrived) 0.0 else maneuverZoomWeight(a.route, a.progress, self.speed ?: 0.0) } ?: 0.0,
-                        cams = if (navActive != null || plannerOpen || pickNav) routeCams else emptyList()),
+                        cams = if (navActive != null || plannerOpen || pickNav) routeCams else emptyList(),
+                        // Forgalmi szakaszok színezése: navigáció közben a friss (az aktív útvonalhoz tartozó), a tervezőben a kiválasztott útvonalé
+                        jams = navActive?.let { a -> navTraffic?.takeIf { it.first === a.route }?.second } ?: if (navActive == null && (plannerOpen || pickNav)) plan.traffic ?: emptyList() else emptyList()),
                     onPickRoute = { g.navigator.selectRoute(it) },
                     onNavigateTo = { p ->
                         val last = p.points.lastOrNull()
