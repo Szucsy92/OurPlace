@@ -75,7 +75,15 @@ import java.text.Collator
 import java.util.Locale
 
 /** Felugró üzenet: fajta, szöveg, leírás, opcionális gomb, megjelenési idő. */
-data class ToastMsg(val kind: String, val text: String, val description: String? = null, val action: Pair<String, () -> Unit>? = null, val ms: Long = 4000, val icon: String? = null)
+data class ToastMsg(val kind: String, val text: String, val description: String? = null, val action: Pair<String, () -> Unit>? = null, val ms: Long = 4000, val icon: String? = null,
+                    /** Csoport: az azonos csoportú új értesítés nem torlódik, hanem a látszó szövegét cseréli (és újraindítja az idejét). */
+                    val group: String? = null)
+
+/** Értesítés feltétele: azonos csoportúnál a meglévő helyére (csak a szöveg változik), különben a végére. */
+fun androidx.compose.runtime.snapshots.SnapshotStateList<ToastMsg>.post(t: ToastMsg) {
+    val i = if (t.group != null) indexOfFirst { it.group == t.group } else -1
+    if (i >= 0) set(i, t) else add(t)
+}
 /** A térkép fölötti dialógusok fajtái. */
 enum class DialogKind { WELCOME, PERMISSIONS, VIEWERS, ROOMS, SETTINGS, SHARE, JOIN, TRACKS, JOURNAL }
 const val SELF = "self"
@@ -498,7 +506,7 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
                     .clickable {
                         val (sat, orto) = when { prefs.ortho -> false to false; prefs.satellite -> false to true; else -> true to false }
                         g.updatePrefs { it.copy(satellite = sat, ortho = orto) }
-                        g.toast("info", when { orto -> "Légifotó (2015–16, legélesebb)"; sat -> "Műholdkép"; else -> "Térkép" })
+                        toasts.post(ToastMsg("info", when { orto -> "Légifotó (2015–16, legélesebb)"; sat -> "Műholdkép"; else -> "Térkép" }, icon = "layers", ms = 2000, group = "layer"))
                     }, contentAlignment = Alignment.Center) {
                     LIcon("layers", size = 17.dp, tint = if (imagery) pal.primary else pal.foreground) }
                 if (imagery) Txt(if (prefs.ortho) ORTO_ATTRIBUTION else satAttribution.value, Modifier.align(Alignment.BottomCenter).padding(bottom = 2.dp + mapInBottom), size = 9f, color = pal.mutedForeground, maxLines = 1)
@@ -511,7 +519,7 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
                 }
                 // Sebességhatár: balra lent, a járműválasztó buborék fölött
                 if (navActive != null && !stepsPanelOpen) speedLimit?.let { SpeedLimitSign(it, prefs.speedWarn, { m -> g.updatePrefs { p -> p.copy(speedWarn = m) }
-                    toasts.add(ToastMsg("info", when (m) { "voice" -> "Túllépés: szöveges jelzés"; "beep" -> "Túllépés: csak hangjelzés"; else -> "Túllépés jelzése kikapcsolva" }, icon = if (m == "off") "volume-x" else "volume-2", ms = 1800)) },
+                    toasts.post(ToastMsg("info", when (m) { "voice" -> "Túllépés: szöveges jelzés"; "beep" -> "Túllépés: csak hangjelzés"; else -> "Túllépés jelzése kikapcsolva" }, icon = if (m == "off") "volume-x" else "volume-2", ms = 1800, group = "overspeed")) },
                     Modifier.align(Alignment.BottomStart).padding(bottom = 16.dp + 48.dp + 10.dp + mapInBottom, start = 12.dp)) }
                 // Útvonaltervező buborék (jobbra lent) / navigáció közben az érkezés és a vezérlők
                 if (navActive == null && !pickNav) SearchBubble(plan.stops.isNotEmpty(), { g.navigator.openPlanner(); plannerOpen = true; if (plan.stops.isNotEmpty() && plan.routes.isEmpty()) g.navigator.replan() },
@@ -541,7 +549,7 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
                 if (showSteps && navActive != null) Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { stepsTick = -Math.abs(stepsTick) - 1 } })
                 navActive?.let { a -> NavBar(a, prefs.navVoice, { g.updatePrefs { it.copy(navVoice = !it.navVoice) } },
                     VoiceMode.of(prefs.voiceMode), { val m = VoiceMode.of(prefs.voiceMode).next(); g.updatePrefs { it.copy(voiceMode = m.key) }
-                        toasts.add(ToastMsg("info", "Bemondás: ${m.label}", icon = "volume-2", ms = 1800)) },
+                        toasts.post(ToastMsg("info", "Bemondás: ${m.label}", icon = "volume-2", ms = 1800, group = "voice")) },
                     onOverview = { follow = null; navFitN++; showSteps = true; stepsTick = Math.abs(stepsTick) + 1 }, onStop = { showSteps = false; g.navigator.stop() },
                     modifier = Modifier.align(Alignment.BottomStart).padding(bottom = 12.dp + mapInBottom, start = if (stepsPanelOpen) 12.dp else 68.dp, end = 12.dp).fillMaxWidth()
                         .onGloballyPositioned { navPanelRect = it.boundsInParent() },
@@ -1264,10 +1272,12 @@ fun BoxScope.ToastHost(toasts: androidx.compose.runtime.snapshots.SnapshotStateL
     Column(Modifier.align(Alignment.TopCenter).windowInsetsPadding(SafeInsets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
         .padding(top = 6.dp, start = 9.dp, end = 9.dp).widthIn(max = 560.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         toasts.takeLast(3).forEach { t ->
-            key(t) {
+            // Csoportos értesítés: ugyanaz a sáv marad (nem úszik ki-be), csak a szövege cserélődik, és az ideje újraindul
+            key(t.group ?: t) {
                 val vis = remember { androidx.compose.animation.core.MutableTransitionState(false) }
-                LaunchedEffect(Unit) { vis.targetState = true; delay(t.ms); vis.targetState = false }
-                LaunchedEffect(vis.currentState, vis.isIdle) { if (vis.isIdle && !vis.currentState && !vis.targetState) toasts.remove(t) }
+                val cur by rememberUpdatedState(t)
+                LaunchedEffect(t) { vis.targetState = true; delay(t.ms); vis.targetState = false }
+                LaunchedEffect(vis.currentState, vis.isIdle) { if (vis.isIdle && !vis.currentState && !vis.targetState) toasts.remove(cur) }
                 AnimatedVisibility(vis, enter = slideInVertically(tween(280)) { -it } + fadeIn(tween(200)), exit = slideOutVertically(tween(220)) { -it } + fadeOut(tween(180))) {
                     val shape = RoundedCornerShape(22.dp)
                     val (icon, tint) = when (t.kind) {

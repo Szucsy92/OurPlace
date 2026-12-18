@@ -479,10 +479,16 @@ fun applySatellite(style: Style, on: Boolean) {
     style.getLayer(SAT_LAYER)?.setProperties(visibility(if (on) Property.VISIBLE else Property.NONE))
 }
 
-/** Kép (műhold / légifotó) fölött a kisebb utak áttetszőbbek (a kép a lényeg); kép nélkül teljes erővel. */
+/**
+ * Kép (műhold / légifotó) fölött a kisebb utak áttetszőbbek (a kép a lényeg), és a rajzolt épületek eltűnnek: a kép maga
+ * mutatja a házakat, a térkép (OSM) épületei pedig a képhez képest gyakran néhány méterrel el vannak tolódva (a képek
+ * illesztése forrásonként eltér). Kép nélkül minden teljes erővel.
+ */
 fun dimRoads(style: Style, on: Boolean) {
     for (layer in style.layers) runCatching {
         val id = layer.id
+        if (id.startsWith("building") && (layer is FillLayer || layer is FillExtrusionLayer))
+            layer.setProperties(visibility(if (on) Property.NONE else Property.VISIBLE))
         if (layer is LineLayer && (id.startsWith("highway_") || id.startsWith("road_") || id == "ctx-roads") && !id.contains("motorway") && !id.contains("major"))
             layer.setProperties(lineOpacity(if (on) 0.55f else 1f))
     }
