@@ -337,11 +337,11 @@ private const val SAT_SOURCE = "sat"; private const val SAT_LAYER = "sat-layer"
 private const val MT_TILES = "https://api.maptiler.com/tiles/satellite-v2/{z}/{x}/{y}?key="
 /** A kulcs ellenőrzése a TileJSON-nal (kicsi, és pontosan megmondja, érvényes-e a kulcs). */
 private const val MT_TILEJSON = "https://api.maptiler.com/tiles/satellite-v2/tiles.json?key="
-private const val MT_ATTRIBUTION = "Kép: © MapTiler, © OpenStreetMap"
+private const val MT_ATTRIBUTION = "MapTiler"
 /** A használt MapTiler-kulcs (üres: Esri). */
 @Volatile private var satKey = ""
 /** A térkép alján kiírt forrásmegjelölés (a használt forrás szerint). */
-val satAttribution = mutableStateOf("Kép: Esri, Maxar, Earthstar Geographics")
+val satAttribution = mutableStateOf(SAT_ATTRIBUTION)
 /** A MapTiler-kulcs ellenőrzése: kulcs → (érvényes-e, mikor néztük). */
 private val mtChecked = java.util.concurrent.ConcurrentHashMap<String, Pair<Boolean, Long>>()
 
@@ -383,7 +383,7 @@ private const val ORTO_A = "orto-a"; private const val ORTO_B = "orto-b"
 private const val ORTO_A_TILES = "https://orto1.tile.openstreetmap.hu/fomi_2016/{z}/{x}/{y}.webp"
 private const val ORTO_B_TILES = "https://orto1.tile.openstreetmap.hu/fomi_2015-2020_lombtalan_20cm/{z}/{x}/{y}.webp"
 /** A légifotó forrásmegjelölése. */
-const val ORTO_ATTRIBUTION = "Légifotó: FÖMI/Lechner 2015–2016 · openstreetmap.hu"
+const val ORTO_ATTRIBUTION = "FÖMI/Lechner"
 
 /** A légifotó be/ki (a műholdképpel azonos helyre: a felületek fölé, az utak alá); a kisebb utak áttetszőbbek. */
 fun applyOrtho(style: Style, on: Boolean) {
@@ -458,8 +458,8 @@ fun setSatelliteMaxZoom(style: Style, z: Int) {
     style.removeLayer(SAT_LAYER); style.removeSource(SAT_SOURCE)
     applySatellite(style, true)
 }
-/** A műholdas kép forrásmegjelölése (a térkép alján, bekapcsolt módban). */
-const val SAT_ATTRIBUTION = "Kép: Esri, Maxar, Earthstar Geographics"
+/** A műholdas kép forrásmegjelölése (a térkép alján, bekapcsolt módban: csak a szolgáltató). */
+const val SAT_ATTRIBUTION = "Esri"
 
 /**
  * Műholdas mód be/ki: a kép a felületek (víz, épület, településfolt) fölé és az utak alá kerül, így az utak, útszámok,
@@ -504,6 +504,7 @@ private const val G_SOURCE = "gsat"; private const val G_LAYER = "gsat-layer"
  */
 private const val G_SESSION = "https://tile.googleapis.com/v1/createSession?key="
 private const val G_TILES = "https://tile.googleapis.com/v1/2dtiles/{z}/{x}/{y}?session="
+/** A látott terület forrásmegjelölése (a Google feltételei szerint kötelező kiírni). */
 private const val G_VIEWPORT = "https://tile.googleapis.com/tile/v1/viewport?session="
 /** A munkamenet beállításai: műholdkép, rajta a Google út- és névrétege, magyar feliratok, nagy felbontású csempék. */
 private const val G_SESSION_BODY = """{"mapType":"satellite","layerTypes":["layerRoadmap"],"language":"hu-HU","region":"HU","scale":"scaleFactor2x","highDpi":true}"""
@@ -515,7 +516,7 @@ private val gSessions = java.util.concurrent.ConcurrentHashMap<String, Pair<Stri
 @Volatile private var gUrl: String? = null
 /** Él-e most a Google-kép (a térkép alján ilyenkor a [googleAttribution] látszik). */
 val googleActive = mutableStateOf(false)
-/** A Google-kép kötelező forrásmegjelölése (a látott területre a Google adja meg). */
+/** A Google-kép kötelező forrásmegjelölése: „Google” és a látott terület képszolgáltatói (a Google adja meg). */
 val googleAttribution = mutableStateOf("Google")
 /** Google-módban elrejtett alaptérkép-rétegek eredeti láthatósága (visszakapcsoláskor ezt állítjuk vissza). */
 private val gHidden = mutableMapOf<String, String>()
@@ -558,7 +559,7 @@ fun googleTileOk(key: String, session: String, lat: Double, lng: Double, zoom: I
     return false
 }
 
-/** A látott terület forrásmegjelölése a Google-től (pl. „Képek ©2025 Airbus, Maxar…”); null hibánál. */
+/** A látott terület forrásmegjelölése a Google-től (pl. „Műholdképek ©2026 Airbus, Maxar…”); null hibánál. */
 fun googleCopyright(key: String, session: String, zoom: Int, north: Double, south: Double, east: Double, west: Double): String? {
     val (code, text) = gHttp("$G_VIEWPORT$session&key=$key&zoom=$zoom&north=$north&south=$south&east=$east&west=$west") ?: return null
     if (code != 200) return null

@@ -54,6 +54,8 @@ fun DevPanel(onBack: () -> Unit, onAdd: () -> Unit, onTrained: () -> Unit, onTra
             // Térképes eszközök: a gombok csak bekapcsolva látszanak; a már felvett adatokat kikapcsolva is használja az app
             DevSwitch("Traffipaxok megadása", "Kamera gomb a térképen", prefs.devCameras) { on -> g.updatePrefs { it.copy(devCameras = on) } }
             DevSwitch("Útvonalak betanítása", "Sapka gomb navigáció közben", prefs.devTraining) { on -> g.updatePrefs { it.copy(devTraining = on) } }
+            // Kikapcsoláskor a bekapcsolt légifotó is kikapcsol (különben nem lehetne visszaváltani)
+            DevSwitch("Légifotó réteg", "Régi (2015–16) FÖMI-légifotó a rétegváltóban", prefs.devOrtho) { on -> g.updatePrefs { it.copy(devOrtho = on, ortho = it.ortho && on) } }
             DevNav("Betanítások és traffipaxok${if (trainedN + camN > 0) " (${trainedN + camN})" else ""}", "graduation-cap", onTrained)
             // Élő nyomvonalak a térképen (hibakereséshez: GPS-ugrálás, autós útra illesztés látható nyoma)
             DevNav("Nyomvonalak a térképen${if (prefs.showTrails || prefs.trailIds.isNotEmpty()) " (be)" else ""}", "route", onTrails)

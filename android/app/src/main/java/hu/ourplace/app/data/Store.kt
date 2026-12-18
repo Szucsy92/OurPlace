@@ -54,6 +54,8 @@ data class Prefs(
     val devCameras: Boolean = false,
     /** Fejlesztői: útvonal-betanítás gombja a térképen (alapból ki; a betanított utakat kikapcsolva is használja a tervező). */
     val devTraining: Boolean = false,
+    /** Fejlesztői: a hazai légifotó (2015–16) is a rétegváltó körébe kerül (alapból ki). */
+    val devOrtho: Boolean = false,
     /** Forgalmi infó navigációhoz (alapból be): saját TomTom-kulcs (üres: a buildbe tett kulcs), tartaléknak Útinform (NAP) cím, felhasználó, jelszó. */
     /** Műholdas kép a térképen; [maptilerKey]: saját MapTiler-kulcs (üres: a buildbe tett kulcs, annak híján az Esri). */
     val satellite: Boolean = false, val maptilerKey: String = "",
@@ -136,7 +138,7 @@ class Store(context: Context) {
                 hu.ourplace.app.domain.TruckSpec(t.optDouble("h", d.height), t.optDouble("w", d.width), t.optDouble("l", d.length), t.optDouble("t", d.weight), t.optDouble("a", d.axleLoad), t.optBoolean("hz")) }
                 ?: hu.ourplace.app.domain.TruckSpec(),
             speedWarn = o.optString("speedWarn", "voice").takeIf { it == "voice" || it == "beep" || it == "off" } ?: "voice",
-            devCameras = o.optBoolean("devCameras"), devTraining = o.optBoolean("devTraining"),
+            devCameras = o.optBoolean("devCameras"), devTraining = o.optBoolean("devTraining"), devOrtho = o.optBoolean("devOrtho"),
             satellite = o.optBoolean("satellite"), ortho = o.optBoolean("ortho"), gsat = o.optBoolean("gsat"), googleKey = o.optString("googleKey"), maptilerKey = o.optString("maptilerKey"), traffic = o.optBoolean("traffic", true), tomtomKey = o.optString("tomtomKey"), napUrl = o.optString("napUrl"),
             napUser = o.optString("napUser"), napPass = o.optString("napPass"))
     }.getOrDefault(Prefs())
@@ -145,7 +147,7 @@ class Store(context: Context) {
         .put("trailIds", JSONArray(p.trailIds)).put("orientation", p.orientation).put("mapTheme", p.mapTheme)
         .put("addressConsent", p.addressConsent).put("hint", p.hint).put("hintVer", p.hintVer).put("colorTheme", p.colorTheme)
         .put("navVoice", p.navVoice).put("vehicle", p.vehicle).put("vehDefault", true).put("avoidTolls", p.avoidTolls).put("voiceMode", p.voiceMode).put("resumeNav", p.resumeNav).put("overLock", p.overLock).put("wakeOnTurn", p.wakeOnTurn).put("deepSleep", p.deepSleep).put("speedWarn", p.speedWarn)
-        .put("devCameras", p.devCameras).put("devTraining", p.devTraining)
+        .put("devCameras", p.devCameras).put("devTraining", p.devTraining).put("devOrtho", p.devOrtho)
         .put("satellite", p.satellite).put("ortho", p.ortho).put("gsat", p.gsat).put("googleKey", p.googleKey).put("maptilerKey", p.maptilerKey).put("traffic", p.traffic).put("tomtomKey", p.tomtomKey).put("napUrl", p.napUrl).put("napUser", p.napUser).put("napPass", p.napPass)
         .put("truck", JSONObject().put("h", p.truck.height).put("w", p.truck.width).put("l", p.truck.length).put("t", p.truck.weight).put("a", p.truck.axleLoad).put("hz", p.truck.hazmat))
         .toString())
