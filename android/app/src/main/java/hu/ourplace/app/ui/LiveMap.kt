@@ -192,11 +192,14 @@ fun applyMapContrast(style: Style, dark: Boolean, hue: Float = 0f) {
             when (layer) {
                 is BackgroundLayer -> layer.setProperties(backgroundColor(c.bg))
                 is FillLayer -> {
+                    if (id == CTX_TOWN) layer.setProperties(fillColor(townColor(dark, hue)))
+                    if (id == CTX_WOOD) layer.setProperties(fillColor(c.park))
                     if (id == "water") layer.setProperties(fillColor(c.water))
                     if (id == "building") layer.setProperties(fillColor(c.building), fillOutlineColor(c.buildingEdge), fillOpacity(1f))
                     if (id == "landuse_park" || id == "landcover_wood") layer.setProperties(fillColor(c.park))
                 }
-                is LineLayer -> if (id.startsWith("highway_") || id.startsWith("road_"))
+                is LineLayer -> if (id == CTX_ROADS) layer.setProperties(lineColor(c.road))
+                else if (id.startsWith("highway_") || id.startsWith("road_"))
                     layer.setProperties(lineColor(if (id.contains("casing")) c.roadCasing else if (id.contains("major") || id.contains("motorway")) c.roadMajor else c.road), lineOpacity(1f))
                 is SymbolLayer -> if (!layer.textField.isNull) {
                     layer.setProperties(textColor(c.label), textHaloColor(c.halo), textHaloWidth(LABEL_HALO_WIDTH))
@@ -275,6 +278,49 @@ fun addHighwayLayers(style: Style, dark: Boolean) {
         .withProperties(lineColor(cas), lineOpacity(0.6f), lineWidth(w(4f to 2.4f, 6f to 3.4f, 8f to 4.6f, 12f to 9f, 16f to 18f)), lineCap("round"), lineJoin("round")).apply { minZoom = 4f })
     add(LineLayer("hw-motorway", "openmaptiles").withSourceLayer("transportation").withFilter(Expression.all(isLine, Expression.eq(get("class"), Expression.literal("motorway"))))
         .withProperties(lineColor(mw), lineWidth(w(4f to 1.4f, 6f to 2.2f, 8f to 3f, 12f to 6f, 16f to 13f)), lineCap("round"), lineJoin("round")).apply { minZoom = 4f })
+}
+
+// ───────── Tájékozódás távolról (települések, utak, erdők) ─────────
+private const val CTX_TOWN = "ctx-town"; private const val CTX_WOOD = "ctx-wood"; private const val CTX_ROADS = "ctx-roads"
+
+/** A beépített terület színe: a háttérnél kicsit világosabb (sötét) / sötétebb (világos), a téma árnyalatában. */
+private fun townColor(dark: Boolean, hue: Float) = if (dark) hex(oklch(.325f, .04f, hue)) else hex(oklch(.80f, .028f, hue))
+
+/**
+ * Kistávolságból is látszó tájékozódási rétegek (a stílus ezeket csak közelről rajzolja): a települések beépített területe
+ * (lakó-, ipari, kereskedelmi terület) halvány foltként már 6-os nagyítástól, az erdők (pl. Bakony) 7-estől, a fő- és
+ * mellékutak (primary, secondary, tertiary) 7-estől vékony vonallal, és a településnevek (város 6-tól, kisváros 8-tól,
+ * falu 10-től) a felirat-rétegek tetején. Az utak alá kerülnek (a feliratok kivételével), a színek a téma szerint.
+ */
+fun addContextLayers(style: Style, dark: Boolean, hue: Float) {
+    if (style.getSource("openmaptiles") == null || style.getLayer(CTX_TOWN) != null) return
+    val c = if (dark) darkMapColors(hue) else lightMapColors(hue)
+    val firstRoad = style.layers.firstOrNull { it is LineLayer && (it.id.startsWith("highway_") || it.id.startsWith("road_")) }?.id
+    /** A stílus útrétegei alá (a víz és a park fölé), ha van ilyen; különben a feliratok alá. */
+    fun under(l: Layer) { val a = firstRoad ?: style.layers.firstOrNull { it is SymbolLayer }?.id; if (a != null) style.addLayerBelow(l, a) else style.addLayer(l) }
+    /** Osztály-szűrő (class mező a felsoroltak egyike). */
+    fun cls(vararg v: String) = Expression.any(*v.map { Expression.eq(get("class"), Expression.literal(it)) }.toTypedArray())
+    /** Nagyításfüggő érték (lineáris átmenet a lépcsők között). */
+    fun z(vararg zv: Pair<Float, Float>) = Expression.interpolate(Expression.linear(), Expression.zoom(), *zv.map { Expression.stop(it.first, it.second) }.toTypedArray())
+    under(FillLayer(CTX_TOWN, "openmaptiles").withSourceLayer("landuse")
+        .withFilter(cls("residential", "suburb", "quarter", "neighbourhood", "commercial", "industrial", "retail"))
+        .withProperties(fillColor(townColor(dark, hue)), fillOpacity(z(6f to 0.95f, 13f to 0.75f, 15f to 0.35f))).apply { minZoom = 6f })
+    if (style.getLayer("landcover_wood") == null)
+        under(FillLayer(CTX_WOOD, "openmaptiles").withSourceLayer("landcover").withFilter(cls("wood", "forest"))
+            .withProperties(fillColor(c.park), fillOpacity(z(7f to 0.55f, 12f to 0.4f))).apply { minZoom = 7f })
+    val isLine = Expression.eq(Expression.geometryType(), Expression.literal("LineString"))
+    under(LineLayer(CTX_ROADS, "openmaptiles").withSourceLayer("transportation").withFilter(Expression.all(isLine, cls("primary", "secondary", "tertiary")))
+        .withProperties(lineColor(c.road), lineWidth(z(7f to 0.6f, 9f to 1f, 11f to 1.6f, 13f to 2.4f)), lineOpacity(z(7f to 0.85f, 13f to 1f, 14f to 0f)),
+            lineCap("round"), lineJoin("round")).apply { minZoom = 7f; maxZoom = 14f })
+    // Településnevek legfelülre (az egyezőket a felirat-ütközés kiszűri a stílus saját feliratai közül)
+    for ((cl, minZ, size) in listOf(Triple("city", 6f, 16f), Triple("town", 8f, 14f), Triple("village", 10f, 12.5f))) {
+        if (style.getLayer("ctx-place-$cl") != null) continue
+        style.addLayer(SymbolLayer("ctx-place-$cl", "openmaptiles").withSourceLayer("place").withFilter(cls(cl))
+            .withProperties(textField(Expression.coalesce(get("name:hu"), get("name"))), textFont(arrayOf(if (cl == "village") "Noto Sans Regular" else "Noto Sans Bold")),
+                textSize(z(minZ to size, minZ + 4f to size * 1.25f)), textColor(c.label), textHaloColor(c.halo), textHaloWidth(LABEL_HALO_WIDTH),
+                textMaxWidth(8f), textPadding(4f), textAllowOverlap(false))
+            .apply { minZoom = minZ; maxZoom = 15f })
+    }
 }
 
 // ───────── Útra illesztés (autóban) ─────────
@@ -402,7 +448,7 @@ fun BlurredBackdrop(cam: SharedCamera, dark: Boolean, window: IntArray?, modifie
     LaunchedEffect(Unit) { view.getMapAsync { m -> m.uiSettings.setAllGesturesEnabled(false); m.uiSettings.isAttributionEnabled = false; map = m } }
     val hue = pal.hue
     LaunchedEffect(map, tint, hue) { map?.style?.takeIf { it.isFullyLoaded }?.let { runCatching { applyMapContrast(it, dark, hue); applyRoadTint(it, roadTint(tint, dark, hue)) } } }
-    LaunchedEffect(map, dark) { map?.setStyle(Style.Builder().fromUri(MAP_STYLE_URL)) { applyMapContrast(it, dark, hue); runCatching { addHighwayLayers(it, dark); addHighwayShields(it, dark); applyRoadTint(it, roadTint(tint, dark, hue)) }; runCatching { addSnapLayer(it) } } }
+    LaunchedEffect(map, dark) { map?.setStyle(Style.Builder().fromUri(MAP_STYLE_URL)) { runCatching { addContextLayers(it, dark, hue) }; applyMapContrast(it, dark, hue); runCatching { addHighwayLayers(it, dark); addHighwayShields(it, dark); applyRoadTint(it, roadTint(tint, dark, hue)) }; runCatching { addSnapLayer(it) } } }
     LaunchedEffect(map, window) { val w = window; if (map != null && w != null) map!!.setPadding(w[0], w[1], w[2], w[3]) }
     // A kamera állapotát snapshotFlow-n át olvassuk: így a háttér nem rekomponálódik és a korutin nem indul újra minden képkockán,
     // a mozgás pedig ugyanabban a ritmusban követi a térképablakot (zoomnál nincs kései, "ugráló" háttér).
@@ -574,6 +620,7 @@ fun LiveMap(
         val m = map ?: return@LaunchedEffect
         ready = false
         m.setStyle(Style.Builder().fromUri(MAP_STYLE_URL)) { style ->
+            runCatching { addContextLayers(style, dark, palette.hue) }
             applyMapContrast(style, dark, palette.hue)
             runCatching { addHighwayLayers(style, dark) }
             runCatching { addSnapLayer(style) }

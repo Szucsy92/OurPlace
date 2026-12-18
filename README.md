@@ -172,6 +172,8 @@ Navigáció közben fent felugró sáv mutatja a következő manővert (ikon, t�
 
 **Útvonal:** a navigációs vonal a téma kiegészítő színében fut, hogy erősen elváljon az utaktól: lilához zöld, kékhez sárga, sárgához kék, zöldhöz rózsaszín-bíbor, korallhoz türkiz (világos térképen sötétebb árnyalat).
 
+**Tájékozódás távolról:** a térkép kistávolságból is mutatja, hol vagy: a települések beépített területe halvány foltként (6-os nagyítástól), az erdők (7-estől), a fő- és mellékutak vékony vonallal (7-estől), a településnevek pedig a méretük szerint (város 6-tól, kisváros 8-tól, falu 10-től). Közelről a stílus saját, részletes rétegei veszik át.
+
 **Autópályák:** az utak a színtéma kiemelő színének árnyalatait kapják (sötét és világos térképen is): az autópályák (M0, M5, M7…) magát a színt, vastagabb vonallal, a gyorsforgalmi / főutak (trunk, pl. a 8-as 2×2 sávos része) világosabb, a többi főút tompított árnyalatot; rajtuk útszám-tábla. Ez az egész térképen így van, nem csak a tervezett úton.
 
 **Térkép a tervezett úton:** az útvonal mentén táblaszerűen látszanak az útszámok (M5, M7, 7…), közelítve (14-es zoomtól) az utcanevek is végig.
