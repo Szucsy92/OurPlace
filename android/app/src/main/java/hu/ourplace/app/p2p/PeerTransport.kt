@@ -31,6 +31,8 @@ interface PeerRoom {
     val peers: Set<String>
     /** Üzenet a társaknak (targets: csak nekik; null: mindenkinek). */
     fun send(action: String, data: Any?, targets: Collection<String>? = null)
+    /** Gyanús (nem válaszol) közvetlen kapcsolat: bontás, a társ addig a reléken át érhető el (nem „távozik”). */
+    fun suspect(peerId: String) {}
     /** A közvetlen kapcsolat bontása (pl. a gazda által eltávolított tagnál), értesítés nélkül. */
     fun disconnect(peerId: String)
     /** Esemény mindenkinek a reléken át (az alvó, kapcsolat nélküli társ is megkapja); nem épít kapcsolatot. */

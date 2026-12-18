@@ -122,7 +122,12 @@ class WebRtcTransport(
     private inner class Link(val peerId: String, val pc: PeerConnection, val startedAt: Long = System.currentTimeMillis()) {
         @Volatile var channel: DataChannel? = null
         @Volatile var open = false
+        /** Mikor nyílt meg, és mikor jött rajta utoljára üzenet (a csendben megszakadt kapcsolat felismeréséhez). */
+        @Volatile var openedAt = 0L; @Volatile var rxAt = 0L
     }
+
+    /** Ennyi csend után (és ennyi ideje nyitott kapcsolatnál) gyanús a közvetlen kapcsolat, ha a társ a reléken szól hozzánk. */
+    private val SILENT_LINK_MS = 20_000L
 
     private inner class Room(token: String, val listener: RoomListener) : PeerRoom {
         private val selfId = java.util.UUID.randomUUID().toString().replace("-", "").take(24)
@@ -275,7 +280,7 @@ class WebRtcTransport(
                 override fun onStateChange() {
                     if (dc.state() == DataChannel.State.OPEN) main.post {
                         if (!link.open && links[link.peerId] === link) {
-                            link.open = true; unlinkedSince.remove(link.peerId)
+                            link.open = true; link.openedAt = System.currentTimeMillis(); link.rxAt = link.openedAt; unlinkedSince.remove(link.peerId)
                             // Reléről közvetlenre váltott: a társ már „bent” van, nem jelzünk újra érkezést
                             if (!relayPeers.remove(link.peerId)) listener.onPeerJoin(link.peerId)
                         }
@@ -284,6 +289,7 @@ class WebRtcTransport(
                 override fun onMessage(b: DataChannel.Buffer) {
                     val bytes = ByteArray(b.data.remaining()).also { b.data.get(it) }
                     main.post {
+                        link.rxAt = System.currentTimeMillis()
                         runCatching { val o = JSONObject(String(bytes, Charsets.UTF_8)); listener.onMessage(o.getString("a"), o.opt("d"), link.peerId) }
                     }
                 }
@@ -302,6 +308,9 @@ class WebRtcTransport(
                 if (to != null && (0 until to.length()).none { to.optString(it) == selfId }) return
                 // Szóró esemény (pl. „elindult”): csak kézbesítjük, kapcsolatot nem építünk miatta
                 if (s.optBoolean("b")) { s.optString("a").takeIf { it.isNotEmpty() }?.let { listener.onMessage(it, s.opt("d"), from) }; return }
+                // A társ a reléken szól, pedig nálunk „él” a közvetlen kapcsolat, és az régóta néma: nála megszakadt (pl. alvás,
+                // hálózatváltás után) – a mi válaszaink is elvesznének benne, ezért bontjuk, és mi is a reléken felelünk
+                links[from]?.let { l -> if (l.open && now - l.openedAt > SILENT_LINK_MS && now - l.rxAt > SILENT_LINK_MS) drop(from, false) }
                 if (!linked(from) && relayPeers.add(from)) { unlinkedSince[from] = now - RELAY_AFTER_MS; listener.onPeerJoin(from) }
                 val a = s.optString("a"); if (a.isEmpty()) return
                 listener.onMessage(a, s.opt("d"), from)
@@ -376,6 +385,15 @@ class WebRtcTransport(
 
         override fun broadcastEvent(action: String, data: Any?) {
             main.post { if (!left) signaling.publish(JSONObject().put("t", "msg").put("b", true).put("from", selfId).put("a", action).put("d", data ?: JSONObject.NULL)) }
+        }
+
+        override fun suspect(peerId: String) {
+            main.post {
+                if (left || !linked(peerId)) return@post
+                drop(peerId, false)
+                // Átmenetileg a reléken át (a közvetlen kapcsolat a szokásos újrapróbálással épül újra)
+                relayPeers.add(peerId); unlinkedSince[peerId] = System.currentTimeMillis() - RELAY_AFTER_MS
+            }
         }
 
         override fun disconnect(peerId: String) { main.post { relayPeers.remove(peerId); seenAt.remove(peerId); drop(peerId, false) } }

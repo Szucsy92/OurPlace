@@ -28,6 +28,8 @@ A szobakódok/QR-formátum (`TOKEN` vagy `TOKEN.gazdaKulcs`) és a `#szoba=…&n
 
 **Ismert korlát:** a kizárt tag ismeri a szobakódot, ezért új eszközazonosítóval (pl. adattörlés után) újra csatlakozhat, és a `deviceId` nincs kriptográfiailag hitelesítve (egy szobatag kiadhatja magát másnak). Valódi visszavonáshoz szobakód-csere (gazda által aláírt „rekey”), a megszemélyesítés ellen eszközkulccsal aláírt `hello` kell – mindkettő protokoll-bővítés, mindkét platformon egyszerre.
 
+**Csendben megszakadt kapcsolat**: alvás vagy hálózatváltás után a közvetlen (WebRTC) kapcsolat „nyitottnak” látszhat, miközben elnyeli az üzeneteket. Ha a helyzetkérésre 6 mp alatt semmi sem jön a társtól, a kérő bontja a kapcsolatot, és a kérést a reléken át újraküldi; a fogadó pedig, ha egy társ a reléken szól hozzá, miközben nála a közvetlen kapcsolat legalább 20 mp óta néma, szintén bontja, és a reléken felel. A közvetlen kapcsolat a szokásos újrapróbálással épül újra. (Korábban ilyenkor a lekérés csak az app újraindítása után sikerült.)
+
 ## Paritás
 
 | Funkció | Android | iOS |

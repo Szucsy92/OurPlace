@@ -351,6 +351,7 @@ class PeerManager(
 
     // ───────── Bejövő üzenetek ─────────
     private fun handle(token: String, j: Joined, action: String, data: Any?, peerId: String) {
+        peerDevice[peerId]?.let { heardAt[it] = System.currentTimeMillis() }
         when (action) {
             "hello" -> {
                 if (peerId !in j.peers) return
@@ -595,7 +596,8 @@ class PeerManager(
      * így az alvó telefon is felébred rá, és a kapcsolat felépülésekor megkapja. Igaz: elküldve vagy úton van.
      */
     fun requestShare(dev: String): Boolean {
-        askedAt[dev] = System.currentTimeMillis()
+        val at = System.currentTimeMillis()
+        askedAt[dev] = at
         var sent = false
         for ((token, j) in joined) {
             val targets = j.peers.filter { peerDevice[it] == dev && !isKicked(token, dev) }
@@ -603,9 +605,24 @@ class PeerManager(
             j.room.send("ask", true, targets); sent = true
         }
         if (!sent) { pendingAsks[dev] = System.currentTimeMillis(); transport.setAsks(pendingAsks.keys.toSet()) }
+        // Ha 6 mp alatt semmi sem jön tőle, a közvetlen kapcsolat valószínűleg csendben megszakadt (alvás, hálózatváltás után
+        // „nyitottnak” látszik, de elnyeli az üzeneteket): bontjuk, és a kérést a reléken át újra küldjük
+        if (sent) main.postDelayed({
+            if ((heardAt[dev] ?: 0L) >= at || askedAt[dev] != at) return@postDelayed
+            for ((token, j) in joined) {
+                val targets = j.peers.filter { peerDevice[it] == dev && !isKicked(token, dev) }
+                if (targets.isEmpty()) continue
+                targets.forEach { j.room.suspect(it) }
+                main.postDelayed({ if (targets.any { it in j.peers }) j.room.send("ask", true, targets) }, 300)
+            }
+        }, ASK_CHECK_MS)
         return sent || joined.isNotEmpty()
     }
+    /** Mikor jött utoljára bármi az eszköztől (a kérésre adott válasz figyeléséhez). */
+    private val heardAt = HashMap<String, Long>()
     private val pendingAsks = HashMap<String, Long>()
+    /** Ennyi idő után ellenőrizzük, jött-e bármi a lekért társtól (különben gyanús a közvetlen kapcsolat). */
+    private val ASK_CHECK_MS = 6_000L
     // ───────── Csillagok és kérésválaszok ─────────
     /** A kérés fogadója: visszaadja, mi történt ("pull" | "ask" | "sharing" | "noperm" | "nobg"). */
     var askResponder: ((String) -> String)? = null
