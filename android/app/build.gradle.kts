@@ -31,8 +31,8 @@ android {
         buildConfigField("String", "TURN_USERNAME", "\"${System.getenv("TURN_USERNAME")?.takeIf { it.isNotBlank() } ?: project.findProperty("turnUsername") ?: ""}\"")
         // Forgalmi infó: TomTom-kulcs – a TOMTOM_KEY GitHub-titok felülírja; enélkül a beépített (a beállításokban saját is megadható)
         buildConfigField("String", "TOMTOM_KEY", "\"${System.getenv("TOMTOM_KEY")?.trim()?.takeIf { it.matches(Regex("[A-Za-z0-9]+")) } ?: project.findProperty("tomtomKey") ?: "5cO0TlhXiZMyiVCuDS6NBxguPqDBkIUl"}\"")
-        // Műholdkép: MapTiler-kulcs – a MAPTILER_KEY GitHub-titok felülírja; enélkül a beépített (két jelölt: a képernyőképen a kis l / nagy I nem különböztethető meg; az első működő számít)
-        buildConfigField("String", "MAPTILER_KEY", "\"${System.getenv("MAPTILER_KEY")?.trim()?.takeIf { it.matches(Regex("[A-Za-z0-9,]+")) } ?: project.findProperty("maptilerKey") ?: "YjccfH2sBlRz3dYzdocT,YjccfH2sBIRz3dYzdocT"}\"")
+        // Műholdkép: MapTiler-kulcs – a MAPTILER_KEY GitHub-titok felülírja; enélkül a beépített (vesszővel több jelölt is megadható: az első működő számít)
+        buildConfigField("String", "MAPTILER_KEY", "\"${System.getenv("MAPTILER_KEY")?.trim()?.takeIf { it.matches(Regex("[A-Za-z0-9,]+")) } ?: project.findProperty("maptilerKey") ?: "YjccfH2sBlRz3dYzdocT"}\"")
         buildConfigField("String", "TURN_CREDENTIAL", "\"${System.getenv("TURN_CREDENTIAL")?.takeIf { it.isNotBlank() } ?: project.findProperty("turnCredential") ?: ""}\"")
     }
     buildFeatures { compose = true; buildConfig = true }
