@@ -371,6 +371,33 @@ fun setSatelliteProvider(style: Style, key: String) {
     applySatellite(style, true)
 }
 
+// ───────── Hazai légifotó (FÖMI / Lechner, archív) ─────────
+private const val ORTO_A = "orto-a"; private const val ORTO_B = "orto-b"
+/**
+ * A FÖMI (ma Lechner Tudásközpont) archív, 10 évnél régebbi ortofotói – a törvény szerint díjmentesen hozzáférhetők –, az
+ * OpenStreetMap Magyarország csempeszerveréről: alul a 2016-os országos (40 cm/pixel, 18-as szintig), fölötte a lombtalan
+ * 20 cm/pixeles sorozat (19-es szintig), ahol van (ahol nincs, átlátszik az alsó). A legélesebb elérhető kép, de régi
+ * (2015–2016): az azóta épült házak hiányozhatnak.
+ */
+private const val ORTO_A_TILES = "https://orto1.tile.openstreetmap.hu/fomi_2016/{z}/{x}/{y}.webp"
+private const val ORTO_B_TILES = "https://orto1.tile.openstreetmap.hu/fomi_2015-2020_lombtalan_20cm/{z}/{x}/{y}.webp"
+/** A légifotó forrásmegjelölése. */
+const val ORTO_ATTRIBUTION = "Légifotó: FÖMI/Lechner 2015–2016 · openstreetmap.hu"
+
+/** A légifotó be/ki (a műholdképpel azonos helyre: a felületek fölé, az utak alá); a kisebb utak áttetszőbbek. */
+fun applyOrtho(style: Style, on: Boolean) {
+    if (on && style.getSource(ORTO_A) == null) {
+        val firstRoad = style.layers.firstOrNull { it is LineLayer && (it.id.startsWith("highway_") || it.id.startsWith("road_")) }?.id
+            ?: style.layers.firstOrNull { it is SymbolLayer }?.id
+        style.addSource(RasterSource(ORTO_A, TileSet("2.1.0", ORTO_A_TILES).apply { maxZoom = 18f; attribution = ORTO_ATTRIBUTION }, 256))
+        style.addSource(RasterSource(ORTO_B, TileSet("2.1.0", ORTO_B_TILES).apply { maxZoom = 19f; attribution = ORTO_ATTRIBUTION }, 256))
+        val a = RasterLayer("$ORTO_A-layer", ORTO_A).withProperties(rasterFadeDuration(200f))
+        val b = RasterLayer("$ORTO_B-layer", ORTO_B).withProperties(rasterFadeDuration(200f)).apply { minZoom = 15f }
+        if (firstRoad != null) { style.addLayerBelow(a, firstRoad); style.addLayerBelow(b, firstRoad) } else { style.addLayer(a); style.addLayer(b) }
+    }
+    for (id in listOf("$ORTO_A-layer", "$ORTO_B-layer")) style.getLayer(id)?.setProperties(visibility(if (on) Property.VISIBLE else Property.NONE))
+}
+
 /** Esri World Imagery (tartalék, kulcs nélkül). */
 private const val SAT_TILES = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
 /**
@@ -435,11 +462,12 @@ const val SAT_ATTRIBUTION = "Kép: Esri, Maxar, Earthstar Geographics"
 
 /**
  * Műholdas mód be/ki: a kép a felületek (víz, épület, településfolt) fölé és az utak alá kerül, így az utak, útszámok,
- * feliratok és jelölők rajta maradnak; bekapcsolva a kisebb utak áttetszőbbek (a kép a lényeg). Kikapcsolva csak elrejtjük
+ * feliratok és jelölők rajta maradnak (a kisebb utak áttetszőbbek: [dimRoads]). Kikapcsolva csak elrejtjük
  * (nem töltünk csempét). Stílus-újratöltés után újra meg kell hívni.
  */
 fun applySatellite(style: Style, on: Boolean) {
     if (on && style.getSource(SAT_SOURCE) == null) {
+        // (a kép az utak alá kerül; a légifotó-réteg ugyanoda – egyszerre csak az egyik látszik)
         val key = satKey
         style.addSource(if (key.isNotBlank()) RasterSource(SAT_SOURCE, TileSet("2.1.0", MT_TILES + key).apply { maxZoom = 22f; attribution = MT_ATTRIBUTION }, 512)
                         else RasterSource(SAT_SOURCE, TileSet("2.1.0", SAT_TILES).apply { maxZoom = satMax; attribution = SAT_ATTRIBUTION }, 256))
@@ -449,6 +477,10 @@ fun applySatellite(style: Style, on: Boolean) {
         if (firstRoad != null) style.addLayerBelow(l, firstRoad) else style.addLayer(l)
     }
     style.getLayer(SAT_LAYER)?.setProperties(visibility(if (on) Property.VISIBLE else Property.NONE))
+}
+
+/** Kép (műhold / légifotó) fölött a kisebb utak áttetszőbbek (a kép a lényeg); kép nélkül teljes erővel. */
+fun dimRoads(style: Style, on: Boolean) {
     for (layer in style.layers) runCatching {
         val id = layer.id
         if (layer is LineLayer && (id.startsWith("highway_") || id.startsWith("road_") || id == "ctx-roads") && !id.contains("motorway") && !id.contains("major"))
@@ -631,6 +663,8 @@ fun LiveMap(
     satellite: Boolean = false,
     /** MapTiler-kulcs a műholdképhez (üres: csak az Esri tartalék). */
     mapTilerKey: String = "",
+    /** Hazai légifotó (FÖMI/Lechner archív, a legélesebb, de régi) a műholdkép helyett. */
+    ortho: Boolean = false,
 ) {
     val ctx = LocalContext.current; val palette = pal; val fonts = LocalFonts.current
     val view = rememberMapView()
@@ -922,6 +956,7 @@ fun LiveMap(
     // ── Navigáció rajzolása ──
     val primaryHex = hex(palette.primary)
     // Színtéma-váltás: a világos térkép tónusa és az utak a stílus újratöltése nélkül kapják az új árnyalatokat
+    LaunchedEffect(ortho, satellite, ready) { if (ready) map?.style?.let { runCatching { applyOrtho(it, ortho); dimRoads(it, satellite || ortho) } } }
     val mtKey = mapTilerKey.trim()
     // Több jelölt kulcs is megadható vesszővel (pl. ha egy betű kétértelmű: kis l / nagy I) – az első működő számít
     val mtKeys = remember(mtKey) { mtKey.split(',').map { it.trim() }.filter { it.isNotEmpty() } }
@@ -949,7 +984,7 @@ fun LiveMap(
             kotlinx.coroutines.delay(2000)
         }
     }
-    LaunchedEffect(primaryHex, palette.hue, ready) { if (ready) map?.style?.let { runCatching { applyMapContrast(it, dark, palette.hue); applyRoadTint(it, roadTint(palette.primary, dark, palette.hue)); applySatellite(it, satellite) } } }
+    LaunchedEffect(primaryHex, palette.hue, ready) { if (ready) map?.style?.let { runCatching { applyMapContrast(it, dark, palette.hue); applyRoadTint(it, roadTint(palette.primary, dark, palette.hue)); dimRoads(it, satellite || ortho) } } }
     val routeHex = hex(palette.route)       // az útvonal a téma kiegészítő színében (erős kontraszt)
     LaunchedEffect(nav.routes, nav.selected, nav.active, nav.activeFrom, nav.stops, nav.peers, ready, routeHex) {
         val m = map ?: return@LaunchedEffect; if (!ready) return@LaunchedEffect

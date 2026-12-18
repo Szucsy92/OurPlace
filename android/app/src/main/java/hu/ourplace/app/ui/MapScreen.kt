@@ -449,7 +449,7 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
                 }) {
                 LiveMap(mapPeople, follow, prefs.showTrails, prefs.trailIds, prefs.orientation, prefs.mapTheme == "dark", cam, { compassRot = it }, addressAllowed,
                     { g.updatePrefs { it.copy(addressConsent = "yes") } }, recsShown, recActions, selectReq, fitReq, Modifier.fillMaxSize(), centerRef,
-                    focus = focusReq, onUserTouch = { openJump = 0; mapTouchAt = System.currentTimeMillis() }, snapshotRef = snapRef, ringDemo = ringDemo, satellite = prefs.satellite, mapTilerKey = prefs.maptilerKey.ifBlank { hu.ourplace.app.BuildConfig.MAPTILER_KEY },
+                    focus = focusReq, onUserTouch = { openJump = 0; mapTouchAt = System.currentTimeMillis() }, snapshotRef = snapRef, ringDemo = ringDemo, satellite = prefs.satellite && !prefs.ortho, ortho = prefs.ortho, mapTilerKey = prefs.maptilerKey.ifBlank { hu.ourplace.app.BuildConfig.MAPTILER_KEY },
                     nav = NavMap(plan.routes.takeIf { navActive == null && (plannerOpen || pickNav) } ?: emptyList(), plan.selected, navActive?.route,
                         navActive?.progress?.snap?.seg?.let { it / 5 * 5 } ?: 0, navActive?.legStops ?: if (plannerOpen || pickNav) plan.stops else emptyList(),
                         remote.mapNotNull { p -> p.nav?.takeIf { p.online && p.sharing }?.let { p.color to it } }, navFitN, if (!plannerOpen) 0f else if (plannerCompact) .18f else .5f,
@@ -492,11 +492,16 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
                 Box(Modifier.align(Alignment.TopEnd).padding(top = btnTop + 52.dp, end = 12.dp).size(44.dp).glass(shape = CircleShape).clip(CircleShape)
                     .clickable { g.updatePrefs { it.copy(mapTheme = if (it.mapTheme == "dark") "light" else "dark") } }, contentAlignment = Alignment.Center) {
                     LIcon(if (prefs.mapTheme == "dark") "sun" else "moon", size = 16.dp) }
-                // Műholdas kép be/ki
-                Box(Modifier.align(Alignment.TopEnd).padding(top = btnTop + 104.dp, end = 12.dp).size(44.dp).glass(shape = CircleShape).indicator(prefs.satellite).clip(CircleShape)
-                    .clickable { g.updatePrefs { it.copy(satellite = !it.satellite) } }, contentAlignment = Alignment.Center) {
-                    LIcon("layers", size = 17.dp, tint = if (prefs.satellite) pal.primary else pal.foreground) }
-                if (prefs.satellite) Txt(satAttribution.value, Modifier.align(Alignment.BottomCenter).padding(bottom = 2.dp + mapInBottom), size = 9f, color = pal.mutedForeground, maxLines = 1)
+                // Réteg: térkép → műholdkép → hazai légifotó (legélesebb, de régi) → térkép
+                val imagery = prefs.satellite || prefs.ortho
+                Box(Modifier.align(Alignment.TopEnd).padding(top = btnTop + 104.dp, end = 12.dp).size(44.dp).glass(shape = CircleShape).indicator(imagery).clip(CircleShape)
+                    .clickable {
+                        val (sat, orto) = when { prefs.ortho -> false to false; prefs.satellite -> false to true; else -> true to false }
+                        g.updatePrefs { it.copy(satellite = sat, ortho = orto) }
+                        g.toast("info", when { orto -> "Légifotó (2015–16, legélesebb)"; sat -> "Műholdkép"; else -> "Térkép" })
+                    }, contentAlignment = Alignment.Center) {
+                    LIcon("layers", size = 17.dp, tint = if (imagery) pal.primary else pal.foreground) }
+                if (imagery) Txt(if (prefs.ortho) ORTO_ATTRIBUTION else satAttribution.value, Modifier.align(Alignment.BottomCenter).padding(bottom = 2.dp + mapInBottom), size = 9f, color = pal.mutedForeground, maxLines = 1)
 
                 // Közlekedés
                 key(follow?.id ?: SELF) {

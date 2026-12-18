@@ -57,6 +57,8 @@ data class Prefs(
     /** Forgalmi infó navigációhoz (alapból be): saját TomTom-kulcs (üres: a buildbe tett kulcs), tartaléknak Útinform (NAP) cím, felhasználó, jelszó. */
     /** Műholdas kép a térképen; [maptilerKey]: saját MapTiler-kulcs (üres: a buildbe tett kulcs, annak híján az Esri). */
     val satellite: Boolean = false, val maptilerKey: String = "",
+    /** Hazai légifotó (FÖMI/Lechner archív) a műholdkép helyett. */
+    val ortho: Boolean = false,
     val traffic: Boolean = true, val tomtomKey: String = "", val napUrl: String = "", val napUser: String = "", val napPass: String = "",
 )
 
@@ -133,7 +135,7 @@ class Store(context: Context) {
                 ?: hu.ourplace.app.domain.TruckSpec(),
             speedWarn = o.optString("speedWarn", "voice").takeIf { it == "voice" || it == "beep" || it == "off" } ?: "voice",
             devCameras = o.optBoolean("devCameras"), devTraining = o.optBoolean("devTraining"),
-            satellite = o.optBoolean("satellite"), maptilerKey = o.optString("maptilerKey"), traffic = o.optBoolean("traffic", true), tomtomKey = o.optString("tomtomKey"), napUrl = o.optString("napUrl"),
+            satellite = o.optBoolean("satellite"), ortho = o.optBoolean("ortho"), maptilerKey = o.optString("maptilerKey"), traffic = o.optBoolean("traffic", true), tomtomKey = o.optString("tomtomKey"), napUrl = o.optString("napUrl"),
             napUser = o.optString("napUser"), napPass = o.optString("napPass"))
     }.getOrDefault(Prefs())
     /** Beállítások mentése. */
@@ -142,7 +144,7 @@ class Store(context: Context) {
         .put("addressConsent", p.addressConsent).put("hint", p.hint).put("hintVer", p.hintVer).put("colorTheme", p.colorTheme)
         .put("navVoice", p.navVoice).put("vehicle", p.vehicle).put("vehDefault", true).put("avoidTolls", p.avoidTolls).put("voiceMode", p.voiceMode).put("resumeNav", p.resumeNav).put("overLock", p.overLock).put("wakeOnTurn", p.wakeOnTurn).put("deepSleep", p.deepSleep).put("speedWarn", p.speedWarn)
         .put("devCameras", p.devCameras).put("devTraining", p.devTraining)
-        .put("satellite", p.satellite).put("maptilerKey", p.maptilerKey).put("traffic", p.traffic).put("tomtomKey", p.tomtomKey).put("napUrl", p.napUrl).put("napUser", p.napUser).put("napPass", p.napPass)
+        .put("satellite", p.satellite).put("ortho", p.ortho).put("maptilerKey", p.maptilerKey).put("traffic", p.traffic).put("tomtomKey", p.tomtomKey).put("napUrl", p.napUrl).put("napUser", p.napUser).put("napPass", p.napPass)
         .put("truck", JSONObject().put("h", p.truck.height).put("w", p.truck.width).put("l", p.truck.length).put("t", p.truck.weight).put("a", p.truck.axleLoad).put("hz", p.truck.hazmat))
         .toString())
 
