@@ -69,12 +69,14 @@ data class StayState(
     fun presentAt(t: Long): StayState = if (confirmed && outsideSince == null) copy(lastNear = maxOf(lastNear, t), lastObs = maxOf(lastObs, t)) else this
 
     /**
-     * Most ([now]) is itt vagyunk-e mérés nélkül: megerősített tartózkodás, és épp most mértük itt (≤ 1 perce), vagy az utolsó
-     * itt mérés óta ugyanazon a Wi-Fi-n vagyunk megszakítás nélkül ([wifiSince], 0 = nem Wi-Fi), vagy azóta nem jött mozgásjel
-     * ([quietSince]: mióta csendes a jelentős-mozgás érzékelő, 0 = nem figyeltük).
+     * Most ([now]) is itt vagyunk-e mérés nélkül: megerősített tartózkodás, és [measuredNear]-kor (az utolsó VALÓDI itt mérés,
+     * 0 = ebben a futásban még nem mértünk itt) óta: alig telt el idő (≤ 1 perc), vagy azóta ugyanazon a Wi-Fi-n vagyunk
+     * megszakítás nélkül ([wifiSince], 0 = nem Wi-Fi), vagy azóta nem jött mozgásjel ([quietSince], 0 = nem figyeltük).
+     * Nem a [lastNear]-hez mérünk: azt a mérés nélküli igazolás is előre viszi, így a bizonyítékok egymást láncolnák, és
+     * a régi hely akkor is „igazolt” maradna, amikor már rég úton vagyunk.
      */
-    fun verifiedAt(now: Long, wifiSince: Long, quietSince: Long): Boolean = confirmed && outsideSince == null &&
-        (now - lastNear <= PRESENT_FRESH_MS || (wifiSince != 0L && wifiSince <= lastNear) || (quietSince != 0L && quietSince <= lastNear))
+    fun verifiedAt(now: Long, wifiSince: Long, quietSince: Long, measuredNear: Long): Boolean = confirmed && outsideSince == null && measuredNear > 0L &&
+        (now - measuredNear <= PRESENT_FRESH_MS || (wifiSince != 0L && wifiSince <= measuredNear) || (quietSince != 0L && quietSince <= measuredNear))
 
     /** A régi formátum (régebbi verziójú társaknak): mentett helyen most, vagy az onnan indulás. */
     fun legacyPlace(): PlaceVisit? = when {

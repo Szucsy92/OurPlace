@@ -15,8 +15,8 @@
 //   • Irány (iránytű / GPS)
 //   • Vezérlés: engedély, láthatóság, megosztás, navigáció, közlekedés
 //   • Lekérés – csillagozott társ kéri kikapcsolt megosztás mellett: csak neki, csak amíg néz
-//   • Lekérés a naplóból – tartózkodásnál bizonyítékkal (ugyanaz a Wi-Fi / nem mozdult) a csomag GPS nélkül megy; bizonyíték
-//     nélkül egy olcsó pont dönt; úton élő mód (mint a megosztásnál nézés közben), amíg néz, és amíg meg nem érkezünk
+//   • Lekérés a naplóból – tartózkodásnál bizonyítékkal (friss ott mérés / ugyanaz a Wi-Fi) a csomag GPS nélkül megy; különben
+//     egy pont dönt (mozgásjel után műholdas); amíg néz, kétpercenként újra (watchStay); úton élő mód, amíg néz és meg nem érkezünk
 //   • Készenléti mozgásjel – jelentős-mozgás érzékelő, amikor a követés nem fut (bizonyíték, és gyors indulás-ellenőrzés)
 //   • Elindulás-felismerés – a saját telefon ismeri fel, és „elindult” jelzést küld (helyzet nélkül)
 //   • Követés indítása / leállítása (takarékos módban kötegelt GPS)
@@ -130,6 +130,7 @@ class SharingEngine(
         if ((acc ?: 0.0) <= VISIT_MAX_ACC_M) lastMeasuredAt = maxOf(lastMeasuredAt, now)
         val v = updateVisits(visits, places, p, acc, now, wifiPlaceId, leftHint, arriveHint)
         visits = v
+        if (v != null && v.confirmed && v.outsideSince == null && v.lastNear == now) measuredNearAt = maxOf(measuredNearAt, now)
         if (v != null) {
             val old = visitsSaved
             // Mentés: ha változott a (megerősített) tartózkodás, vagy percenként (az utolsó ott mért idő miatt). Úton a jelölt hely
@@ -153,6 +154,8 @@ class SharingEngine(
     private var lastPlaceCheck = 0L; private var placeChecking = false
     /** Az utolsó valódi (mért) helymeghatározás ideje: bizonyíték mellett is legalább ennyi időnként mérünk (biztonsági háló). */
     private var lastMeasuredAt = 0L
+    /** Az utolsó valódi (mért) pont ideje, amely a megerősített tartózkodás helyén volt; a mérés nélküli bizonyítékok ehhez mérnek. */
+    private var measuredNearAt = 0L
     /** A mostani Wi-Fi-kapcsolat (hálózatonként azonosítva) mióta tart megszakítás nélkül; 0 = nem Wi-Fi-n vagyunk / nem tudjuk. */
     private var wifiSince = 0L; private var wifiNet = 0L
     /**
@@ -188,7 +191,7 @@ class SharingEngine(
         // újraindult a router): mozdulatlan telefonnal nem lehet elmenni.
         val safetyDue = now - lastMeasuredAt >= (if (wifiVerified()) 4 else 2) * 3_600_000L
         if ((!high || quietVerified()) && !safetyDue && confirmPresence(now) != null) {
-            logNote("helyellenőrzés: mérés nélkül – ${if (wifiVerified()) "ugyanazon a Wi-Fi-n" else "nem mozdult"}"); return
+            logNote("helyellenőrzés: mérés nélkül – ${when { now - measuredNearAt <= PRESENT_FRESH_MS -> "épp most mértük"; wifiVerified() -> "ugyanazon a Wi-Fi-n"; else -> "nem mozdult" }}"); return
         }
         placeChecking = true
         val wl = (ctx.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager)
@@ -465,7 +468,7 @@ class SharingEngine(
         pullSeen.remove(dev); pullWatched.remove(dev)
         peers().endAudience(dev)
         if (_state.value.pulledBy.isEmpty() && !_state.value.sharing) peers().audience = null
-        if (_state.value.pulledBy.isEmpty()) { pullFixJob?.cancel(); pullLive = false }
+        if (_state.value.pulledBy.isEmpty()) { pullFixJob?.cancel(); stayWatchJob?.cancel(); pullLive = false }
         evaluate()
     }
 
@@ -497,15 +500,19 @@ class SharingEngine(
 
     // ───────── Jelenlét bizonyítéka mérés nélkül ─────────
     /** Az utolsó ott mérés óta ugyanazon a Wi-Fi-hálózaton, megszakítás nélkül (Wi-Fi-vel nem lehet messzire menni). */
-    private fun wifiVerified(): Boolean { val v = visits ?: return false; return wifiSince != 0L && wifiSince <= v.lastNear }
+    private fun wifiVerified(): Boolean { if (visits == null || measuredNearAt == 0L) return false; return wifiSince != 0L && wifiSince <= measuredNearAt }
     /** Az utolsó ott mérés óta nem jött mozgásjel (a jelentős-mozgás érzékelő végig élesítve volt). */
-    private fun quietVerified(): Boolean { val v = visits ?: return false; return quietSince != 0L && quietSince <= v.lastNear }
+    private fun quietVerified(): Boolean { if (visits == null || measuredNearAt == 0L) return false; return quietSince != 0L && quietSince <= measuredNearAt }
+    /** Lekérésnél (valaki néz) elég erős-e a bizonyíték: friss ott mérés vagy ugyanaz a Wi-Fi. A „nem mozdult” itt kevés: az érzékelő
+     *  percekkel késve is jelezhet, és a társ addig a régi helyet látná. */
+    private fun pullVerified(now: Long): Boolean = visits?.let { it.confirmed && it.outsideSince == null } == true && measuredNearAt > 0L &&
+        (now - measuredNearAt <= PRESENT_FRESH_MS || wifiVerified())
     /**
      * Most is ott vagyunk-e a megerősített tartózkodás helyén mérés nélkül: épp most mértük ott (≤ 1 perce), vagy azóta ugyanazon a
      * Wi-Fi-n maradtunk, vagy a jelentős-mozgás érzékelő azóta nem jelzett (a telefon nem mozdult).
      */
     private fun stayVerified(now: Long): Boolean {
-        return visits?.verifiedAt(now, wifiSince, quietSince) == true
+        return visits?.verifiedAt(now, wifiSince, quietSince, measuredNearAt) == true
     }
     /** Ha a jelenlét bizonyított, a tartózkodás most is ott mértnek számít (mentés percenként, napló). @return az új állapot, vagy null. */
     private fun confirmPresence(now: Long): StayState? {
@@ -586,8 +593,9 @@ class SharingEngine(
         if (job?.isActive == true) { lastSent = 0; if (visits?.current() == null) pullLive = true; return }
         if (pullFixJob?.isActive == true) return
         val now = System.currentTimeMillis()
-        if (confirmPresence(now) != null) {
+        if (pullVerified(now) && confirmPresence(now) != null) {
             if (now - pullPackAt >= 5_000L) sendPack(now, true)
+            watchStay()
             return
         }
         val v = visits
@@ -616,6 +624,7 @@ class SharingEngine(
         pullLive = false
         logNote("lekérés: megérkezett – élő mód vége, csomag GPS nélkül")
         scope.launch(Dispatchers.Main) { if (!pullLive) evaluate() }
+        watchStay()     // amíg néz, kétpercenként ellenőrzünk: ha továbbmegyünk, újra élő mód
     }
     /** A csomag: igazolt tartózkodásnál a hely pontja most; különben a legutóbbi ismert pont a valódi idejével (a tartózkodással, az előzővel). */
     private fun sendPack(now: Long, verified: Boolean) {
@@ -633,12 +642,38 @@ class SharingEngine(
         powerStats.onSent()
         peers().sendPulled(m)
     }
-    /** Tartózkodás bizonyíték nélkül: egy olcsó pont dönt – ott vagyunk (igazolt csomag, GPS nélkül), vagy nem (élő mód). */
+    /** Amíg néznek, és a tartózkodást nem az ugyanott maradt Wi-Fi igazolja: ennyi időnként újra mérünk (az indulás ne maradjon rejtve). */
+    private val PULL_RECHECK_MS = 2 * 60_000L
+    private var stayWatchJob: Job? = null
+    /**
+     * Tartózkodás közbeni lekérés: amíg néz, kétpercenként ellenőrzés (ugyanazon a Wi-Fi-n maradva mérés nélkül). Az ellenőrzés
+     * [checkStay]: ott vagyunk → igazolt csomag; nem → élő mód. Így ha közben elindulunk (pl. a boltból haza), a társ legfeljebb
+     * két percig látja a régi helyet, nem addig, amíg az appot meg nem nyitjuk.
+     */
+    private fun watchStay() {
+        if (stayWatchJob?.isActive == true) return
+        stayWatchJob = scope.launch(Dispatchers.Main) {
+            while (true) {
+                delay(PULL_RECHECK_MS)
+                if (_state.value.pulledBy.isEmpty() || job?.isActive == true) return@launch
+                if (pullFixJob?.isActive == true || wifiVerified()) continue
+                pullFixJob = scope.launch(Dispatchers.Main) { checkStay() }
+                pullFixJob?.join()
+                if (job?.isActive == true) return@launch            // élő módba váltott: onnan a követés küldi a pontokat
+            }
+        }
+    }
+
+    /**
+     * Tartózkodás bizonyíték nélkül: egy pont dönt – ott vagyunk (igazolt csomag, GPS nélkül), vagy nem (élő mód). Ha az utolsó
+     * ott mérés óta mozgásjel jött, műholdas pont dönt (a Wi-Fi / cella 80–150 m-t is tévedhet: a közeli bolt és az otthon között
+     * nem tesz különbséget); különben előbb az olcsó.
+     */
     private suspend fun checkStay() {
         val wl = (ctx.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager)
             .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "OurPlace:pull").apply { setReferenceCounted(false); acquire(60_000L) }
         try {
-            val f = locate(high = false)
+            val f = locate(high = motionRunStart > measuredNearAt || quietSince == 0L)
             if (_state.value.pulledBy.isEmpty() || job?.isActive == true) return
             if (f == null) { goLive(); return }
             val t = minOf(f.at ?: System.currentTimeMillis(), System.currentTimeMillis())
@@ -646,7 +681,7 @@ class SharingEngine(
             _state.update { it.copy(place = vs?.legacyPlace(), stay = vs?.current(), prevStay = vs?.prev) }
             val there = vs?.current() != null && vs.outsideSince == null && vs.lastNear == t
             logNote("lekérés: ${if (there) "ott vagyok – igazolva" else "nem ott – élő mód"} (±${f.acc?.toInt() ?: "?"} m)")
-            if (there) sendPack(System.currentTimeMillis(), true) else goLive()
+            if (there) { sendPack(System.currentTimeMillis(), true); watchStay() } else goLive()
         } finally { if (wl.isHeld) wl.release() }
     }
 
