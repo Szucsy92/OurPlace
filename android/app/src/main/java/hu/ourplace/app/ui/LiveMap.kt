@@ -590,11 +590,42 @@ fun googleTileOk(key: String, session: String, lat: Double, lng: Double, zoom: I
     return false
 }
 
-/** A látott terület forrásmegjelölése a Google-től (pl. „Műholdképek ©2026 Airbus, Maxar…”); null hibánál. */
-fun googleCopyright(key: String, session: String, zoom: Int, north: Double, south: Double, east: Double, west: Double): String? {
+/** A Google a látott területről: forrásmegjelölés (pl. „Műholdképek ©2026 Airbus, Maxar…”) és a középpontnál elérhető legnagyobb nagyítás. */
+class GoogleView(val copyright: String?, val maxZoom: Int?)
+
+/** A látott terület adatai a Google-től ([GoogleView]); null hibánál. */
+fun googleViewport(key: String, session: String, zoom: Int, north: Double, south: Double, east: Double, west: Double): GoogleView? {
     val (code, text) = gHttp("$G_VIEWPORT$session&key=$key&zoom=$zoom&north=$north&south=$south&east=$east&west=$west") ?: return null
     if (code != 200) return null
-    return runCatching { JSONObject(text ?: "").optString("copyright") }.getOrNull()?.ifBlank { null }
+    val o = runCatching { JSONObject(text ?: "") }.getOrNull() ?: return null
+    // A legnagyobb nagyítás a középpontot tartalmazó téglalapok közül (ahol nincs ilyen részletes kép, ott a kisebb)
+    val lat = (north + south) / 2; val lng = (east + west) / 2
+    val rects = o.optJSONArray("maxZoomRects")
+    var best: Int? = null
+    if (rects != null) for (i in 0 until rects.length()) {
+        val r = rects.optJSONObject(i) ?: continue
+        if (lat <= r.optDouble("north") && lat >= r.optDouble("south") && lng <= r.optDouble("east") && lng >= r.optDouble("west")) {
+            val z = r.optInt("maxZoom", -1); if (z > 0) best = maxOf(best ?: 0, z)
+        }
+    }
+    return GoogleView(o.optString("copyright").ifBlank { null }, best)
+}
+
+/**
+ * A Google-kép legnagyobb letöltött szintje: ennél jobban nagyítva a térkép a meglévő képet nagyítja tovább (nem
+ * marad fekete, és nem kér nem létező csempét). A pontos értéket a látott területre a Google adja meg ([googleViewport]).
+ */
+@Volatile private var gMax = G_DEFAULT_MAX
+/** Amíg a Google meg nem adja: ennyi szinten van biztosan kép (Magyarországon a városokban több is lehet). */
+private const val G_DEFAULT_MAX = 19
+
+/** A Google-forrás legnagyobb szintjének váltása (a forrás újraépítésével; a tárolt csempék megmaradnak). */
+fun setGoogleMaxZoom(style: Style, z: Int) {
+    val zz = z.coerceIn(15, 22)
+    if (zz == gMax) return
+    gMax = zz
+    if (style.getSource(G_SOURCE) == null) return
+    style.removeLayer(G_LAYER); style.removeSource(G_SOURCE); gUrl = null
 }
 
 /** A réteg forrása (csak a vektoros rétegeknél van). */
@@ -630,7 +661,7 @@ fun applyGoogle(style: Style, key: String, session: String?) {
     val url = "$G_TILES$session&key=$key"
     if (style.getSource(G_SOURCE) != null && url != gUrl) { style.removeLayer(G_LAYER); style.removeSource(G_SOURCE) }
     if (style.getSource(G_SOURCE) == null) {
-        style.addSource(RasterSource(G_SOURCE, TileSet("2.1.0", url).apply { maxZoom = 22f; attribution = "Google" }, 256))
+        style.addSource(RasterSource(G_SOURCE, TileSet("2.1.0", url).apply { maxZoom = gMax.toFloat(); attribution = "Google" }, 256))
         val firstRoad = style.layers.firstOrNull { it is LineLayer && (it.id.startsWith("highway_") || it.id.startsWith("road_")) }?.id
             ?: style.layers.firstOrNull { it is SymbolLayer }?.id
         val l = RasterLayer(G_LAYER, G_SOURCE).withProperties(rasterFadeDuration(200f))
@@ -1147,8 +1178,13 @@ fun LiveMap(
                 val b = m.projection.visibleRegion.latLngBounds; val z = cam.zoom.toInt().coerceIn(0, 22)
                 val view = "$z/${"%.3f".format(b.latitudeNorth)}/${"%.3f".format(b.longitudeWest)}"
                 if (view != lastView) {
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { googleCopyright(gKey, s!!, z, b.latitudeNorth, b.latitudeSouth, b.longitudeEast, b.longitudeWest) }
-                        ?.let { lastView = view; googleAttribution.value = "Google · $it" }
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { googleViewport(gKey, s!!, z, b.latitudeNorth, b.latitudeSouth, b.longitudeEast, b.longitudeWest) }
+                        ?.let { v ->
+                            lastView = view
+                            v.copyright?.let { googleAttribution.value = "Google · $it" }
+                            // Ha más a legnagyobb elérhető szint, a forrás újraépül (a következő körben az applyGoogle teszi vissza)
+                            v.maxZoom?.let { mz -> m.style?.let { st -> runCatching { setGoogleMaxZoom(st, mz); if (st.getSource(G_SOURCE) == null) { applyGoogle(st, gKey, s); applied = s } } } }
+                        }
                 }
             }
             kotlinx.coroutines.delay(if (s == null) 60_000L else 3000L)
