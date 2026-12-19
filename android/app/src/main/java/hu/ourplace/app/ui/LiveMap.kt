@@ -542,17 +542,39 @@ private fun gHttp(url: String, body: String? = null): Pair<Int, String?>? = runC
  * Google-munkamenet a kulccsal (gyorsítótárazva a lejárata előtt egy óráig). Null: nincs kulcs, a Google elutasította
  * (ilyenkor fél óráig nem próbáljuk), vagy nincs hálózat és korábbi munkamenet sem.
  */
-fun googleSession(key: String): String? {
+fun googleSession(ctx: android.content.Context, key: String): String? {
     if (key.isBlank()) return null
     val now = System.currentTimeMillis()
     gSessions[key]?.let { (s, until) -> if (now < until) return s }
+    // Elmentett munkamenet (újraindítás után is ugyanaz): így a csempék címe sem változik, és a tárolt csempék újra jók
+    val sp = ctx.getSharedPreferences(G_PREFS, android.content.Context.MODE_PRIVATE)
+    val tag = key.hashCode().toString()
+    if (sp.getString("key", null) == tag) {
+        val s = sp.getString("session", null); val until = sp.getLong("until", 0L)
+        if (s != null && now < until) { gSessions[key] = s to until; return s }
+    }
     val (code, text) = gHttp(G_SESSION + key, G_SESSION_BODY) ?: return null
     if (code != 200) { gSessions[key] = null to now + G_RETRY_MS; return null }
     val o = runCatching { JSONObject(text ?: "") }.getOrNull() ?: return null
     val s = o.optString("session").ifBlank { null } ?: return null
     val exp = o.optString("expiry").toLongOrNull()?.times(1000) ?: (now + 86_400_000L)
-    gSessions[key] = s to (exp - 3_600_000L).coerceAtLeast(now + 10 * 60_000L)
+    val until = (exp - 3_600_000L).coerceAtLeast(now + 10 * 60_000L)
+    gSessions[key] = s to until
+    sp.edit().putString("key", tag).putString("session", s).putLong("until", until).apply()
     return s
+}
+
+/** A Google-munkamenet tárolója (a munkamenet kb. két hétig érvényes). */
+private const val G_PREFS = "gsat"
+/**
+ * A térkép csempetárolója (MapLibre): a már letöltött csempék (térkép, műholdkép) innen jönnek újra, amíg a szolgáltató
+ * engedi (a Google a válaszában megadott ideig). Az alap 50 MB a nagy felbontású műholdképpel hamar betelne.
+ */
+private const val TILE_CACHE_BYTES = 400L * 1024 * 1024
+
+/** A csempetároló méretének beállítása (egyszer, a térkép indításakor). */
+fun setTileCache(ctx: android.content.Context) = runCatching {
+    org.maplibre.android.offline.OfflineManager.getInstance(ctx).setMaximumAmbientCacheSize(TILE_CACHE_BYTES, null)
 }
 
 /**
@@ -717,7 +739,7 @@ private fun refMarks(r: NavRoute, from: Int, t: RoadTint): List<JSONObject> {
 fun rememberMapView(): MapView {
     val ctx = LocalContext.current; val owner = LocalLifecycleOwner.current
     val view = remember {
-        MapLibre.getInstance(ctx)
+        MapLibre.getInstance(ctx); setTileCache(ctx)
         MapView(ctx, MapLibreMapOptions.createFromAttributes(ctx).textureMode(true).logoEnabled(false).compassEnabled(false).rotateGesturesEnabled(false).tiltGesturesEnabled(false))
     }
     DisposableEffect(owner) {
@@ -1107,7 +1129,7 @@ fun LiveMap(
         var lastProbe = 0L; var lastView = ""; var applied: String? = "-"
         while (true) {
             val m = map
-            var s = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { googleSession(gKey) }
+            var s = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { googleSession(ctx, gKey) }
             val cam = m?.cameraPosition; val t = cam?.target
             if (s != null && cam != null && t != null && System.currentTimeMillis() - lastProbe > 10 * 60_000L) {
                 lastProbe = System.currentTimeMillis()
