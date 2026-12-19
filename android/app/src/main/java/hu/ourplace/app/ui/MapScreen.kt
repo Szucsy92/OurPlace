@@ -15,6 +15,7 @@
 //   • Személy-buborék
 //   • Súgóbuborékok
 //   • Értesítések
+//   • Google-kép forrásmegjelölése (összecsukható)
 // ══════════════════════════════════════════════════════════════════════════════
 
 package hu.ourplace.app.ui
@@ -519,7 +520,11 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
                         toasts.post(ToastMsg("info", when { orto -> "Légifotó (2015–16)"; gs || sat -> "Műholdkép"; else -> "Térkép" }, icon = "layers", ms = 2000, group = "layer"))
                     }, contentAlignment = Alignment.Center) {
                     LIcon("layers", size = 17.dp, tint = if (imagery) pal.primary else pal.foreground) }
-                if (imagery) Txt(when { prefs.ortho -> ORTO_ATTRIBUTION; prefs.gsat && googleActive.value -> googleAttribution.value; else -> satAttribution.value }, Modifier.align(Alignment.BottomCenter).padding(horizontal = 12.dp).padding(bottom = 2.dp + mapInBottom), size = 9f, color = pal.mutedForeground, maxLines = 2, align = TextAlign.Center)
+                // Forrásmegjelölés: Google-képnél „Google · Adatforrások” (koppintásra a teljes lista a térképen), máshol a szolgáltató neve
+                if (imagery && prefs.gsat && googleActive.value && !prefs.ortho)
+                    GoogleSources(googleAttribution.value.removePrefix("Google · "), Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp + mapInBottom))
+                else if (imagery) Txt(if (prefs.ortho) ORTO_ATTRIBUTION else satAttribution.value, Modifier.align(Alignment.BottomCenter).padding(bottom = 2.dp + mapInBottom),
+                    size = 9f, color = pal.mutedForeground, maxLines = 1)
 
                 // Közlekedés
                 key(follow?.id ?: SELF) {
@@ -1306,6 +1311,27 @@ fun BoxScope.ToastHost(toasts: androidx.compose.runtime.snapshots.SnapshotStateL
                     }
                 }
             }
+        }
+    }
+}
+
+// ───────── Google-kép forrásmegjelölése ─────────
+/**
+ * A Google-kép kötelező forrásmegjelölése röviden: a „Google” mindig látszik, mellette „Adatforrások” – koppintásra a
+ * térképen belül kinyílik a teljes lista (a Google a látott területre adja), újabb koppintásra becsukódik. A Google
+ * irányelvei kis képernyőre ezt a megoldást engedik.
+ */
+@Composable
+private fun GoogleSources(full: String, modifier: Modifier = Modifier) {
+    var open by remember { mutableStateOf(false) }
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (open) Box(Modifier.widthIn(max = 300.dp).glass(12.dp).press { open = false }.padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Txt(full, size = 11f, color = pal.foreground, lineHeight = 15f, align = TextAlign.Center)
+        }
+        Row(Modifier.clip(RoundedCornerShape(10.dp)).background(pal.shade.copy(alpha = .35f)).press { open = !open }.padding(horizontal = 8.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Txt("Google", size = 10f, weight = 700, color = Color.White)
+            Txt(" · Adatforrások", size = 10f, color = Color.White.copy(alpha = .85f))
         }
     }
 }
