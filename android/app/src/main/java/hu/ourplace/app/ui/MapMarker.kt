@@ -58,8 +58,12 @@ import androidx.compose.ui.input.pointer.pointerInput
 /** A buborék időtengelye: ennyi másodpercenként kezdődik elölről (a cseppek forgatókönyve is erre szól). */
 private const val BLOB_CYCLE_S = 600f
 
-/** A buborék alapsugara (dp): a 27 dp sugarú jelölő mögül körben ~2–4,5 dp-s (átlag ~3,5 dp), hullámzó perem látszik ki. */
-private const val BLOB_R0_DP = 30.1f
+/** A térképjelölő átmérője (dp). Ebből számol minden méret: a doboz, a buborék, a monogram, a buborék távolsága. */
+const val MARKER_DP = 50f
+/** A jelölő doboza (dp): a jelölő + 13 dp mindkét oldalon az irányjelző nyílnak (a webes .heading-arrow inset: -13px). */
+private const val MARKER_BOX_DP = MARKER_DP + 26f
+/** A buborék alapsugara (dp): a jelölő mögül körben ~2–4,5 dp-s (átlag ~3,5 dp), hullámzó perem látszik ki. */
+private const val BLOB_R0_DP = MARKER_DP / 2f + 2.9f
 
 /** Az elmosás sugara (dp) a metaball-hatáshoz (Android 12+). */
 private const val BLOB_BLUR_DP = 4f
@@ -167,8 +171,9 @@ private fun LiquidBlob(color: androidx.compose.ui.graphics.Color, seed: Int, mod
         }
     }.drawWithCache {
         val c = androidx.compose.ui.geometry.Offset(size.width / 2f, size.height / 2f); val dpPx = 1.dp.toPx(); val r0 = BLOB_R0_DP * dpPx
-        // Tónus: 24 dp-ig (a jelölő alatt) a belső árnyalat, 32 dp-ig fokozatosan a külső, azon túl (cseppek) a külső
-        val body = androidx.compose.ui.graphics.Brush.radialGradient(0f to inner, (24f / 32f) to inner, 1f to outer, center = c, radius = 32 * dpPx)
+        // Tónus: a jelölő sugaráig (alatta) a belső árnyalat, onnan 8 dp-en át fokozatosan a külső, azon túl (cseppek) a külső
+        val rIn = MARKER_DP / 2f; val rOut = rIn + 8f
+        val body = androidx.compose.ui.graphics.Brush.radialGradient(0f to inner, (rIn / rOut) to inner, 1f to outer, center = c, radius = rOut * dpPx)
         // Fény: lágy fehéres folt a bal felső részen (Gauss-szerű lecsengés, σ ≈ 9 dp)
         val sheenAt = androidx.compose.ui.geometry.Offset(c.x - 14 * dpPx, c.y - 18 * dpPx)
         val sheenR = 22.5f * dpPx
@@ -232,7 +237,7 @@ private fun LiquidBlob(color: androidx.compose.ui.graphics.Color, seed: Int, mod
 // ───────── Jelölő ─────────
 
 /**
- * Térképjelölő (a webes `.map-avatar`): 54 dp-s kör (mint a kapszula avatarja) 3 dp-s személyszínű kerettel, profilképpel, mögötte folyékony
+ * Térképjelölő (a webes `.map-avatar`): [MARKER_DP] (50) dp-s kör 3 dp-s személyszínű kerettel, profilképpel, mögötte folyékony
  * buborékkal, mozgásirány esetén irányjelző nyíllal. Koppintás: info buborék; hosszú nyomás: színválasztó kör.
  *
  * Compose-rétegként él a térkép fölött (nem GL-szimbólum), ezért:
@@ -246,8 +251,7 @@ internal fun MapMarker(p: MapPerson, s: MState, onLongPress: () -> Unit = {}, on
     val pl = pal
     val bmp = remember(p.avatar) { decodeDataUrl(p.avatar) }
     val color = remember(p.color) { parseColor(p.color) }
-    Box(Modifier.size(80.dp).graphicsLayer {
-        // 80 dp = 54 dp jelölő (akkora, mint a kapszula avatarja) + 13 dp mindkét oldalon (a webes .heading-arrow inset: -13px)
+    Box(Modifier.size(MARKER_BOX_DP.dp).graphicsLayer {
         translationX = s.sx - size.width / 2f
         translationY = s.sy - size.height / 2f
         alpha = if (s.sx <= HIDDEN + 1f) 0f else 1f
@@ -261,7 +265,7 @@ internal fun MapMarker(p: MapPerson, s: MState, onLongPress: () -> Unit = {}, on
         // Folyékony buborék a jelölő mögött (minden jelölőn, a keret színével)
         LiquidBlob(color, p.id.hashCode(), Modifier.align(Alignment.Center))
         // Maga a jelölő
-        Box(Modifier.align(Alignment.Center).size(54.dp)
+        Box(Modifier.align(Alignment.Center).size(MARKER_DP.dp)
             .drawBehind { drawCircle(pl.tint.copy(alpha = .12f), radius = size.minDimension / 2f + 0.5.dp.toPx(), style = Stroke(1.dp.toPx())) }
             .shadow(9.dp, CircleShape, ambientColor = pl.shade.copy(alpha = .6f), spotColor = pl.shade.copy(alpha = .6f))
             .clip(CircleShape).background(pl.glassStrong, CircleShape).border(3.dp, color, CircleShape).edgeFade()
@@ -269,7 +273,7 @@ internal fun MapMarker(p: MapPerson, s: MState, onLongPress: () -> Unit = {}, on
             .padding(if (bmp != null) 0.dp else 6.dp),   // a profilkép a keretig ér (nincs kitöltő gyűrű; a keret rárajzolódik)
             contentAlignment = Alignment.Center) {
             if (bmp != null) androidx.compose.foundation.Image(bmp.asImageBitmap(), null, Modifier.fillMaxSize().clip(CircleShape), contentScale = ContentScale.Crop)
-            else ShieldLetter((p.name.ifBlank { "?" }).take(1).uppercase(), color, 1f)   // kiemelt betű, ugyanakkora, mint a kapszulán
+            else ShieldLetter((p.name.ifBlank { "?" }).take(1).uppercase(), color, MARKER_DP / 54f)   // kiemelt betű, a jelölőhöz arányítva (54 dp-hez 1)
         }
     }
 }

@@ -546,10 +546,11 @@ fun googleSession(ctx: android.content.Context, key: String): String? {
     if (key.isBlank()) return null
     val now = System.currentTimeMillis()
     gSessions[key]?.let { (s, until) -> if (now < until) return s }
-    // Elmentett munkamenet (újraindítás után is ugyanaz): így a csempék címe sem változik, és a tárolt csempék újra jók
+    // Elmentett munkamenet (újraindítás után is ugyanaz): így a csempék címe sem változik, és a tárolt csempék újra jók.
+    // Csak az app indulása utáni első kérésnél: ha közben elvetettük (a Google nem adott vele képet), újat kérünk.
     val sp = ctx.getSharedPreferences(G_PREFS, android.content.Context.MODE_PRIVATE)
     val tag = key.hashCode().toString()
-    if (sp.getString("key", null) == tag) {
+    if (!gSessions.containsKey(key) && sp.getString("key", null) == tag) {
         val s = sp.getString("session", null); val until = sp.getLong("until", 0L)
         if (s != null && now < until) { gSessions[key] = s to until; return s }
     }

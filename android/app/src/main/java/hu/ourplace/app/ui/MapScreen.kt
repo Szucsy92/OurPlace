@@ -660,7 +660,14 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
         }
 
         // ── Súgóbuborékok ── (bővült tartalomnál egyszer újra elindul)
-        LaunchedEffect(prefs.hintVer) { if (prefs.hintVer < HINTS_VERSION) g.updatePrefs { it.copy(hint = 0, hintVer = HINTS_VERSION) } }
+        LaunchedEffect(prefs.hintVer) {
+            if (prefs.hintVer < HINTS_VERSION) g.updatePrefs {
+                // 2 → 3: bekerült a rétegváltó (5. lépés). Aki végignézte, annak kész marad (a Súgóból újraindítható);
+                // aki félúton jár, ugyanott folytatja. Régebbi változatról: elölről.
+                val h = when { it.hintVer == 2 && it.hint >= HINTS.size - 1 -> HINTS.size; it.hintVer == 2 && it.hint >= 4 -> it.hint + 1; it.hintVer == 2 -> it.hint; else -> 0 }
+                it.copy(hint = h, hintVer = HINTS_VERSION)
+            }
+        }
         if (profile != null && dialog == null && prefs.hint < HINTS.size) HintBubbles(prefs.hint, { g.updatePrefs { it.copy(hint = prefs.hint + 1) } }, { g.updatePrefs { it.copy(hint = HINTS.size) } }, { transportDemo = it }, { ringDemo = it })
 
         // ── Útvonaltervező: a billentyűzettel együtt felemelkedő lap ──
@@ -1039,7 +1046,9 @@ fun BubbleHost(key: Any, at: IntOffset, below: Boolean, content: @Composable () 
         val x = (at.x - p.width / 2).coerceIn(minX, maxOf(minX, maxX))
         // Függőlegesen is a térképen belül marad: ha a jelölő kicsúszik felül / alul, a buborék a szélen marad (nem tűnik el)
         val minY = 8.dp.roundToPx(); val maxY = c.maxHeight - 8.dp.roundToPx() - p.height
-        val y = (if (below) at.y + 36.dp.roundToPx() else at.y - 36.dp.roundToPx() - p.height).coerceIn(minY, maxOf(minY, maxY))
+        // A jelölő sugara + 9 dp rés (a buborék nem lóg rá a jelölőre)
+        val gap = (MARKER_DP / 2f + 9f).dp.roundToPx()
+        val y = (if (below) at.y + gap else at.y - gap - p.height).coerceIn(minY, maxOf(minY, maxY))
         layout(c.maxWidth, c.maxHeight) { p.place(x, y) }
     }) {
         Box(Modifier.graphicsLayer {
@@ -1173,14 +1182,15 @@ fun PersonBubble(person: MapPerson, people: List<MapPerson>, addressAllowed: Boo
 data class Hint(val text: String, val place: String)
 
 /** A súgó változata: ha a tartalom bővül, a már végigment / kihagyott súgó egyszer újra elindul (MapScreen). */
-const val HINTS_VERSION = 2
+const val HINTS_VERSION = 3
 
 /** A teljes app rövid bemutatója, a képernyőn fentről lefelé haladva; bármikor kihagyható, a Beállítások → Súgó újraindítja. */
 val HINTS = listOf(
     Hint("Dupla koppintás a néven: színtéma", "brand"),
     Hint("Megosztás be/ki", "share"),
     Hint("Beállítások. A szám: hány társ online", "settings"),
-    Hint("Iránytű: észak vagy menetirány. Nap/hold: világos vagy sötét. Műhold: légifotó", "mapbtns"),
+    Hint("Iránytű: észak vagy menetirány. Nap/hold: világos vagy sötét", "mapbtns"),
+    Hint("Rétegek: térkép vagy műholdkép. Műholdképnél alul a forrás – koppintva a teljes lista", "layers"),
     Hint("Jelölőre koppintva: adatok. Hosszan nyomva: szín", "marker"),
     Hint("Közlekedési mód: magától vált, vagy válassz", "transport"),
     Hint("Útvonaltervező: cím, kedvenc, társ, több megálló", "search"),
@@ -1225,6 +1235,8 @@ fun BoxScope.HintBubbles(step: Int, onNext: () -> Unit, onSkip: () -> Unit, onDe
         !land && place == "settings" -> { align = Alignment.TopEnd; pad = PaddingValues(end = 12.dp, top = insT + 56.dp); arrowAlign = Alignment.TopEnd; arrowX = (-13.4).dp; arrowY = (-6.4).dp; arrowDeg = 45f }
         // a térkép jobb felső gombjai (iránytű, alatta nap / hold): a buborék balra tőlük, a nyíl jobbra a nap / hold gombra mutat
         !land && place == "mapbtns" -> { align = Alignment.TopEnd; pad = PaddingValues(end = 77.dp, top = insT + 94.dp); arrowAlign = Alignment.TopEnd; arrowX = 6.4.dp; arrowY = 18.4.dp; arrowDeg = 135f }
+        // a rétegváltó gomb a nap / hold alatt (52 dp-vel lejjebb): a buborék balra tőle, a nyíl rá mutat
+        !land && place == "layers" -> { align = Alignment.TopEnd; pad = PaddingValues(end = 77.dp, top = insT + 146.dp); arrowAlign = Alignment.TopEnd; arrowX = 6.4.dp; arrowY = 18.4.dp; arrowDeg = 135f }
         // a saját jelölő a térkép közepén: a buborék fölötte, a kinyíló színválasztó (80 dp sugarú kör) fölött marad, a nyíl lefelé mutat
         !land && place == "marker" -> {
             val mapTop = insT + 58.dp; val mapBottom = fullH - 92.dp - maxOf(15.2.dp, insB + 8.dp)
@@ -1244,6 +1256,7 @@ fun BoxScope.HintBubbles(step: Int, onNext: () -> Unit, onSkip: () -> Unit, onDe
         place == "share" -> { align = Alignment.TopEnd; pad = PaddingValues(top = mT + 48.dp, end = mR + 176.dp + 14.4.dp); arrowAlign = Alignment.TopEnd; arrowX = 6.4.dp; arrowY = 16.dp; arrowDeg = 135f }
         place == "settings" -> { align = Alignment.TopEnd; pad = PaddingValues(top = mT + 100.dp, end = mR + 176.dp + 14.4.dp); arrowAlign = Alignment.TopEnd; arrowX = 6.4.dp; arrowY = 16.dp; arrowDeg = 135f }
         place == "mapbtns" -> { align = Alignment.TopEnd; pad = PaddingValues(top = mT + 44.dp, end = mR + 256.dp); arrowAlign = Alignment.TopEnd; arrowX = 6.4.dp; arrowY = 18.4.dp; arrowDeg = 135f }
+        place == "layers" -> { align = Alignment.TopEnd; pad = PaddingValues(top = mT + 96.dp, end = mR + 256.dp); arrowAlign = Alignment.TopEnd; arrowX = 6.4.dp; arrowY = 18.4.dp; arrowDeg = 135f }
         // fekvő módban a jelölő fölött nincs hely: a térkép bal felső sarkában, nyíl nélkül (a bemutató a közepén látszik)
         place == "marker" -> { align = Alignment.TopStart; pad = PaddingValues(start = mL + 12.dp, top = mT + 8.dp); arrow = false }
         place == "search" -> { align = Alignment.BottomEnd; pad = PaddingValues(end = mR + 197.dp, bottom = mB + 73.6.dp); arrowAlign = Alignment.BottomEnd; arrowX = (-30.4).dp; arrowY = 6.4.dp; arrowDeg = 225f }
