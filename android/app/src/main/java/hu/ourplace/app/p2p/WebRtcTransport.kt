@@ -11,8 +11,7 @@
 //   • Takarékos jelentkezés (háttérben ritkuló „hi”), rövid ébrenlét bejövő jelzésre (10 mp csak teendőnél, különben 1,5 mp)
 //   • A „hi” tartalma: néz-e (w), kiket (f), kitől kér helyzetet (a) – gyors ébredés csak megosztó telefonnál
 //   • Room: bejelentkezés, takarítás, tartalék út a reléken (ritkítva), szóró esemény (pl. „elindult”)
-//   • Pihentetés: ha egyik fél sem néz, a közvetlen kapcsolat (amely másodpercenként többször jelezne) lezárul, és csak a relé
-//     marad; amint valamelyik app előtérbe kerül, a relén azonnal megy minden, a közvetlen kapcsolat közben újraépül
+//   • Csendes mód: ha mi nem nézünk senkit és minket sem néznek, a közvetlen kapcsolat nyitva marad, de ritkábban jelez
 //   • Kapcsolatépítés (ajánlat, válasz, adatcsatorna)
 //   • send / disconnect / leave
 // ══════════════════════════════════════════════════════════════════════════════
@@ -42,7 +41,7 @@ class WebRtcTransport(
     private val main = Handler(Looper.getMainLooper())
     private val http = defaultHttp()
     /** Relénként egy közös kapcsolat minden szobára és az ellenőrzésekre. */
-    private val pool = RelayPool(relays, http)
+    private val pool = RelayPool(relays, http) { brief(RELAY_LOST_AWAKE_MS) }
     private val factory: PeerConnectionFactory
     private val pm = context.applicationContext.getSystemService(Context.POWER_SERVICE) as PowerManager
     private val rooms = ConcurrentHashMap.newKeySet<Room>()
@@ -52,11 +51,9 @@ class WebRtcTransport(
     @Volatile private var relaxed = false
     @Volatile private var looking = false
     @Volatile private var focus: Set<String>? = null
-    override fun setLooking(on: Boolean) { if (looking == on) return; looking = on; if (on) main.post { rooms.forEach { it.unparkAll() } } else tellIdle() }
-    /** Mi pihenünk-e: háttérben, senki sem néz minket, és mi sem nézünk senkit (ilyenkor nem kell közvetlen kapcsolat). */
-    private fun idleSelf() = relaxed && !looking
-    /** Pihenni kezdtünk: hamar megtudják a társak (a közvetlen kapcsolat ettől kezdve zárható). */
-    private fun tellIdle() { main.postDelayed({ if (idleSelf()) rooms.forEach { it.announceNow(false) } }, 1_000) }
+    override fun setLooking(on: Boolean) { looking = on; main.post { rooms.forEach { it.tune() } } }
+    /** Csendes mód: háttérben, senki sem néz minket, és mi sem nézünk senkit. */
+    private fun quietNow() = relaxed && !looking
     override fun setFocus(devices: Set<String>?) { focus = devices }
     @Volatile private var selfDevice: String? = null
     @Volatile private var asks: Set<String> = emptySet()
@@ -76,18 +73,18 @@ class WebRtcTransport(
         if (!live || !s.optBoolean("w", false)) return false        // nem megosztó telefont a nézés nem ébreszt (nincs mit küldeni)
         return !s.has("f") || has("f")
     }
-    /** Jelentkezés: néz-e most (w), és ha nem mindenkit, kiket (f) – a mélyalvó társ ebből dönti el, felébredjen-e; pihen-e (i). */
-    private fun hi(selfId: String): JSONObject = JSONObject().put("t", "hi").put("from", selfId).put("w", looking).put("i", idleSelf())
+    /** Jelentkezés: néz-e most (w), és ha nem mindenkit, kiket (f) – a mélyalvó társ ebből dönti el, felébredjen-e. */
+    private fun hi(selfId: String): JSONObject = JSONObject().put("t", "hi").put("from", selfId).put("w", looking)
         .apply { if (looking) focus?.let { put("f", JSONArray(it.toList())) }; if (looking) asks.takeIf { it.isNotEmpty() }?.let { put("a", JSONArray(it.toList())) } }
     override fun setRelaxed(on: Boolean) {
         if (relaxed == on) return
         relaxed = on
-        if (!on) main.post { rooms.forEach { it.unparkAll(); it.announceNow(true) } } else tellIdle()
+        main.post { rooms.forEach { it.tune() } }
+        if (!on) main.post { rooms.forEach { it.announceNow(true) } }
     }
     /**
      * Ébresztés után (ébresztő / alvás vége): a megszakadt relékapcsolatok újraépülnek, és minden szoba jelentkezik. A jelentkezést
-     * a relé visszaigazolja: amelyiktől 4 mp alatt semmi sem jön, az alvás közben elhalt, és újracsatlakozik (pihenő társnál a
-     * relé az egyetlen út, nem maradhat némán megszakadva).
+     * a relé visszaigazolja: amelyiktől 4 mp alatt semmi sem jön, az alvás közben elhalt, és újracsatlakozik.
      */
     override fun keepAlive() {
         pool.refreshStale(KEEPALIVE_STALE_MS)
@@ -116,6 +113,17 @@ class WebRtcTransport(
         return l
     }
 
+    /**
+     * A közvetlen kapcsolat beállításai. [quiet]: ritka életjelek (15 mp a 2,5 helyett, STUN 50 mp a 10 helyett), hogy a rádió pihenhessen;
+     * a kapcsolat ettől nyitva marad, kimaradó válasznál a könyvtár magától sűrít. A „néma” határideje (40 mp) mindkét módban azonos:
+     * nyitott kapcsolaton nem módosítható, és a gyári 2,5 mp ritka életjeleknél folyamatos sűrítést váltana ki.
+     */
+    private fun rtcConfig(quiet: Boolean) = PeerConnection.RTCConfiguration(iceServers()).apply {
+        sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
+        iceConnectionReceivingTimeout = LINK_RECEIVING_MS
+        if (quiet) { stableWritableConnectionPingIntervalMs = QUIET_PING_MS; stunCandidateKeepaliveIntervalMs = QUIET_STUN_MS }
+    }
+
     override fun join(token: String, listener: RoomListener): PeerRoom = Room(token, listener)
 
     override fun peek(token: String, self: String?, onSeen: () -> Unit): () -> Unit {
@@ -136,8 +144,8 @@ class WebRtcTransport(
         @Volatile var open = false
         /** Mikor nyílt meg, és mikor jött rajta utoljára üzenet (a csendben megszakadt kapcsolat felismeréséhez). */
         @Volatile var openedAt = 0L; @Volatile var rxAt = 0L
-        /** Mikor ment rajta utoljára üzenet; mikor egyeztek meg a felek a lezárásban (0 = nem). */
-        @Volatile var txAt = 0L; @Volatile var parkAt = 0L
+        /** Csendes módban van-e a kapcsolat (ritka életjelek). */
+        var quiet = false
     }
 
     /** Ennyi csend után (és ennyi ideje nyitott kapcsolatnál) gyanús a közvetlen kapcsolat, ha a társ a reléken szól hozzánk. */
@@ -157,8 +165,7 @@ class WebRtcTransport(
         private fun needsWork(s: JSONObject): Boolean {
             val from = s.optString("from"); if (from.isEmpty() || from == selfId) return false
             return when (s.optString("t")) {
-                // Két pihenő fél között nincs teendő (nem épül kapcsolat)
-                "hi" -> s.optString("to", "").let { it.isEmpty() || it == selfId } && ((!linked(from) && !(idleSelf() && s.optBoolean("i"))) || wantsMe(s))
+                "hi" -> s.optString("to", "").let { it.isEmpty() || it == selfId } && (!linked(from) || wantsMe(s))
                 "offer", "answer" -> s.optString("to", "") == selfId
                 else -> true
             }
@@ -171,7 +178,7 @@ class WebRtcTransport(
             override fun run() {
                 if (left) return
                 signaling.publish(hi(selfId))
-                reap(); updateRelay(); offerPark()
+                reap(); updateRelay()
                 main.postDelayed(this, nextAnnounceMs())
             }
         }
@@ -180,8 +187,6 @@ class WebRtcTransport(
             val linked = links.values.any { it.open } || relayPeers.isNotEmpty()
             // Néző kapcsolattal: 8 mp (a mélyalvó társ 9 mp-es ellenőrző ablaka biztosan elkapja)
             if (!relaxed) { quiet = 0; return if (linked) (if (looking) 8_000 else 12_000) else 4_000 }
-            // Csak pihenő társak: elég az ébresztő ritmusa (4 perc) – minden jelentkezés a másik telefont is felébreszti
-            if (idleSelf() && parked.isNotEmpty() && links.isEmpty() && parked.containsAll(relayPeers)) return hu.ourplace.app.domain.KEEPALIVE_MS
             if (linked) return 60_000
             return minOf(60_000L, 4_000L shl minOf(quiet++, 4))
         }
@@ -209,60 +214,12 @@ class WebRtcTransport(
         private val lastOffer = HashMap<String, Long>()
 
         private fun linked(id: String) = links[id]?.open == true
-        /** Akinek a hozzánk eljutó bemutatkozásunkból kimaradt a profilkép (a relé mérethatára miatt): közvetlen kapcsolatnál pótoljuk. */
-        private val noAvatar = HashSet<String>()
-
-        // ───────── Pihentetés ─────────
-        /** Pihenő társak (⊂ relayPeers): egyikünk sem néz, közvetlen kapcsolat nincs, minden a relén megy. */
-        private val parked: MutableSet<String> = ConcurrentHashMap.newKeySet()
-        /** A társ utolsó jelentkezése szerint pihen-e (a régi verziók sosem). */
-        private val peerIdle = HashMap<String, Boolean>()
-
-        /** Mindketten pihenünk-e ezzel a társsal. */
-        private fun bothIdle(peerId: String) = idleSelf() && peerIdle[peerId] == true
-        /** A társ a relés útra kerül, értesítés nélkül (nem „távozik”); ha közben felébredtünk, azonnal épül is újra a kapcsolat. */
-        private fun toRelay(peerId: String) {
-            val now = System.currentTimeMillis()
-            relayPeers.add(peerId); parked.add(peerId); seenAt[peerId] = now; unlinkedSince[peerId] = now - RELAY_AFTER_MS; lastOffer.remove(peerId)
-            if (!idleSelf()) unparkAll()
-        }
-        /** Régóta csendes közvetlen kapcsolatnál, ha mindketten pihenünk: javaslat a lezárására (a társ válaszára zárjuk). */
-        private fun offerPark() {
-            val now = System.currentTimeMillis()
-            for (l in links.values) if (l.open && bothIdle(l.peerId) && now - maxOf(l.openedAt, l.rxAt, l.txAt) >= PARK_AFTER_MS)
-                runCatching { l.channel?.send(DataChannel.Buffer(ByteBuffer.wrap(frame(PARK, "ask")), false)) }
-        }
-        /**
-         * Lezárás egyeztetése a közvetlen csatornán: a kérésre csak pihenő fél válaszol igennel. A válasz után a kérő azonnal zár, a
-         * válaszoló 2 mp múlva (hogy a válasz biztosan átérjen); a zárást egyik fél sem veszi távozásnak.
-         */
-        private fun onPark(link: Link, kind: String) {
-            if (left || links[link.peerId] !== link) return
-            // Az igenlő válasz után a társ mindenképp zár: mi is (ha közben felébredtünk, a toRelay rögtön újra kapcsolódik)
-            if (kind == "ok") { link.parkAt = System.currentTimeMillis(); drop(link.peerId, true); return }
-            if (!idleSelf()) return
-            link.parkAt = System.currentTimeMillis()
-            runCatching { link.channel?.send(DataChannel.Buffer(ByteBuffer.wrap(frame(PARK, "ok")), false)) }
-            main.postDelayed({ if (!left && links[link.peerId] === link && idleSelf()) drop(link.peerId, true) }, 2_000)
-        }
-        /** Felébredtünk (előtér, nézés, navigáció): a pihenő társakkal azonnal épül a közvetlen kapcsolat, addig a relé visz mindent. */
-        fun unparkAll() {
-            if (left || parked.isEmpty()) return
-            val now = System.currentTimeMillis()
-            for (id in parked.toList()) {
-                parked.remove(id); peerIdle.remove(id)
-                seenAt[id] = now; unlinkedSince[id] = now - RELAY_AFTER_MS      // innen a szokásos idő alatt kell jelentkeznie
-                if (selfId < id && !links.containsKey(id)) { lastOffer[id] = now; startOffer(id) }
-            }
-        }
         /** A tartalék út be- / kikapcsolása társanként: ha 20 mp alatt nem jött létre közvetlen kapcsolat, a reléken megyünk. */
         private fun updateRelay() {
             val now = System.currentTimeMillis()
             seenAt.entries.removeAll { (id, at) -> now - at > RELAY_TTL_MS && id !in relayPeers }
             for ((id, at) in seenAt.toList()) {
-                if (linked(id)) { unlinkedSince.remove(id); relayPeers.remove(id); parked.remove(id); continue }
-                // Pihenő társ: alvás közben ritkán hallunk felőle, ettől még elérhető
-                if (id in parked) { if (now - at < PARK_TTL_MS) continue; parked.remove(id) }
+                if (linked(id)) { unlinkedSince.remove(id); relayPeers.remove(id); continue }
                 val since = unlinkedSince.getOrPut(id) { now }
                 val want = now - at < RELAY_TTL_MS && now - since >= RELAY_AFTER_MS
                 if (want && relayPeers.add(id)) listener.onPeerJoin(id)
@@ -297,13 +254,20 @@ class WebRtcTransport(
             if (action == "loc") main.removeCallbacks(flushLoc)
             // A relék eseményméret-korlátja miatt a profilkép nem megy át (a fogadó megtartja a korábbit)
             var d = data
-            if (action == "hello" && d is JSONObject && d.toString().length > 24_000) { d = JSONObject(d.toString()).apply { remove("avatar"); put("noav", true) }; noAvatar.addAll(live) }
+            if (action == "hello" && d is JSONObject && d.toString().length > 24_000) d = JSONObject(d.toString()).apply { remove("avatar"); put("noav", true) }
             signaling.publish(JSONObject().put("t", "msg").put("from", selfId).put("to", JSONArray(live)).put("a", action).put("d", d ?: JSONObject.NULL))
+        }
+
+        // ───────── Csendes mód ─────────
+        /** A nyitott kapcsolatok életjeleinek ritmusa a mostani módhoz (ha a könyvtár elutasítja, marad a gyári ritmus). */
+        fun tune() {
+            val q = quietNow()
+            for (l in links.values) if (l.open && l.quiet != q) { l.quiet = q; runCatching { l.pc.setConfiguration(rtcConfig(q)) } }
         }
 
         // ───────── Kapcsolatépítés ─────────
         private fun newLink(peerId: String, initiator: Boolean): Link {
-            val cfg = PeerConnection.RTCConfiguration(iceServers()).apply { sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN }
+            val cfg = rtcConfig(false)
             lateinit var link: Link
             val gathered = java.util.concurrent.atomic.AtomicBoolean(false)
             val observer = object : PeerConnection.Observer {
@@ -347,20 +311,16 @@ class WebRtcTransport(
                         if (!link.open && links[link.peerId] === link) {
                             link.open = true; link.openedAt = System.currentTimeMillis(); link.rxAt = link.openedAt; unlinkedSince.remove(link.peerId)
                             // Reléről közvetlenre váltott: a társ már „bent” van, nem jelzünk újra érkezést
-                            // (kivéve, ha a relén a profilkép nem fért át: az új bemutatkozás most viszi)
-                            parked.remove(link.peerId)
-                            val fresh = !relayPeers.remove(link.peerId)
-                            if (noAvatar.remove(link.peerId) || fresh) listener.onPeerJoin(link.peerId)
+                            if (!relayPeers.remove(link.peerId)) listener.onPeerJoin(link.peerId)
+                            tune()
                         }
                     } else if (dc.state() == DataChannel.State.CLOSED) main.post { if (links[link.peerId] === link) drop(link.peerId, true) }
                 }
                 override fun onMessage(b: DataChannel.Buffer) {
                     val bytes = ByteArray(b.data.remaining()).also { b.data.get(it) }
-                    val o = runCatching { JSONObject(String(bytes, Charsets.UTF_8)) }.getOrNull() ?: return
-                    if (o.optString("a") == PARK) { brief(3_000); main.post { onPark(link, o.optString("d")) }; return }
                     main.post {
                         link.rxAt = System.currentTimeMillis()
-                        runCatching { listener.onMessage(o.getString("a"), o.opt("d"), link.peerId) }
+                        runCatching { val o = JSONObject(String(bytes, Charsets.UTF_8)); listener.onMessage(o.getString("a"), o.opt("d"), link.peerId) }
                     }
                 }
             })
@@ -389,22 +349,7 @@ class WebRtcTransport(
             val to = s.optString("to", "")
             if (to.isNotEmpty() && to != selfId) return
             when (s.optString("t")) {
-                "hi" -> {
-                peerIdle[from] = s.optBoolean("i")
-                if (bothIdle(from)) {
-                    // Egyikünk sem néz: nem építünk közvetlen kapcsolatot, a társ a relén érhető el
-                    if (!linked(from)) {
-                        drop(from, false)                       // félbemaradt kapcsolatépítés: már nincs rá szükség
-                        if (relayPeers.add(from)) listener.onPeerJoin(from)
-                        unlinkedSince[from] = now - RELAY_AFTER_MS
-                        // Most lett pihenő: visszajelzünk, hogy ő is annak lásson (különben a ritka jelentkezésünkig eltűnnénk nála)
-                        if (parked.add(from)) signaling.publish(hi(selfId))
-                    }
-                    updateRelay(); return
-                }
-                // A társ felébredt: jelentkezünk is neki, hogy tudja, elérhetők vagyunk
-                if (parked.remove(from) && now - lastHiReply > 3000) { lastHiReply = now; lastOffer.remove(from); signaling.publish(hi(selfId)) }
-                if (!linked(from)) {
+                "hi" -> { if (!linked(from)) {
                     // Gyors ébredés: aki minket néz vagy tőlünk kér, azonnal a reléken kap választ (bemutatkozás + utolsó helyzet),
                     // a közvetlen kapcsolat közben épül; ha az kész, észrevétlenül átvált rá
                     if (wantsMe(s) && relayPeers.add(from)) { unlinkedSince[from] = now - RELAY_AFTER_MS; listener.onPeerJoin(from) }
@@ -455,16 +400,13 @@ class WebRtcTransport(
             // A DataChannel natív objektum: a PeerConnection mellett külön is fel kell szabadítani
             runCatching { l.channel?.let { it.unregisterObserver(); it.close() }; l.pc.close(); l.channel?.dispose(); l.pc.dispose() }
             if (l.open) unlinkedSince[peerId] = System.currentTimeMillis()
-            if (!notify || !l.open) return
-            // Egyeztetett lezárás, vagy mindketten pihenünk: a társ a relén elérhető marad, nem „távozik”
-            if (System.currentTimeMillis() - l.parkAt < PARK_GRACE_MS || bothIdle(peerId)) toRelay(peerId) else listener.onPeerLeave(peerId)
+            if (notify && l.open) listener.onPeerLeave(peerId)
         }
 
         override fun send(action: String, data: Any?, targets: Collection<String>?) {
             val bytes = frame(action, data)
             for (l in links.values) {
                 if (!l.open || (targets != null && l.peerId !in targets)) continue
-                l.txAt = System.currentTimeMillis()
                 runCatching { l.channel?.send(DataChannel.Buffer(ByteBuffer.wrap(bytes), false)) }
             }
             val viaRelay = relayPeers.filter { (targets == null || it in targets) && !linked(it) }
@@ -484,7 +426,7 @@ class WebRtcTransport(
             }
         }
 
-        override fun disconnect(peerId: String) { main.post { relayPeers.remove(peerId); parked.remove(peerId); seenAt.remove(peerId); drop(peerId, false) } }
+        override fun disconnect(peerId: String) { main.post { relayPeers.remove(peerId); seenAt.remove(peerId); drop(peerId, false) } }
 
         override fun leave() {
             left = true; main.removeCallbacks(announce); main.removeCallbacks(flushLoc); rooms.remove(this)
@@ -503,10 +445,18 @@ open class NoopSdp : SdpObserver {
 }
 
 // ───────── Időzítések ─────────
+/** Csendes módban ilyen időközönként megy életjel a közvetlen kapcsolaton (gyári: 2,5 mp; 30 mp csend után szakadna meg). */
+const val QUIET_PING_MS = 15_000
+/** Csendes módban a STUN-szerverek felé menő életjelek időköze (gyári: 10 mp). */
+const val QUIET_STUN_MS = 50_000
+/** Ennyi vétel nélküli idő után számít a kapcsolat gyengének (gyári: 2,5 mp; a csendes ritmusnál hosszabb kell). */
+const val LINK_RECEIVING_MS = 40_000
 /** Ennyi ideig marad ébren a CPU egy bejövő jelzés feldolgozására (háttérben). */
 const val SIGNAL_AWAKE_MS = 10_000L
 /** Teendő nélküli jelzés (kapcsolódó társ rendszeres „hi”-ja): csak a feldolgozásig maradunk ébren. */
 const val SIGNAL_QUICK_MS = 1_500L
+/** Alvás közben megszakadt relékapcsolat: ennyi ideig marad ébren a CPU, hogy újracsatlakozzon (különben az időzítője is aludna). */
+const val RELAY_LOST_AWAKE_MS = 8_000L
 /** Ennyi ideje csendes relékapcsolatot tekintünk megszakadtnak ébredéskor. */
 const val KEEPALIVE_STALE_MS = 5 * 60_000L
 /** Ennyi ideig várunk a közvetlen kapcsolatra, mielőtt a tartalék (relés) útra váltunk. */
@@ -519,11 +469,3 @@ const val RELAY_LOC_MS = 3_000L
 const val RELAY_REPEAT_MS = 15_000L
 /** Relés társ mellett ilyen időközönként próbáljuk újra a közvetlen kapcsolatot. */
 const val RELAY_RETRY_P2P_MS = 120_000L
-/** Ennyi csend után zárjuk a közvetlen kapcsolatot, ha egyik fél sem néz (a percenkénti jelentkezéskor nézzük). */
-const val PARK_AFTER_MS = 45_000L
-/** Az egyeztetés után ennyi ideig számít a zárás megegyezésesnek (nem távozásnak). */
-const val PARK_GRACE_MS = 20_000L
-/** Pihenő társ ennyi ideig marad elérhetőnek jel nélkül (alvó telefon 4–9 percenként jelentkezik). */
-const val PARK_TTL_MS = 45 * 60_000L
-/** A lezárás egyeztetésének üzenete a közvetlen csatornán ("ask" / "ok"); a szoba üzenetei közé nem jut. */
-private const val PARK = "~park"

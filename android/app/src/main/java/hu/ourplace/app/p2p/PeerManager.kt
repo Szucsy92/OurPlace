@@ -605,7 +605,7 @@ class PeerManager(
             j.room.send("ask", true, targets); sent = true
         }
         if (!sent) { pendingAsks[dev] = System.currentTimeMillis(); transport.setAsks(pendingAsks.keys.toSet()) }
-        // Ha 6 mp alatt semmi sem jön tőle, a közvetlen kapcsolat valószínűleg csendben megszakadt (alvás, hálózatváltás után
+        // Ha 4 mp alatt semmi sem jön tőle, a közvetlen kapcsolat valószínűleg csendben megszakadt (alvás, hálózatváltás után
         // „nyitottnak” látszik, de elnyeli az üzeneteket): bontjuk, és a kérést a reléken át újra küldjük
         if (sent) main.postDelayed({
             if ((heardAt[dev] ?: 0L) >= at || askedAt[dev] != at) return@postDelayed
@@ -627,7 +627,7 @@ class PeerManager(
     private val heardAt = HashMap<String, Long>()
     private val pendingAsks = HashMap<String, Long>()
     /** Ennyi idő után ellenőrizzük, jött-e bármi a lekért társtól (különben gyanús a közvetlen kapcsolat). */
-    private val ASK_CHECK_MS = 6_000L
+    private val ASK_CHECK_MS = 4_000L
     // ───────── Csillagok és kérésválaszok ─────────
     /** A kérés fogadója: visszaadja, mi történt ("pull" | "ask" | "sharing" | "noperm" | "nobg"). */
     var askResponder: ((String) -> String)? = null

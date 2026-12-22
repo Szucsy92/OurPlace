@@ -27,7 +27,9 @@ import java.util.concurrent.TimeUnit
  * A feliratkozások azonosítóval élnek; a kapcsolat megnyílásakor mind újra kimegy. Az utolsó feliratkozás után
  * fél perccel zárul (a szoba gyors ki-be lépése nem bontja a kapcsolatot).
  */
-class RelayPool(private val relays: List<String>, private val http: OkHttpClient) {
+class RelayPool(private val relays: List<String>, private val http: OkHttpClient,
+                /** Megszakadt egy kapcsolat, és hamarosan újrapróbáljuk (alvó CPU mellett ehhez ébren kell maradni). */
+                private val onLost: () -> Unit = {}) {
     /** Egy feliratkozás: téma és kezelő. */
     private class Sub(val topic: String, val handler: (JSONObject) -> Unit)
     private val subs = ConcurrentHashMap<String, Sub>()
@@ -123,6 +125,7 @@ class RelayPool(private val relays: List<String>, private val http: OkHttpClient
         if (!active) return
         val n = attempts.merge(url, 1) { a, b -> a + b }!!
         val gen = generation[url]
+        if (n <= 2) onLost()                 // csak az első próbákhoz: tartósan net nélkül ne tartsuk ébren a telefont
         main.postDelayed({ if (active && generation[url] == gen && url !in open) connect(url) }, minOf(30_000L, 2000L shl minOf(n - 1, 4)))
     }
 
