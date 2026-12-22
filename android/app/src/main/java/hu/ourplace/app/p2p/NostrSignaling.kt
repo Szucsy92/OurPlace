@@ -75,6 +75,17 @@ class RelayPool(private val relays: List<String>, private val http: OkHttpClient
         for (u in relays) if (u !in open || now - (lastRx[u] ?: 0L) > maxIdleMs) { attempts[u] = 0; connect(u) }
     }
 
+    /** Hányszor maradt néma egymás után a relé a jelentkezésünkre (amelyik sosem igazol vissza, azt nem csatlakoztatjuk örökké újra). */
+    private val silent = ConcurrentHashMap<String, Int>()
+    /** Az [at]-kor küldött jelentkezésre semmivel sem válaszoló, nyitottnak látszó relék újracsatlakoztatása (legfeljebb kétszer egymás után). */
+    fun reconnectSilent(at: Long) {
+        if (!active) return
+        for (u in open.toList()) {
+            if ((lastRx[u] ?: 0L) >= at) { silent[u] = 0; continue }
+            if (silent.merge(u, 1) { a, b -> a + b }!! <= 2) { attempts[u] = 0; connect(u) }
+        }
+    }
+
     /** Kapcsolódás egy reléhez (a régi kapcsolat lecserélése; nyitáskor minden feliratkozás újra kimegy). */
     private fun connect(url: String) {
         if (!active) return

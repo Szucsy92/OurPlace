@@ -177,6 +177,7 @@ class SharingEngine(
      * nélkül is most ott mértnek számít.
      */
     fun placeTick(now: Long = System.currentTimeMillis()) {
+        if (job?.isActive != true) recordPower(now)          // készenlétben ez az energia-napló mintája
         if (job?.isActive == true || placeChecking || !granted) return
         val high = when {
             lostSince != 0L && lossTries < 2 && now - lostSince >= 4 * 60_000L * (lossTries + 1) -> { lossTries++; true }
@@ -296,7 +297,10 @@ class SharingEngine(
         else if (day != powerDay) { store.savePowerDay(powerDay, powerStats.toMap()); powerStats.restore(emptyMap()); powerDay = day }
         val c = powerContext(); val ds = _deepSleep.value
         powerStats.tick(now, powerStateOf(c, curInterval, ds), curInterval != PAUSED_GPS_MS && !ds && (c.sharing || c.navigating || c.visible),
-            wakeLockHeld(c, ds), c.navigating, _state.value.battery)
+            wakeLockHeld(c, ds), c.navigating, if (job?.isActive == true) _state.value.battery else batteryNow()?.toInt())
+        val uid = android.os.Process.myUid()
+        powerStats.onNet(android.net.TrafficStats.getUidRxPackets(uid) + android.net.TrafficStats.getUidTxPackets(uid),
+            android.net.TrafficStats.getUidRxBytes(uid) + android.net.TrafficStats.getUidTxBytes(uid))
         if (now - powerSavedAt > 60_000) { powerSavedAt = now; store.savePowerDay(powerDay, powerStats.toMap()) }
     }
     /** Egy sor a (másolható) napló végére: pl. a traffipax-jelzések időpontjai. */

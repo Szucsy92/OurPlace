@@ -615,6 +615,11 @@ class PeerManager(
                 targets.forEach { j.room.suspect(it) }
                 main.postDelayed({ if (targets.any { it in j.peers }) j.room.send("ask", true, targets) }, 300)
             }
+            // Alvó telefon: a relékapcsolata épp újraépülhet, ezért a kérést még kétszer megismételjük, ha továbbra sem szól
+            for (ms in longArrayOf(9_000, 24_000)) main.postDelayed({
+                if ((heardAt[dev] ?: 0L) >= at || askedAt[dev] != at) return@postDelayed
+                for ((token, j) in joined) j.peers.filter { peerDevice[it] == dev && !isKicked(token, dev) }.takeIf { it.isNotEmpty() }?.let { j.room.send("ask", true, it) }
+            }, ms)
         }, ASK_CHECK_MS)
         return sent || joined.isNotEmpty()
     }

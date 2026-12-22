@@ -52,6 +52,7 @@ import org.maplibre.android.geometry.LatLng as MLatLng
 import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapLibreMapOptions
 import org.maplibre.android.maps.MapView
+import org.maplibre.android.maps.setCameraMoving
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.style.expressions.Expression.get
@@ -620,10 +621,16 @@ fun googleViewport(key: String, session: String, zoom: Int, north: Double, south
 /** Amíg a Google meg nem adja: ennyi szinten van biztosan kép (Magyarországon a városokban több is lehet). */
 private const val G_DEFAULT_MAX = 19
 
-/** A Google-forrás legnagyobb szintjének váltása (a forrás újraépítésével; a tárolt csempék megmaradnak). */
-fun setGoogleMaxZoom(style: Style, z: Int) {
+/** Az adott nagyításnál letöltött csempeszint (a 256 képpontos csempék egy szinttel mélyebbről jönnek). */
+private fun googleTileZoom(zoom: Double) = (zoom + 1).roundToInt()
+
+/**
+ * A Google-forrás legnagyobb szintjének váltása (a forrás újraépítésével; a tárolt csempék megmaradnak). Csak ha a mostani
+ * nagyításnál ([zoom]) számít: különben követés közben, más-más részletességű területeken áthaladva a kép feleslegesen felvillanna.
+ */
+fun setGoogleMaxZoom(style: Style, z: Int, zoom: Double) {
     val zz = z.coerceIn(15, 22)
-    if (zz == gMax) return
+    if (zz == gMax || googleTileZoom(zoom) <= minOf(zz, gMax)) return
     gMax = zz
     if (style.getSource(G_SOURCE) == null) return
     style.removeLayer(G_LAYER); style.removeSource(G_SOURCE); gUrl = null
@@ -1177,14 +1184,14 @@ fun LiveMap(
             // A forrásmegjelölés a látott területre (csak ha a nézet érdemben változott)
             if (s != null && m != null && cam != null) {
                 val b = m.projection.visibleRegion.latLngBounds; val z = cam.zoom.toInt().coerceIn(0, 22)
-                val view = "$z/${"%.3f".format(b.latitudeNorth)}/${"%.3f".format(b.longitudeWest)}"
+                val view = "$z/${googleTileZoom(cam.zoom)}/${"%.3f".format(b.latitudeNorth)}/${"%.3f".format(b.longitudeWest)}"
                 if (view != lastView) {
                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { googleViewport(gKey, s!!, z, b.latitudeNorth, b.latitudeSouth, b.longitudeEast, b.longitudeWest) }
                         ?.let { v ->
                             lastView = view
                             v.copyright?.let { googleAttribution.value = "Google · $it" }
                             // Ha más a legnagyobb elérhető szint, a forrás újraépül (a következő körben az applyGoogle teszi vissza)
-                            v.maxZoom?.let { mz -> m.style?.let { st -> runCatching { setGoogleMaxZoom(st, mz); if (st.getSource(G_SOURCE) == null) { applyGoogle(st, gKey, s); applied = s } } } }
+                            v.maxZoom?.let { mz -> m.style?.let { st -> runCatching { setGoogleMaxZoom(st, mz, m.cameraPosition.zoom); if (st.getSource(G_SOURCE) == null) { applyGoogle(st, gKey, s); applied = s } } } }
                         }
                 }
             }
@@ -1319,8 +1326,14 @@ fun LiveMap(
     LaunchedEffect(map, ready) {
         val m = map ?: return@LaunchedEffect; if (!ready) return@LaunchedEffect
         var lastStep = 0L; var lastFrame = 0L
-        while (true) withFrameMillis { nowMs ->
+        // Kamera-mozgás jelzése a motornak (a műholdkép ne lépkedjen egész képpontokra): minden saját léptetés előtt újra (egy érintés
+        // vége törli), és csak fél másodperc mozdulatlanság után vesszük vissza, hogy lassú mozgásnál se váltogasson
+        var movedAt = 0L
+        /** Egy követő kameralépés, a mozgás jelzésével. */
+        fun step(nowMs: Long, pos: CameraPosition) { movedAt = nowMs; m.setCameraMoving(true); m.moveCamera(CameraUpdateFactory.newCameraPosition(pos)) }
+        try { while (true) withFrameMillis { nowMs ->
             val style = m.style ?: return@withFrameMillis
+            if (movedAt != 0L && nowMs - movedAt > 500 && !touching) { movedAt = 0L; m.setCameraMoving(false) }
             var animating = false
             for (s in markers.values) if (s.animTo != null || (s.pred && !s.settled)) { animating = true; break }
             val idle = !animating && !camMoving && followNow == null && !flying && !(orientNow == "north" && abs(m.cameraPosition.bearing) > 0.05)
@@ -1425,11 +1438,11 @@ fun LiveMap(
                 val zTau = if (navCam) 120.0 else ZOOM_EASE_MS
                 val nz = if (abs(tz - z) < 0.005) z else z + (tz - z) * (1 - Math.exp(-dt / zTau))
                 if (abs(c.latitude - s.lat) > 1e-8 || abs(c.longitude - s.lng) > 1e-8 || nb != bearing || nz != z || padNow != curTop || (pad != null && (pad[0] != 0.0 || pad[2] != 0.0 || pad[3] != 0.0)))
-                    m.moveCamera(CameraUpdateFactory.newCameraPosition(CameraPosition.Builder(m.cameraPosition).target(MLatLng(s.lat, s.lng)).bearing(nb).zoom(nz)
-                        .padding(0.0, padNow, 0.0, 0.0).build()))
+                    step(nowMs, CameraPosition.Builder(m.cameraPosition).target(MLatLng(s.lat, s.lng)).bearing(nb).zoom(nz)
+                        .padding(0.0, padNow, 0.0, 0.0).build())
             } else if (o == "north" && abs(bearing) > 0.05)
-                m.moveCamera(CameraUpdateFactory.newCameraPosition(CameraPosition.Builder(m.cameraPosition).bearing(smoothAngle(bearing, 0.0, 1 - Math.exp(-dt / 150.0))).build()))
-        }
+                step(nowMs, CameraPosition.Builder(m.cameraPosition).bearing(smoothAngle(bearing, 0.0, 1 - Math.exp(-dt / 150.0))).build())
+        } } finally { if (movedAt != 0L && !touching) runCatching { m.setCameraMoving(false) } }
     }
     // Egyszeri odaugrás (nyitáskor, pontos fix után): megvárja a jelölőt, majd lágyan odarepül; követést nem kapcsol be
     LaunchedEffect(focus?.n, ready, map) {
