@@ -368,6 +368,9 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
         fun jump() { if (f != null) { follow = FollowReq(SELF, f.request + 1) } else { focusReq = FocusReq(SELF, (focusReq?.n ?: 0) + 1) } }
         when {
             fresh && precise -> { jump(); openJump = 0 }
+            // Már egészen máshol vagyunk (a jelölő átugrott oda): a kamera sem várja meg a pontos fixet, vele megy, és a pontosra még finomít
+            fresh && openJump == 1 && f == null && (self.acc ?: 999.0) <= 150.0 &&
+                self.point?.let { distanceMeters(it, LatLng(cam.lat, cam.lng)) > 300 } == true -> { jump(); openJump = 2 }
             fresh && openJump == 1 && waited > 8000 -> { jump(); openJump = 2 }
             openJump == 2 && waited > 25_000 -> openJump = 0
         }

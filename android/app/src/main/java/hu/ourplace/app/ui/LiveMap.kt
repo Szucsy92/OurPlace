@@ -831,6 +831,10 @@ internal class MState(var lat: Double, var lng: Double, var key: String, var ani
     /** Az utolsó (útra illesztés előtti) mért pont: ehhez képest dől el, jött-e új adat. */
     var rawLat = Double.NaN; var rawLng = Double.NaN
     var prevTgt: LatLng? = null; var moveHeading: Double? = null; var shownHeading: Double? = null
+    /** Mikor jött legutóbb új pont, és mikor kezdődött a legutóbbi ébredés (hosszú csend utáni első pont; monoton óra). */
+    var rxAt = 0L; var wokeAt = 0L
+    /** Ahová a jelölő tart (ha épp csúszik, a csúszás vége): a kamera ide repül, nem egy közbenső pontra. */
+    fun goal(): LatLng = animTo?.let { LatLng(it.latitude, it.longitude) } ?: LatLng(lat, lng)
     var sx by mutableFloatStateOf(HIDDEN)
     var sy by mutableFloatStateOf(HIDDEN)
     var rot by mutableFloatStateOf(Float.NaN)
@@ -1080,6 +1084,11 @@ fun LiveMap(
                     val sn = if (p.isSelf && p.car) snapToRoad(m, last.lat, last.lng, headings[p.id], (p.speed ?: 0.0) >= 2.0) else null
                     s.animFrom = MLatLng(s.lat, s.lng); s.animTo = MLatLng(sn?.lat ?: last.lat, sn?.lng ?: last.lng); s.animStart = System.nanoTime() / 1_000_000
                     s.animDur = animationDurationMs(prev?.t, last.t)
+                    // Hosszú csend után az első 15 mp az ébredés (nyitás): a jelölő nem csúszik át a városon, hanem az új helyére kerül
+                    if (s.animStart - s.rxAt > 10_000) s.wokeAt = s.animStart
+                    s.rxAt = s.animStart
+                    val to = s.goal()
+                    if (p.isSelf && markerJumps(distanceMeters(LatLng(s.lat, s.lng), to), prev?.t, last.t, s.animStart - s.wokeAt < 15_000)) { s.lat = to.lat; s.lng = to.lng; s.animTo = null; s.animFrom = null }
                 }
             }
             // Mások: nem a régi „odaanimálás”, hanem előrejelzés az utolsó csomagból; új csomagnál csak a cél korrigálódik, a jelölő simul hozzá
@@ -1419,11 +1428,14 @@ fun LiveMap(
                 // járműtől függetlenül legalább gyalogos-szintű nagyítás a csúcson
                 val manW = if (navCam) navNow.maneuverZoom else 0.0
                 val zoomFor = { k: Double -> (followZoomForKmh(k) - if (navCam && k > 20) 0.7 else 0.0).let { b -> if (manW > 0.0 && MANEUVER_ZOOM > b) b + (MANEUVER_ZOOM - b) * manW else b } }
-                if (holdUntil != 0L) {
-                    if (System.currentTimeMillis() < holdUntil) return@withFrameMillis
+                if (holdUntil != 0L && System.currentTimeMillis() < holdUntil) return@withFrameMillis
+                // Visszatérés tartás után, vagy a jelölő messzire ugrott (pl. nyitáskor már máshol vagyunk): odarepülünk, nem rántjuk át a képet
+                val far = m.cameraPosition.target?.let { distanceMeters(LatLng(it.latitude, it.longitude), LatLng(s.lat, s.lng)) > PREDICT_SNAP_M } == true
+                if (holdUntil != 0L || far) {
+                    val to = s.goal()
                     holdUntil = 0; flying = true; flyAt = System.currentTimeMillis()
-                    m.animateCamera(CameraUpdateFactory.newCameraPosition(CameraPosition.Builder(m.cameraPosition).target(MLatLng(s.lat, s.lng)).bearing(target).zoom(zoomFor(zoomKmh[0]))
-                        .padding(0.0, padTop, 0.0, 0.0).build()), 1000)
+                    m.animateCamera(CameraUpdateFactory.newCameraPosition(CameraPosition.Builder(m.cameraPosition).target(MLatLng(to.lat, to.lng)).bearing(target).zoom(zoomFor(zoomKmh[0]))
+                        .padding(0.0, padTop, 0.0, 0.0).build()), if (far) 1400 else 1000)
                     return@withFrameMillis
                 }
                 // Időalapú (képkocka-függetlenül egyenletes) simítás + 0,4°-os holttartomány: nincs lépcsőzés és remegés
@@ -1450,7 +1462,8 @@ fun LiveMap(
         val m = map ?: return@LaunchedEffect; if (!ready) return@LaunchedEffect
         val s = kotlinx.coroutines.withTimeoutOrNull(2000) { snapshotFlow { markers[fr.id] }.filterNotNull().first() } ?: return@LaunchedEffect
         flying = true; flyAt = System.currentTimeMillis()
-        m.animateCamera(CameraUpdateFactory.newLatLngZoom(MLatLng(s.lat, s.lng), FOCUS_ZOOM), 1200)
+        val to = s.goal()
+        m.animateCamera(CameraUpdateFactory.newLatLngZoom(MLatLng(to.lat, to.lng), FOCUS_ZOOM), 1200)
     }
     // Új követési kérés: lágy kameramozgással odacsúszik (a webes flyTo, 1,4 mp); a hold törlődik.
     // Zoom: a követett személy sebességéhez igazodik (followZoomForKmh).
@@ -1464,7 +1477,8 @@ fun LiveMap(
         flying = true; flyAt = System.currentTimeMillis()
         val navCam = navNow.active != null && peopleNow.any { it.id == f.id && it.isSelf }
         val padTop = if (navCam) view.height * (if (orientNow == "heading") 0.34 else 0.14) else 0.0
-        m.animateCamera(CameraUpdateFactory.newCameraPosition(CameraPosition.Builder().target(MLatLng(s.lat, s.lng))
+        val to = s.goal()
+        m.animateCamera(CameraUpdateFactory.newCameraPosition(CameraPosition.Builder().target(MLatLng(to.lat, to.lng))
             .zoom(followZoomForKmh(zoomKmh[0]) - if (navCam && zoomKmh[0] > 20) 0.7 else 0.0).bearing(if (navCam && orientNow == "heading") (navNow.bearing ?: target) else target)
             .padding(0.0, padTop, 0.0, 0.0).build()), 1400)
     }

@@ -24,6 +24,18 @@ const val PREDICT_MAX_AGE_MS = 6000L
 /** Ennyinél nagyobb eltérésnél a jelölő nem csúszik, hanem odaugrik (hosszú kimaradás után). */
 const val PREDICT_SNAP_M = 150.0
 
+/**
+ * A saját jelölő átugorjon-e az új pontra ([distM] m-re van), vagy odacsússzon. Csúszás csak folyamatos haladásnál való: hosszú
+ * kimaradás (több mint 10 mp két pont között) vagy a haladással nem magyarázható távolság (162 km/h fölött) után nem kell végigvinni a városon.
+ * [waking]: épp most ébredt a helymeghatározás (nyitás), a pontok még a régi hely és a valóság között ugrálhatnak: ilyenkor sincs hosszú csúszás.
+ */
+fun markerJumps(distM: Double, prevT: Long?, t: Long, waking: Boolean): Boolean {
+    if (distM <= PREDICT_SNAP_M) return false
+    if (waking) return true
+    val gap = t - (prevT ?: return true)
+    return gap > 10_000 || distM > PREDICT_SNAP_M + 45.0 * gap.coerceAtLeast(0) / 1000.0
+}
+
 const val LIVE_SEND_MIN_MS = 800L          // 1 mp-es GPS mellett a kis időzítési ingadozás se hagyjon ki fixet
 const val LIVE_SEND_MAX_MS = 5000L
 const val LIVE_POS_ERR_M = 5.0
