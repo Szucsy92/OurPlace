@@ -113,6 +113,24 @@ class SharingEngine(
      */
     fun travelCourse(): Double? = headingState.angle?.takeIf { headingState.source == HeadingSource.GPS && (_state.value.speed ?: 0.0) >= 3.0 }
     private var transportState = TransportState(TransportMode.WALK, null, 0)
+    /** Mikor választottuk kézzel a közlekedési módot. */
+    private var manualAt = 0L
+    /** Az érvényes közlekedési mód: a kézi, amíg él, különben a felismert. */
+    private fun mode() = _state.value.manualTransport ?: transportState.mode
+    /** A mód-felismerés egy lépése; a lejárt kézi választást feloldja. */
+    private fun stepMode(speed: Double?, now: Long, walking: Boolean?, stillForMs: Long?) {
+        val manual = _state.value.manualTransport
+        val (auto, keep) = stepTransport(transportState, manual, manualAt, speed, now, walking, stillForMs)
+        transportState = auto
+        if (keep != manual) logNote("közlekedés: a kézi választás feloldva (az út véget ért)")
+        if (keep != manual || _state.value.transport != (keep ?: auto.mode)) _state.update { it.copy(manualTransport = keep, transport = keep ?: auto.mode) }
+    }
+    /** Hosszú mérés nélküli idő után (az app zárva volt) a korábbi jármű már nem érvényes: gyalogosról indulunk, autóban 10 mp alatt visszavált. */
+    private fun dropStaleMode(now: Long) {
+        if (navigating || now - maxOf(lastFixAt, manualAt) < TRANSPORT_STALE_MS || mode() == TransportMode.WALK && _state.value.manualTransport == null) return
+        transportState = TransportState(TransportMode.WALK, null, now)
+        _state.update { it.copy(manualTransport = null, transport = TransportMode.WALK) }
+    }
     private var lastLive: LocationMessage? = null
     private var lastSent = 0L; private var curInterval = ACTIVE_GPS_MS
     private var places: List<Place> = store.loadPlaces()
@@ -380,15 +398,16 @@ class SharingEngine(
     fun setVisible(v: Boolean) { visible = v; evaluate() }
     /** Az app előtérben látszik-e (az értesítés ilyenkor nem jelez külön). */
     val isVisible get() = visible
-    /** Navigáció: megérkezett a címre – innen nem autós (nem rögzít az útra, megállva a szokásos gyalogos szűrés); kézi autós mód marad. */
+    /** Navigáció: megérkezett a címre – innen nem autós (nem rögzít az útra, megállva a szokásos gyalogos szűrés); a kézi autós mód is eddig szólt. */
     fun arrived() {
-        if (_state.value.manualTransport != null || transportState.mode != TransportMode.CAR) return
+        if (mode() != TransportMode.CAR) return
         transportState = TransportState(TransportMode.WALK, null, System.currentTimeMillis())
-        _state.update { it.copy(transport = transportState.mode) }
+        _state.update { it.copy(manualTransport = null, transport = transportState.mode) }
     }
-    /** Közlekedési mód kézi beállítása (null: automatikus). */
+    /** Közlekedési mód kézi beállítása egy útra (null: automatikus); magától feloldódik, lásd [stepTransport]. */
     fun setManualTransport(m: TransportMode?) {
-        transportState = updateTransport(transportState, _state.value.speed, System.currentTimeMillis(), m)
+        val now = System.currentTimeMillis()
+        if (m != null) { transportState = TransportState(m, null, now); manualAt = now }
         _state.update { it.copy(manualTransport = m, transport = transportState.mode) }
     }
     /** Megosztás be / ki (bekapcsoláskor a lekérések feloldódnak, mindenki kapja). */
@@ -427,7 +446,7 @@ class SharingEngine(
         val prev = if (stopNow) null else depStay
         // Autóban a 90 mp-es állás még lehet piros lámpa / dugó: ott csak a parkolásnyi (3 perces) állás után számít indulásnak
         val (next, departed) = departureStep(prev, p, at, acc, stoppedSince, speed,
-            stillAfterMs = if (transportState.mode == TransportMode.CAR) PARKED_AFTER_MS else 90_000L)
+            stillAfterMs = if (mode() == TransportMode.CAR) PARKED_AFTER_MS else 90_000L)
         depStay = next
         return departed
     }
@@ -635,7 +654,7 @@ class SharingEngine(
         val v = visits; val stay = v?.current()
         val m = if (verified && v != null && stay != null) {
             val (pt, acc) = stayPoint(v)
-            LocationMessage(pt.lat, pt.lng, now, acc, 0.0, null, batteryNow(), null, stay.since, _state.value.manualTransport ?: TransportMode.WALK,
+            LocationMessage(pt.lat, pt.lng, now, acc, 0.0, null, batteryNow(), null, stay.since, TransportMode.WALK,
                 v.legacyPlace(), stay = stay, prev = v.prev)
         } else {
             val (p, t, acc) = lastKnown() ?: return
@@ -719,6 +738,7 @@ class SharingEngine(
         // Rövid leállás (pl. képernyőzár megosztás nélkül) után a szűrő megtartja az állás-horgonyt, így feloldáskor nem indul újra csúszkáló Kalman-követéssel
         stoppedAt?.let { if (System.currentTimeMillis() - it > 10 * 60_000L) filter = newFilter() }; stoppedAt = null
         disarmStandbyMotion()
+        dropStaleMode(System.currentTimeMillis())
         sensors.start(stepsAllowed); env.start()
         _state.update { it.copy(tracking = true, error = null, hasStepSensor = sensors.hasStepDetector) }
         job = scope.launch {
@@ -757,12 +777,11 @@ class SharingEngine(
             endLiveOnArrival(vs)
             _state.update { it.copy(at = now, still = true, place = vs?.legacyPlace(), stay = vs?.current(), prevStay = vs?.prev) }
             // Szüneteltetett GPS mellett nem jön fix, ami a módot frissítené: a hosszú állás itt is leváltja az autós / biciklis módot
-            transportState = updateTransport(transportState, 0.0, now, s.manualTransport, stillForMs = now - (s.stoppedSince ?: now))
-            if (s.transport != transportState.mode) _state.update { it.copy(transport = transportState.mode) }
+            stepMode(0.0, now, walking = null, stillForMs = now - (s.stoppedSince ?: now))
             // Álló helyzetben is csak akkor megy, ha valaki néz (az elindulás-felismeréshez itt is frissül az állapot)
             if (s.sharing) stayEvent(p, now, s.acc, s.stoppedSince ?: now, 0.0)
             if (s.live) {
-                val m = LocationMessage(p.lat, p.lng, now, s.acc, 0.0, s.heading, s.battery?.toDouble(), s.sharingSince, s.stoppedSince ?: now, transportState.mode,
+                val m = LocationMessage(p.lat, p.lng, now, s.acc, 0.0, s.heading, s.battery?.toDouble(), s.sharingSince, s.stoppedSince ?: now, mode(),
                     vs?.legacyPlace(), stay = vs?.current(), prev = vs?.prev)
                 if (peers().watched.value && now - lastSent >= publishEveryMs(precise(powerContext()), visible, true)) {
                     lastSent = now; lastLive = m; powerStats.onSent()
@@ -797,6 +816,7 @@ class SharingEngine(
 
     // ───────── Egy fix teljes feldolgozása ─────────
     private fun onFix(raw: RawFix) {
+        dropStaleMode(System.currentTimeMillis())
         lastFixAt = System.currentTimeMillis()
         val now = System.currentTimeMillis()
         val at = raw.at ?: now
@@ -804,7 +824,7 @@ class SharingEngine(
         // Járás-jelzés: gyorsulásmérős járásminta VAGY friss lépésesemény (a lépésérzékelő független, alacsony fogyasztású bizonyíték)
         val stepEvidence = stepping || sensors.steps.active(now)
         val input = raw.copy(stepping = stepEvidence, steps = if (sensors.hasStepDetector) sensors.steps.countSince(now, STEP_BUDGET_MS) else null, physStill = physicallyStill,
-            vehicle = transportState.mode == TransportMode.CAR)
+            vehicle = mode() == TransportMode.CAR)
         val f = filter.filter(input)
         // A mérésbe az eldobott fix is bekerül: a szűrő állapotát az is alakíthatja (pl. hosszú szünet utáni durva fixek).
         measure.onFix(now, input, physicallyStill, stepping, compass, curInterval, f, null)
@@ -827,7 +847,7 @@ class SharingEngine(
         }
         headingState = hybridHeading(headingState, f.speed, f.bearing, compass)
         if (headingState.source == HeadingSource.GPS && headingState.angle != null) liveHeading = headingState.angle
-        transportState = updateTransport(transportState, f.speed, now, _state.value.manualTransport,
+        stepMode(f.speed, now,
             walking = if (sensors.hasStepDetector) sensors.steps.active(now) else null, stillForMs = f.stoppedSince?.let { now - it })
         anchorForWake = f.anchor
         // Horgony mentése: csak legalább 1 perce tartó állás után, és ha változott (vagy 5 percenként)
@@ -836,11 +856,11 @@ class SharingEngine(
             (savedAnchor == null || distanceMeters(savedAnchor!!, an) > 0.5 || now - savedAnchorAt > 5 * 60_000)) {
             savedAnchor = an; savedAnchorAt = now; store.saveAnchor(an, now)
         }
-        val vs = trackPlace(shown, if (snapped != null) wifiMatcher.active(now)?.placeId else null, now, f.acc, mode = transportState.mode)
+        val vs = trackPlace(shown, if (snapped != null) wifiMatcher.active(now)?.placeId else null, now, f.acc, mode = mode())
         endLiveOnArrival(vs)
         val s = _state.value
         val next = s.copy(place = vs?.legacyPlace(), stay = vs?.current(), prevStay = vs?.prev, point = shown, rawPoint = LatLng(f.lat, f.lng), acc = f.acc, speed = f.speed, heading = headingState.angle,
-            at = at, still = still, stoppedSince = f.stoppedSince, transport = transportState.mode, placeShiftM = applied.shiftM, wifiSnapped = snapped != null, error = null)
+            at = at, still = still, stoppedSince = f.stoppedSince, transport = mode(), placeShiftM = applied.shiftM, wifiSnapped = snapped != null, error = null)
         _track.value = appendTrackPoint(_track.value, TrackPoint(shown.lat, shown.lng, at), now)
         _state.value = next
         // Utolsó hely mentése (csak elég pontos fixből, legfeljebb 15 mpenként); a szűrőhöz és a küldéshez nem nyúl
@@ -859,7 +879,7 @@ class SharingEngine(
                                    else shouldPublishLocation(true, now, lastSent, publishEveryMs(isPrecise, visible, still))))
         if (next.live) {
             val m = LocationMessage(shown.lat, shown.lng, at, f.acc, f.speed, headingState.angle, next.battery?.toDouble(),
-                next.sharingSince, f.stoppedSince, transportState.mode, vs?.legacyPlace(), stay = vs?.current(), prev = vs?.prev)   // eredeti mérési idő: elavult mérést nem álcázunk frissnek
+                next.sharingSince, f.stoppedSince, mode(), vs?.legacyPlace(), stay = vs?.current(), prev = vs?.prev)   // eredeti mérési idő: elavult mérést nem álcázunk frissnek
             if (due) { lastSent = now; lastLive = m; powerStats.onSent(); pm.sendLocation(m, toAll = false) }
             else pm.remember(m)          // nem megy ki, de a csatlakozó néző azonnal ezt kapja (nem kell a következő mérésre várnia)
             if (next.pulledBy.isNotEmpty()) pullFreshAt = now

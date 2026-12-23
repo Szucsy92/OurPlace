@@ -5,7 +5,9 @@
 //
 // Részei:
 //   • TransportMode / TransportState
-//   • updateTransport
+//   • updateTransport – az automatikus felismerés egy lépése
+//   • stepTransport – ugyanez a kézi választással együtt (a kézi választás egy útra szól, nem ragad be)
+//   • receivedTransport – a társ módja a fogadónál (elavult vagy parkoló helyzetnél nem marad jármű)
 // ══════════════════════════════════════════════════════════════════════════════
 
 package hu.ourplace.app.domain
@@ -15,8 +17,8 @@ enum class TransportMode(val wire: String) {
     WALK("walk"), BIKE("bike"), CAR("car");
     companion object { fun fromWire(v: Any?): TransportMode? = values().firstOrNull { it.wire == v } }
 }
-/** A mód-felismerés állapota (jelenlegi, jelölt, mióta jelölt). */
-data class TransportState(val mode: TransportMode, val candidate: TransportMode?, val candidateAt: Long)
+/** A mód-felismerés állapota (jelenlegi, jelölt, mióta jelölt; [slowSince]: mióta nincs használható sebesség, 0 = van). */
+data class TransportState(val mode: TransportMode, val candidate: TransportMode?, val candidateAt: Long, val slowSince: Long = 0L)
 const val TRANSPORT_HOLD_MS = 7000L
 // Három osztály: GYALOG (séta és futás), KERÉKPÁR = köztes (bicikli, roller, e-roller, minden kerekes, erővel hajtott jármű), AUTÓ.
 // Átfedés: 8–15 km/h-n fut a futó, megy a roller és a lassú bicikli – itt a lépésjelzés dönt (lépésekkel futás, lépés nélkül kerekes jármű).
@@ -44,6 +46,12 @@ const val PARKED_AFTER_MS = 3 * 60_000L
 const val BIKE_PARKED_AFTER_MS = 90_000L
 /** Biciklis módban ennyi ideig tartó lassúság / sebességadat nélküliség (pl. bent a házban, ahol a pont nem „áll” stabilan) után gyalogos. */
 private const val BIKE_SLOW_EXIT_MS = 120_000L
+/** Autós módban ennyi ideig tartó folyamatos sebesség nélküliség után gyalogos (bent, ahol a pont ugrál, és sosem számít „állónak”). */
+private const val CAR_SLOW_EXIT_MS = 4 * 60_000L
+/** A kézi választás ennyi ideig akkor is marad, ha a mérés mást mond (pl. otthon beállítva, még az autóig sétálunk). */
+const val MANUAL_GRACE_MS = 3 * 60_000L
+/** Ennyi mérés nélküli idő után a korábbi jármű elavult: az út véget érhetett közben. */
+const val TRANSPORT_STALE_MS = 3 * 60_000L
 
 /**
  * speed: m/s. Becslés, nem járműazonosítás. `walking`: a lépésérzékelő szerint épp lépkedünk-e (null = nincs érzékelő).
@@ -51,18 +59,23 @@ private const val BIKE_SLOW_EXIT_MS = 120_000L
  * Az autós mód rövid megállás és lassú haladás után is megmarad (lámpa, dugó), de:
  *  • [PARKED_AFTER_MS] állás után gyalogosra vált (a jármű parkolt, a személy már a házban van – nincs sebesség, ami leváltaná);
  *  • biciklivel gyorsabban: [BIKE_PARKED_AFTER_MS] állás, [BIKE_SLOW_EXIT_MS] lassúság, vagy lépések után [WHEEL_EXIT_HOLD_MS];
- *  • lassan (< 8 km/h, vagy sebességadat nélkül) járva, lépésekkel [CAR_EXIT_HOLD_MS] után szintén gyalogos.
+ *  • lassan (< 8 km/h, vagy sebességadat nélkül) járva, lépésekkel [CAR_EXIT_HOLD_MS] után szintén gyalogos;
+ *  • lépések nélkül is, ha [CAR_SLOW_EXIT_MS] óta egyszer sem volt haladó sebessége.
  * Biciklire autóból soha nem vált.
  */
-fun updateTransport(previous: TransportState, speed: Double?, now: Long, manual: TransportMode? = null, walking: Boolean? = null, stillForMs: Long? = null): TransportState {
-    if (manual != null) return TransportState(manual, null, now)
+fun updateTransport(previous: TransportState, speed: Double?, now: Long, walking: Boolean? = null, stillForMs: Long? = null): TransportState {
     if (stillForMs != null && stillForMs >= PARKED_AFTER_MS && previous.mode != TransportMode.WALK) return TransportState(TransportMode.WALK, null, now)
     val car = previous.mode == TransportMode.CAR
     val bike = previous.mode == TransportMode.BIKE
     if (bike && stillForMs != null && stillForMs >= BIKE_PARKED_AFTER_MS) return TransportState(TransportMode.WALK, null, now)
     if (speed == null || !speed.isFinite() || speed < 0.8) {
         // Járműből kiszállva, bent járkálva nincs használható sebesség: a tartós lépésjelzés önmagában is elég
-        if (car && walking == true) return advance(previous, TransportMode.WALK, now, CAR_EXIT_HOLD_MS)
+        if (car) {
+            val slow = if (previous.slowSince == 0L) now else previous.slowSince
+            if (now - slow >= CAR_SLOW_EXIT_MS) return TransportState(TransportMode.WALK, null, now)
+            if (walking == true) return advance(previous.copy(slowSince = slow), TransportMode.WALK, now, CAR_EXIT_HOLD_MS)
+            return previous.copy(candidate = null, candidateAt = now, slowSince = slow)
+        }
         if (bike) return advance(previous, TransportMode.WALK, now, if (walking == true) WHEEL_EXIT_HOLD_MS else BIKE_SLOW_EXIT_MS)
         return previous.copy(candidate = null, candidateAt = now)
     }
@@ -85,7 +98,7 @@ fun updateTransport(previous: TransportState, speed: Double?, now: Long, manual:
         previous.mode == TransportMode.BIKE -> WHEEL_EXIT_HOLD_MS   // kerekesből gyalogosra lassabban: a rázkódó jármű alkalmi hamis lépései ne váltsanak
         else -> TRANSPORT_HOLD_MS
     }
-    return advance(previous, target, now, hold)
+    return advance(previous.copy(slowSince = 0L), target, now, hold)
 }
 
 /** Váltás a célmódra, ha a jelölt elég ideig tart. */
@@ -93,4 +106,37 @@ private fun advance(previous: TransportState, target: TransportMode, now: Long, 
     if (target == previous.mode) return previous.copy(candidate = null, candidateAt = now)
     if (target != previous.candidate) return previous.copy(candidate = target, candidateAt = now)
     return if (now - previous.candidateAt >= hold) TransportState(target, null, now) else previous
+}
+
+// ───────── Kézi választás ─────────
+/**
+ * A felismerés egy lépése a kézi választással ([manual], [manualAt]: mikor választottuk) együtt; visszaadja az új automatikus
+ * állapotot és a még érvényes kézi választást. A kézi választás egy útra szól, magától feloldódik:
+ *  • [PARKED_AFTER_MS] állás után (a választástól számítva);
+ *  • ha a mérés tartósan ellentmond neki (járműnél kiszállás / más jármű, gyalogosnál autós tempó), de az első [MANUAL_GRACE_MS] alatt még nem.
+ */
+fun stepTransport(auto: TransportState, manual: TransportMode?, manualAt: Long, speed: Double?, now: Long, walking: Boolean?, stillForMs: Long?): Pair<TransportState, TransportMode?> {
+    if (manual == null) return updateTransport(auto, speed, now, walking, stillForMs) to null
+    val held = now - manualAt
+    val still = stillForMs?.coerceAtMost(held)
+    val next = updateTransport(auto, speed, now, walking, still)
+    if (still != null && still >= PARKED_AFTER_MS) return next to null
+    val contradicted = if (manual == TransportMode.WALK) next.mode == TransportMode.CAR else next.mode != manual
+    return when {
+        !contradicted -> next to manual
+        held < MANUAL_GRACE_MS -> TransportState(manual, null, now) to manual
+        else -> next to null
+    }
+}
+
+// ───────── A társ módja ─────────
+/**
+ * A társ módja a fogadónál. [sent]: a mostani üzenetben jött mód (null: nem tudja), [known]: amit eddig tudtunk róla, [knownAgeMs]: annak
+ * a kora, [stoppedForMs]: mióta áll (null = halad / nem ismert). Parkoló társnál nincs jármű, az elavult módot pedig nem visszük tovább.
+ */
+fun receivedTransport(sent: TransportMode?, known: TransportMode?, knownAgeMs: Long?, stoppedForMs: Long?): TransportMode? = when {
+    stoppedForMs != null && stoppedForMs >= PARKED_AFTER_MS -> TransportMode.WALK
+    sent != null -> sent
+    knownAgeMs != null && knownAgeMs < TRANSPORT_STALE_MS -> known
+    else -> null
 }

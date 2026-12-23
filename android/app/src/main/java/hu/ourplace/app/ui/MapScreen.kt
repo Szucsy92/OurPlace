@@ -532,7 +532,7 @@ fun MapScreen(actions: PermissionActions, invite: Invitation?, onInviteDone: () 
                 // Közlekedés
                 key(follow?.id ?: SELF) {
                     val own = follow == null || follow?.id == SELF
-                    TransportControl(if (!own) net.people[follow!!.id]?.transport?.wire?.let { TransportMode.fromWire(it) } else self.transport, own, self.manualTransport != null, transportDemo,
+                    TransportControl(if (!own) net.people[follow!!.id]?.takeIf { it.online && (it.at ?: 0L) > clock - TRANSPORT_STALE_MS }?.transport else self.transport, own, self.manualTransport != null, transportDemo,
                         Modifier.align(Alignment.BottomStart).padding(bottom = 16.dp + mapInBottom, start = 12.dp)) { mode -> g.engine.setManualTransport(mode) }
                 }
                 // Sebességhatár: balra lent, a járműválasztó buborék fölött

@@ -448,7 +448,7 @@ class PeerManager(
     private fun applyLocation(dev: String, m: LocationMessage?) {
         _state.update { s ->
             val p = s.people[dev] ?: RemotePerson(dev)
-            val next: RemotePerson = if (m == null) p.copy(sharing = false, online = true, points = emptyList(), at = null, heading = null, since = null, measurementAt = null, meeting = false, nav = null, place = null, stay = null, prevStay = null)
+            val next: RemotePerson = if (m == null) p.copy(sharing = false, online = true, points = emptyList(), at = null, heading = null, since = null, measurementAt = null, transport = null, meeting = false, nav = null, place = null, stay = null, prevStay = null)
             else {
                 val now = System.currentTimeMillis()
                 if (p.measurementAt != null && m.t < p.measurementAt) return@update s
@@ -457,13 +457,16 @@ class PeerManager(
                 /** A küldő órájáról a sajátunkra. */
                 fun local(v: hu.ourplace.app.domain.StayInfo?) = v?.copy(since = now - (m.t - v.since), left = v.left?.let { now - (m.t - it) })
                 val stay = local(m.stay); val prevStay = local(m.prev)
-                if (!acceptMeasurement(p.measurementAt, m)) p.copy(online = true, heading = m.heading ?: p.heading, battery = m.battery ?: p.battery, transport = m.transport ?: p.transport, stoppedSince = m.stoppedSince ?: p.stoppedSince, place = visit ?: p.place,
+                // Közlekedés: parkoló társnál nincs jármű, és a régen ismert mód sem ragad be (a régebbi appverziók ellen is véd)
+                val stopped = m.stoppedSince ?: m.stay?.since?.takeIf { m.speed == 0.0 }
+                val mode = hu.ourplace.app.domain.receivedTransport(m.transport, p.transport, p.at?.let { now - it }, stopped?.let { m.t - it })
+                if (!acceptMeasurement(p.measurementAt, m)) p.copy(online = true, heading = m.heading ?: p.heading, battery = m.battery ?: p.battery, transport = mode, stoppedSince = m.stoppedSince ?: p.stoppedSince, place = visit ?: p.place,
                     stay = stay ?: p.stay, prevStay = prevStay ?: p.prevStay)
                 else {
                     val age = maxOf(0L, now - m.t)
                     p.copy(sharing = true, online = true, points = appendTrackPoint(p.points, TrackPoint(m.lat, m.lng, now - age), now),
                         speed = m.speed, acc = m.acc, at = now - age, measurementAt = m.t, heading = m.heading, battery = m.battery ?: p.battery,
-                        since = if (m.since != null) now - (m.t - m.since) else p.since ?: now, transport = m.transport ?: p.transport, stoppedSince = m.stoppedSince, place = visit,
+                        since = if (m.since != null) now - (m.t - m.since) else p.since ?: now, transport = mode, stoppedSince = m.stoppedSince, place = visit,
                         stay = stay, prevStay = prevStay)
                 }
             }
