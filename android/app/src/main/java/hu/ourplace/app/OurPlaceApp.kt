@@ -199,11 +199,13 @@ class AppGraph(val app: Application) {
 
     // ───────── P2P, helyzetmotor, útvonal-rögzítés ─────────
     private val turn = BuildConfig.TURN_URLS.takeIf { it.isNotBlank() }?.let { TurnConfig(it.split(","), BuildConfig.TURN_USERNAME.ifBlank { null }, BuildConfig.TURN_CREDENTIAL.ifBlank { null }) }
-    private val transport by lazy { WebRtcTransport(app, BuildConfig.NOSTR_RELAYS.split(","), turn) }
+    /** A rövid háttér-ébrenlétek közös zára és mérése. */
+    val awake = hu.ourplace.app.location.BriefWake(app).ledger
+    private val transport by lazy { WebRtcTransport(app, BuildConfig.NOSTR_RELAYS.split(","), turn, awake) }
     val peers: PeerManager = PeerManager(store, transport, { t, r -> onRoomGone(t, r) }, { dev -> onAsk(dev) })
     /** A saját napló (hol, mennyi ideig, mennyit utaztál): a telefonon marad; utcanév csak engedélyezett címeknél. */
     val journal = hu.ourplace.app.data.JournalRecorder(app) { prefs.value.addressConsent == "yes" }
-    val engine = SharingEngine(app, store, LocationSource(app), { peers }, hu.ourplace.app.data.MeasureRecorder(app), journal)
+    val engine = SharingEngine(app, store, LocationSource(app), { peers }, hu.ourplace.app.data.MeasureRecorder(app), journal, awake)
     /** Útvonal-rögzítés (saját és mások); a „self” kulcs a saját személy azonosítója a térképen. */
     val recorder = TrackRecorder(store, scope, engine.track, peers.state, hu.ourplace.app.ui.SELF)
     /** Útvonaltervező és navigáció (a társak a megosztáson át látják az úticélt és az érkezést). */

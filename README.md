@@ -266,7 +266,7 @@ Mélyalvásban a telefon 2 percenként (ha az elmúlt fél órában néztek, per
 
 ## Energia-napló és forgatókönyv-tesztek
 
-Fejlesztői beállítások → **Energia-napló másolása**: naponta (7 napig) összegzi, mennyi időt töltött az app élő / takarékos / GPS-szünet / mélyalvás módban, mennyi volt a GPS és a (becsült) wake lock ideje, a navigáció, a küldött helyüzenetek száma és az akku változása (`PowerStats.kt`, 3 mp-es mintavétel; a „nem mért” idő az, amikor a folyamat nem futott). A CI az `android/app/src/test/.../PowerScenarioTest.kt` forgatókönyveit is lefuttatja (ki néz, mozgunk-e, képernyő, mélyalvás-szabályok); a teszt hibája nem állítja meg az APK-építést.
+Fejlesztői beállítások → **Energia-napló másolása**: naponta (7 napig) összegzi, mennyi időt töltött az app élő / takarékos / GPS-szünet / mélyalvás módban, mennyi volt a GPS és a (becsült) wake lock ideje, a navigáció, a küldött helyüzenetek száma, a rövid háttér-ébrenlétek okonként, a relé-megszakadások száma (`AwakeLedger.kt`) és az akku változása (`PowerStats.kt`, 3 mp-es mintavétel; a „nem mért” idő az, amikor a folyamat nem futott). A CI az `android/app/src/test/.../PowerScenarioTest.kt` forgatókönyveit is lefuttatja (ki néz, mozgunk-e, képernyő, mélyalvás-szabályok); a teszt hibája nem állítja meg az APK-építést.
 
 ## Mérés (a helymeghatározás hangolásához)
 

@@ -25,6 +25,7 @@ import android.os.SystemClock
 import hu.ourplace.app.domain.DEEP_SLEEP_PULSE_AWAKE_MS
 import hu.ourplace.app.domain.DEEP_SLEEP_CHECK_MS
 import hu.ourplace.app.domain.deepSleepPulseMs
+import hu.ourplace.app.domain.AwakeWhy
 import hu.ourplace.app.domain.KEEPALIVE_MS
 import kotlinx.coroutines.*
 import androidx.core.app.NotificationCompat
@@ -125,7 +126,7 @@ class SharingService : Service() {
         }
         if (intent?.action == ACTION_KEEPALIVE) {
             if (!graph.engine.deepSleep.value && !graph.engine.awake.value) {
-                pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "OurPlace:keepalive").apply { setReferenceCounted(false) }.acquire(8_000)
+                graph.awake.hold(AwakeWhy.KEEPALIVE, 8_000)      // felső határ: amint a relék válaszoltak, elengedi (WebRtcTransport.keepAlive)
                 graph.peers.keepAlive()
                 graph.engine.placeTick()          // kikapcsolt megosztásnál: ritka saját hely-ellenőrzés (otthonról elment-e)
                 scheduleKeepAlive()

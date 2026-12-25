@@ -2,7 +2,7 @@
 // PowerStats.kt — Energia-napló
 //
 // Naponta összegzi, mennyi időt töltött az app az egyes energia-módokban, mennyi ideig ment a GPS, tartotta ébren a CPU-t
-// (becsült wake lock), navigált, hány helyüzenetet küldött, mekkora volt a hálózati forgalma, és mennyit esett az akku. A mérés
+// (becsült wake lock), navigált, hány helyüzenetet küldött, mekkora volt a hálózati forgalma, mire ment el a rövid háttér-ébrenlét, és mennyit esett az akku. A mérés
 // 3 mp-es mintavételű és becslés; készenlétben (kikapcsolt megosztás, háttér) csak a ritka ébresztésekkor jön minta, a köztes idő
 // készenlétnek számít. A „nem mért” idő az, amikor a folyamat nem futott (vagy a minták kimaradtak). Tiszta Kotlin, egységtesztelhető.
 //
@@ -57,6 +57,11 @@ class PowerStats {
         netPackets = totalPackets; netBytes = totalBytes
     }
 
+    /** Rövid háttér-ébrenlétek ma: összesen, okonként (AwakeWhy), végül a relé-megszakadások száma. */
+    private val awake = LongArray(AwakeWhy.values().size + 2); private val awakeBase = LongArray(awake.size)
+    /** Az ébrenlét-számlálók mostani állása (a folyamat indulása óta): a különbség adódik a mai naphoz. */
+    fun onAwake(totals: LongArray) { for (i in awake.indices) { awake[i] += totals[i] - awakeBase[i]; awakeBase[i] = totals[i] } }
+
     /** Egy mintavétel. Egy minta legfeljebb MAX_TICK_MS-ot számít, a fölötte lévő rész a „nem mért” idő; két készenléti minta közti idő mind készenlét. */
     fun tick(now: Long, state: PowerState, gpsOn: Boolean, wake: Boolean, nav: Boolean, battery: Int?) {
         val raw = if (lastTick == 0L) 0L else (now - lastTick).coerceAtLeast(0L)
@@ -81,6 +86,7 @@ class PowerStats {
         PowerState.values().forEach { put("s${it.ordinal}", stateMs[it.ordinal]) }
         put("gps", gpsMs); put("wake", wakeMs); put("nav", navMs); put("gap", gapMs); put("sent", sent.toLong()); put("chk", checks.toLong()); put("hit", hits.toLong())
         put("pkt", packets); put("byt", bytes)
+        awake.forEachIndexed { i, v -> put("w$i", v) }
         put("b0", (batteryFrom ?: -1).toLong()); put("b1", (batteryTo ?: -1).toLong())
     }
 
@@ -91,6 +97,7 @@ class PowerStats {
         sent = (m["sent"] ?: 0L).toInt(); checks = (m["chk"] ?: 0L).toInt(); hits = (m["hit"] ?: 0L).toInt()
         batteryFrom = m["b0"]?.toInt()?.takeIf { it >= 0 }; batteryTo = m["b1"]?.toInt()?.takeIf { it >= 0 }
         packets = m["pkt"] ?: 0L; bytes = m["byt"] ?: 0L
+        for (i in awake.indices) awake[i] = m["w$i"] ?: 0L
         lastTick = 0L; lastState = null
     }
 
@@ -101,6 +108,9 @@ class PowerStats {
 private fun fmtDur(ms: Long): String {
     val m = ms / 60_000; return if (m >= 60) "${m / 60} ó ${m % 60} p" else "$m p"
 }
+
+/** Rövid időtartam szövegesen (egy perc alatt mp-ben). */
+private fun fmtShort(ms: Long) = if (ms < 60_000) "${ms / 1000} mp" else fmtDur(ms)
 
 /** Napi jelentés a másoláshoz: napok (legfrissebb elöl), napi összegzés és a módok megoszlása. */
 fun powerReportText(days: Map<String, Map<String, Long>>): String {
@@ -120,6 +130,9 @@ fun powerReportText(days: Map<String, Map<String, Long>>): String {
             append("\n  Küldött helyüzenet: ${m["sent"] ?: 0L}")
             val pkt = m["pkt"] ?: 0L
             if (pkt > 0) append("\n  Hálózat: $pkt csomag · ${"%.1f".format((m["byt"] ?: 0L) / 1_048_576.0)} MB" + if (total > 60_000) " (${"%.1f".format(pkt * 60_000.0 / total)} csomag/perc)" else "")
+            val aw = m["w0"] ?: 0L
+            if (aw > 0) append("\n  Rövid ébrenlét a háttérben: ${fmtShort(aw)} (" + AwakeWhy.values().joinToString(" · ") { "${it.label} ${fmtShort(m["w${it.ordinal + 1}"] ?: 0L)}" } +
+                ") · relé-megszakadás: ${m["w${AwakeWhy.values().size + 1}"] ?: 0L}")
             val chk = m["chk"] ?: 0L; val hit = m["hit"] ?: 0L
             if (chk > 0) append("\n  Mélyalvás-ellenőrzés: $chk (találat: $hit) · becsült ébrenlét: ${fmtDur(chk * DEEP_SLEEP_CHECK_MS + hit * DEEP_SLEEP_PULSE_AWAKE_MS)}")
             if (b0 != null && b1 != null) append("\n  Akku: $b0% → $b1%")

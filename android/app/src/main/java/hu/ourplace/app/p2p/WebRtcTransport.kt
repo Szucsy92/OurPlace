@@ -8,20 +8,21 @@
 // Részei:
 //   • ICE-szerverek (STUN, opcionális TURN)
 //   • Link – egy társ kapcsolata
-//   • Takarékos jelentkezés (háttérben ritkuló „hi”), rövid ébrenlét bejövő jelzésre (10 mp csak teendőnél, különben 1,5 mp)
+//   • Takarékos jelentkezés (háttérben ritkuló „hi”), rövid ébrenlét (AwakeLedger): csak addig, amíg a dolog tart
 //   • A „hi” tartalma: néz-e (w), kiket (f), kitől kér helyzetet (a) – gyors ébredés csak megosztó telefonnál
 //   • Room: bejelentkezés, takarítás, tartalék út a reléken (ritkítva), szóró esemény (pl. „elindult”)
 //   • Csendes mód: ha mi nem nézünk senkit és minket sem néznek, a közvetlen kapcsolat nyitva marad, de ritkábban jelez
-//   • Kapcsolatépítés (ajánlat, válasz, adatcsatorna)
+//   • Kapcsolatépítés (ajánlat, válasz, adatcsatorna), csendben elhalt kapcsolat felismerése relén jelzett kérésnél
 //   • send / disconnect / leave
 // ══════════════════════════════════════════════════════════════════════════════
 
 package hu.ourplace.app.p2p
 
 import android.content.Context
-import android.os.PowerManager
 import android.os.Handler
 import android.os.Looper
+import hu.ourplace.app.domain.AwakeLedger
+import hu.ourplace.app.domain.AwakeWhy
 import org.json.JSONArray
 import org.json.JSONObject
 import org.webrtc.*
@@ -37,13 +38,16 @@ data class TurnConfig(val urls: List<String>, val username: String?, val credent
  */
 class WebRtcTransport(
     context: Context, private val relays: List<String>, private val turn: TurnConfig? = null,
+    /** A rövid háttér-ébrenlétek közös nyilvántartása (null: nem tart ébren). */
+    private val awake: AwakeLedger? = null,
 ) : PeerTransport {
     private val main = Handler(Looper.getMainLooper())
     private val http = defaultHttp()
     /** Relénként egy közös kapcsolat minden szobára és az ellenőrzésekre. */
-    private val pool = RelayPool(relays, http) { brief(RELAY_LOST_AWAKE_MS) }
+    private val pool = RelayPool(relays, http,
+        onLost = { wait -> awake?.relayLost(); if (wait) brief(AwakeWhy.RELAY, RELAY_LOST_AWAKE_MS) },
+        onHealthy = { awake?.done(AwakeWhy.RELAY, RELAY_BACK_TAIL_MS) })
     private val factory: PeerConnectionFactory
-    private val pm = context.applicationContext.getSystemService(Context.POWER_SERVICE) as PowerManager
     private val rooms = ConcurrentHashMap.newKeySet<Room>()
 
     // ───────── Takarékos jelentkezés és rövid ébrenlét ─────────
@@ -65,13 +69,19 @@ class WebRtcTransport(
         asks = devices
         if (fresh.isNotEmpty()) main.post { rooms.forEach { it.announceNow(false) } }    // a kérés azonnal kimegy
     }
+    /** A „hi” megadott listájában (kiket néz: f, kitől kér: a) szerepel-e ez a telefon. */
+    private fun lists(s: JSONObject, key: String): Boolean {
+        val me = selfDevice ?: return false
+        return s.optJSONArray(key)?.let { a -> (0 until a.length()).any { a.optString(it) == me } } == true
+    }
+    /** A „hi” küldője épp tőlem kér helyzetet. */
+    private fun asksMe(s: JSONObject) = lists(s, "a")
     /** A „hi” engem néz (vagy mindenkit) / tőlem kér helyzetet: azonnal válaszolni kell, nem várva a közvetlen kapcsolatra. */
     private fun wantsMe(s: JSONObject): Boolean {
-        val me = selfDevice ?: return false
-        fun has(key: String) = s.optJSONArray(key)?.let { a -> (0 until a.length()).any { a.optString(it) == me } } == true
-        if (has("a")) return true
+        if (selfDevice == null) return false
+        if (asksMe(s)) return true
         if (!live || !s.optBoolean("w", false)) return false        // nem megosztó telefont a nézés nem ébreszt (nincs mit küldeni)
-        return !s.has("f") || has("f")
+        return !s.has("f") || lists(s, "f")
     }
     /** Jelentkezés: néz-e most (w), és ha nem mindenkit, kiket (f) – a mélyalvó társ ebből dönti el, felébredjen-e. */
     private fun hi(selfId: String): JSONObject = JSONObject().put("t", "hi").put("from", selfId).put("w", looking)
@@ -84,19 +94,26 @@ class WebRtcTransport(
     }
     /**
      * Ébresztés után (ébresztő / alvás vége): a megszakadt relékapcsolatok újraépülnek, és minden szoba jelentkezik. A jelentkezést
-     * a relé visszaigazolja: amelyiktől 4 mp alatt semmi sem jön, az alvás közben elhalt, és újracsatlakozik.
+     * a relé visszaigazolja: amelyiktől 4 mp alatt semmi sem jön, az alvás közben elhalt, és újracsatlakozik. Amint minden relé
+     * válaszolt (rendszerint fél másodperc), a telefon visszaalhat – nem várja ki a teljes időkorlátot.
      */
     override fun keepAlive() {
         pool.refreshStale(KEEPALIVE_STALE_MS)
         val at = System.currentTimeMillis()
         main.post { rooms.forEach { it.announceNow(false) } }
-        if (rooms.isNotEmpty()) main.postDelayed({ pool.reconnectSilent(at) }, 4_000)
+        if (rooms.isEmpty()) awake?.done(AwakeWhy.KEEPALIVE, KEEPALIVE_TAIL_MS) else main.postDelayed({ checkAnswers(at) }, ANSWER_POLL_MS)
+    }
+    /** A jelentkezés visszaigazolásának figyelése: ha minden relé válaszolt, vége az ébrenlétnek; 4 mp után a némák újracsatlakoznak. */
+    private fun checkAnswers(at: Long) {
+        val (ok, open) = pool.answered(at)
+        if (ok == relays.size) { awake?.done(AwakeWhy.KEEPALIVE, KEEPALIVE_TAIL_MS); return }
+        if (System.currentTimeMillis() - at < ANSWER_WAIT_MS) { main.postDelayed({ checkAnswers(at) }, ANSWER_POLL_MS); return }
+        val again = ok < open && pool.reconnectSilent(at)
+        // Két élő relével elérhetők vagyunk: csak az esetleges újracsatlakozást várjuk ki; különben a teljes időkorlátig próbáljuk
+        if (ok >= ENOUGH_RELAYS) awake?.done(AwakeWhy.KEEPALIVE, if (again) 2_000L else KEEPALIVE_TAIL_MS)
     }
     /** Bejövő jelzés alvó CPU mellett: a hálózati csomag felébreszti, de a feldolgozáshoz (kapcsolatépítés) ébren kell maradni. */
-    private fun brief(ms: Long) {
-        if (!relaxed) return
-        runCatching { pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "OurPlace:signal").apply { setReferenceCounted(false) }.acquire(ms) }
-    }
+    private fun brief(why: AwakeWhy, ms: Long) { if (relaxed) awake?.hold(why, ms) }
 
     init {
         PeerConnectionFactory.initialize(PeerConnectionFactory.InitializationOptions.builder(context.applicationContext).createInitializationOptions())
@@ -155,18 +172,23 @@ class WebRtcTransport(
         private val selfId = java.util.UUID.randomUUID().toString().replace("-", "").take(24)
         private val crypto = RoomCrypto(token)
         private val links = ConcurrentHashMap<String, Link>()
-        private val signaling = NostrSignaling(pool, crypto) { s -> brief(if (needsWork(s)) SIGNAL_AWAKE_MS else SIGNAL_QUICK_MS); main.post { onSignal(s) } }
+        private val signaling = NostrSignaling(pool, crypto) { s ->
+            brief(AwakeWhy.SIGNAL, SIGNAL_QUICK_MS)
+            main.post { if (needsWork(s)) brief(AwakeWhy.WORK, SIGNAL_AWAKE_MS); onSignal(s); awake?.done(AwakeWhy.SIGNAL, SIGNAL_TAIL_MS) }
+        }
         /**
          * Kell-e hosszabban (10 mp) ébren maradni a jelzés miatt: kapcsolatépítés (nekünk szóló ajánlat / válasz), üzenet (pl. kérés,
          * „elindult”), vagy olyan „hi”, amely miatt kapcsolódni / válaszolni kell (még nem kapcsolódó társ, vagy minket néz / tőlünk
-         * kér). Egy már kapcsolódó társ rendszeres (pihenő telefonnál percenkénti) „hi”-jához egy pillanat elég – különben a két
-         * pihenő telefon percenként 10 mp-re ébren tartaná egymás processzorát.
+         * kér). Akivel a tartalék úton (relén) vagyunk, annak a „hi”-ja csak akkor munka, ha épp esedékes a közvetlen kapcsolat újrapróbálása.
+         * Egy már kapcsolódó társ rendszeres (pihenő telefonnál percenkénti) „hi”-jához a feldolgozás ideje elég – különben a
+         * két pihenő telefon percenként ébren tartaná egymás processzorát.
          */
         private fun needsWork(s: JSONObject): Boolean {
             val from = s.optString("from"); if (from.isEmpty() || from == selfId) return false
             return when (s.optString("t")) {
-                "hi" -> s.optString("to", "").let { it.isEmpty() || it == selfId } && (!linked(from) || wantsMe(s))
+                "hi" -> s.optString("to", "").let { it.isEmpty() || it == selfId } && (wantsMe(s) || !linked(from) && (from !in relayPeers || offerDue(from)))
                 "offer", "answer" -> s.optString("to", "") == selfId
+                "msg" -> s.optJSONArray("to")?.let { to -> (0 until to.length()).any { to.optString(it) == selfId } } ?: true
                 else -> true
             }
         }
@@ -349,16 +371,14 @@ class WebRtcTransport(
             val to = s.optString("to", "")
             if (to.isNotEmpty() && to != selfId) return
             when (s.optString("t")) {
-                "hi" -> { if (!linked(from)) {
+                "hi" -> { if (linked(from)) { if (asksMe(s)) verifyLink(from, now) } else {
                     // Gyors ébredés: aki minket néz vagy tőlünk kér, azonnal a reléken kap választ (bemutatkozás + utolsó helyzet),
                     // a közvetlen kapcsolat közben épül; ha az kész, észrevétlenül átvált rá
                     if (wantsMe(s) && relayPeers.add(from)) { unlinkedSince[from] = now - RELAY_AFTER_MS; listener.onPeerJoin(from) }
                 }
                 if (!links.containsKey(from)) {
                     if (selfId < from) {
-                        // Ha a közvetlen kapcsolat már nem sikerült, ritkábban próbáljuk újra (a tartalék út közben megy)
-                        val wait = if (from in relayPeers) RELAY_RETRY_P2P_MS else 0L
-                        if (now - (lastOffer[from] ?: 0L) >= wait) { lastOffer[from] = now; startOffer(from) }
+                        if (offerDue(from)) { lastOffer[from] = now; startOffer(from) }
                     } else if (from !in relayPeers && now - lastHiReply > 3000) {
                         // Mi várjuk az ajánlatot: azonnal jelentkezünk, hogy a másik fél ne a mi (háttérben ritka) „hi”-nkre várjon
                         lastHiReply = now; signaling.publish(hi(selfId))
@@ -368,6 +388,24 @@ class WebRtcTransport(
                 "answer" -> if (to == selfId) links[from]?.pc?.setRemoteDescription(NoopSdp(), SessionDescription(SessionDescription.Type.ANSWER, s.optString("sdp")))
             }
             updateRelay()
+        }
+
+        /** Mi kezdeményezünk-e, és itt az ideje-e: ha a közvetlen kapcsolat már nem sikerült, ritkábban próbáljuk (a tartalék út közben megy). */
+        private fun offerDue(peerId: String) = selfId < peerId &&
+            System.currentTimeMillis() - (lastOffer[peerId] ?: 0L) >= (if (peerId in relayPeers) RELAY_RETRY_P2P_MS else 0L)
+
+        /**
+         * A társ a relén jelzi, hogy épp tőlünk kér; a kérés a közvetlen kapcsolaton is úton van. Ha ott [LINK_PROBE_MS] alatt semmi sem jön
+         * (és eddig is néma volt), a kapcsolat csendben elhalt, amit az alvó telefon magától sokára venne észre: a reléken válaszolunk.
+         */
+        private fun verifyLink(peerId: String, at: Long) {
+            val l = links[peerId] ?: return
+            if (at - l.openedAt <= SILENT_LINK_MS || at - l.rxAt <= SILENT_LINK_MS) return
+            main.postDelayed({
+                if (left || links[peerId] !== l || !l.open || l.rxAt >= at) return@postDelayed
+                drop(peerId, false)
+                if (relayPeers.add(peerId)) { unlinkedSince[peerId] = System.currentTimeMillis() - RELAY_AFTER_MS; listener.onPeerJoin(peerId) }
+            }, LINK_PROBE_MS)
         }
 
         private fun startOffer(peerId: String) {
@@ -445,6 +483,8 @@ open class NoopSdp : SdpObserver {
 }
 
 // ───────── Időzítések ─────────
+/** Relén jelzett kérésnél ennyit várunk a közvetlen úton érkező kérésre, mielőtt a kapcsolatot elhaltnak vesszük. */
+const val LINK_PROBE_MS = 1_500L
 /** Csendes módban ilyen időközönként megy életjel a közvetlen kapcsolaton (gyári: 2,5 mp; 30 mp csend után szakadna meg). */
 const val QUIET_PING_MS = 15_000
 /** Csendes módban a STUN-szerverek felé menő életjelek időköze (gyári: 10 mp). */
@@ -453,9 +493,18 @@ const val QUIET_STUN_MS = 50_000
 const val LINK_RECEIVING_MS = 40_000
 /** Ennyi ideig marad ébren a CPU egy bejövő jelzés feldolgozására (háttérben). */
 const val SIGNAL_AWAKE_MS = 10_000L
-/** Teendő nélküli jelzés (kapcsolódó társ rendszeres „hi”-ja): csak a feldolgozásig maradunk ébren. */
+/** Teendő nélküli jelzés (kapcsolódó társ rendszeres „hi”-ja): legfeljebb ennyi, de a feldolgozás után [SIGNAL_TAIL_MS] múlva vége. */
 const val SIGNAL_QUICK_MS = 1_500L
-/** Alvás közben megszakadt relékapcsolat: ennyi ideig marad ébren a CPU, hogy újracsatlakozzon (különben az időzítője is aludna). */
+/** A feldolgozott jelzés utáni ráhagyás (az esetleges válasz kimenjen). */
+const val SIGNAL_TAIL_MS = 200L
+/** Az életben tartás után, ha minden relé válaszolt: ráhagyás. */
+const val KEEPALIVE_TAIL_MS = 300L
+/** A visszaigazolások figyelésének sűrűsége és határideje életben tartáskor. */
+const val ANSWER_POLL_MS = 250L
+const val ANSWER_WAIT_MS = 4_000L
+/** Az újracsatlakozott relé utáni ráhagyás (a feliratkozás kimenjen, és a közben érkezett jelzés megjöjjön). */
+const val RELAY_BACK_TAIL_MS = 1_000L
+/** Alvás közben megszakadt relékapcsolat, legfeljebb ennyi ideig marad ébren a CPU, hogy újracsatlakozzon (különben az időzítője is aludna); amint sikerült, vége. */
 const val RELAY_LOST_AWAKE_MS = 8_000L
 /** Ennyi ideje csendes relékapcsolatot tekintünk megszakadtnak ébredéskor. */
 const val KEEPALIVE_STALE_MS = 5 * 60_000L

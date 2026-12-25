@@ -607,10 +607,12 @@ class PeerManager(
             if (targets.isEmpty()) continue
             j.room.send("ask", true, targets); sent = true
         }
-        if (!sent) { pendingAsks[dev] = System.currentTimeMillis(); transport.setAsks(pendingAsks.keys.toSet()) }
+        if (!sent) pendingAsks[dev] = System.currentTimeMillis()
+        transport.setAsks(pendingAsks.keys + dev)        // a relén is jelezzük: ha a közvetlen kapcsolat csendben elhalt, a társ ott válaszol
         // Ha 4 mp alatt semmi sem jön tőle, a közvetlen kapcsolat valószínűleg csendben megszakadt (alvás, hálózatváltás után
         // „nyitottnak” látszik, de elnyeli az üzeneteket): bontjuk, és a kérést a reléken át újra küldjük
         if (sent) main.postDelayed({
+            transport.setAsks(pendingAsks.keys.toSet())
             if ((heardAt[dev] ?: 0L) >= at || askedAt[dev] != at) return@postDelayed
             for ((token, j) in joined) {
                 val targets = j.peers.filter { peerDevice[it] == dev && !isKicked(token, dev) }

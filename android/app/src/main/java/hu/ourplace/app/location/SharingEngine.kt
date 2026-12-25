@@ -70,6 +70,8 @@ class SharingEngine(
     val measure: MeasureRecorder,
     /** A saját napló (JournalRecorder.kt): minden helymérés ide is kerül (tartózkodások, utak). */
     val journal: hu.ourplace.app.data.JournalRecorder,
+    /** A rövid háttér-ébrenlétek mérése (az energia-naplóhoz). */
+    private val briefWake: hu.ourplace.app.domain.AwakeLedger,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val _state = MutableStateFlow(SelfState())
@@ -319,6 +321,7 @@ class SharingEngine(
         val uid = android.os.Process.myUid()
         powerStats.onNet(android.net.TrafficStats.getUidRxPackets(uid) + android.net.TrafficStats.getUidTxPackets(uid),
             android.net.TrafficStats.getUidRxBytes(uid) + android.net.TrafficStats.getUidTxBytes(uid))
+        powerStats.onAwake(briefWake.totals())
         if (now - powerSavedAt > 60_000) { powerSavedAt = now; store.savePowerDay(powerDay, powerStats.toMap()) }
     }
     /** Egy sor a (másolható) napló végére: pl. a traffipax-jelzések időpontjai. */

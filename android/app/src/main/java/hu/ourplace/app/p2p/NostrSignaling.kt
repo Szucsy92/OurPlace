@@ -28,8 +28,10 @@ import java.util.concurrent.TimeUnit
  * fél perccel zárul (a szoba gyors ki-be lépése nem bontja a kapcsolatot).
  */
 class RelayPool(private val relays: List<String>, private val http: OkHttpClient,
-                /** Megszakadt egy kapcsolat, és hamarosan újrapróbáljuk (alvó CPU mellett ehhez ébren kell maradni). */
-                private val onLost: () -> Unit = {}) {
+                /** Megszakadt egy kapcsolat; igaz: az újracsatlakozásig alvó CPU mellett is ébren kell maradni. */
+                private val onLost: (Boolean) -> Unit = {},
+                /** Az elvesztett relék rendeződtek (visszacsatlakoztak, vagy nélkülük is elég van): az ébrenlét véget érhet. */
+                private val onHealthy: () -> Unit = {}) {
     /** Egy feliratkozás: téma és kezelő. */
     private class Sub(val topic: String, val handler: (JSONObject) -> Unit)
     private val subs = ConcurrentHashMap<String, Sub>()
@@ -77,15 +79,39 @@ class RelayPool(private val relays: List<String>, private val http: OkHttpClient
         for (u in relays) if (u !in open || now - (lastRx[u] ?: 0L) > maxIdleMs) { attempts[u] = 0; connect(u) }
     }
 
+    /** Élő relék: nyitott, és az utóbbi [KEEPALIVE_STALE_MS] alatt biztosan válaszolt (nem csak nyitottnak látszik). */
+    private fun healthy(): Int { val now = System.currentTimeMillis(); return open.count { now - (lastRx[it] ?: 0L) <= KEEPALIVE_STALE_MS } }
+    /** Elég élő relé van-e: egynek a kiesése nem tesz elérhetetlenné. */
+    private fun enough() = healthy() >= minOf(ENOUGH_RELAYS, relays.size)
+    /** Amely relék újracsatlakozását ébren várjuk, és mikor tartott ébren utoljára egy-egy relé. */
+    private val awaited = ConcurrentHashMap.newKeySet<String>()
+    private val heldAt = ConcurrentHashMap<String, Long>()
+    /** A relé sorsa eldőlt (visszajött vagy most nem megy): ha többre nem várunk, és van elég élő, vége az ébrenlétnek. */
+    private fun settled(url: String) { if (awaited.remove(url) && awaited.isEmpty() && enough()) onHealthy() }
+    /**
+     * Ébren várjuk-e az újracsatlakozást: kevés élő relénél az első két próbánál mindig (tartósan net nélkül nem); elegendőnél csak
+     * a most megszakadt kapcsolatnál, és relénként legfeljebb percenként egyszer (egy minket folyton kidobó relé ne tartson ébren).
+     */
+    private fun worthWaiting(url: String, wasOpen: Boolean, attempt: Int): Boolean {
+        if (attempt > 2) return false
+        val now = System.currentTimeMillis()
+        if (enough() && (!wasOpen || now - (heldAt[url] ?: 0L) < 60_000L)) return false
+        heldAt[url] = now; return true
+    }
+    /** Hány relé igazolta vissza az [at]-kor küldött jelentkezést, és hány van nyitva. */
+    fun answered(at: Long): Pair<Int, Int> { val o = open.toList(); return o.count { (lastRx[it] ?: 0L) >= at } to o.size }
+
     /** Hányszor maradt néma egymás után a relé a jelentkezésünkre (amelyik sosem igazol vissza, azt nem csatlakoztatjuk örökké újra). */
     private val silent = ConcurrentHashMap<String, Int>()
-    /** Az [at]-kor küldött jelentkezésre semmivel sem válaszoló, nyitottnak látszó relék újracsatlakoztatása (legfeljebb kétszer egymás után). */
-    fun reconnectSilent(at: Long) {
-        if (!active) return
+    /** Az [at]-kor küldött jelentkezésre semmivel sem válaszoló, nyitottnak látszó relék újracsatlakoztatása (legfeljebb kétszer egymás után). Igaz: volt mit. */
+    fun reconnectSilent(at: Long): Boolean {
+        if (!active) return false
+        var any = false
         for (u in open.toList()) {
             if ((lastRx[u] ?: 0L) >= at) { silent[u] = 0; continue }
-            if (silent.merge(u, 1) { a, b -> a + b }!! <= 2) { attempts[u] = 0; connect(u) }
+            if (silent.merge(u, 1) { a, b -> a + b }!! <= 2) { attempts[u] = 0; connect(u); any = true }
         }
+        return any
     }
 
     /** Kapcsolódás egy reléhez (a régi kapcsolat lecserélése; nyitáskor minden feliratkozás újra kimegy). */
@@ -101,6 +127,7 @@ class RelayPool(private val relays: List<String>, private val http: OkHttpClient
                 if (!current()) return
                 open.add(url); attempts[url] = 0; lastRx[url] = System.currentTimeMillis()
                 for ((id, s) in subs) webSocket.send(req(id, s.topic))
+                settled(url)
             }
             override fun onMessage(webSocket: WebSocket, text: String) {
                 if (!current()) return
@@ -121,11 +148,14 @@ class RelayPool(private val relays: List<String>, private val http: OkHttpClient
 
     /** Újrapróbálás növekvő várakozással (2 → 4 → … → 30 mp). */
     private fun retry(url: String) {
-        open.remove(url)
+        val wasOpen = open.remove(url)
         if (!active) return
         val n = attempts.merge(url, 1) { a, b -> a + b }!!
         val gen = generation[url]
-        if (n <= 2) onLost()                 // csak az első próbákhoz: tartósan net nélkül ne tartsuk ébren a telefont
+        val wait = worthWaiting(url, wasOpen, n)
+        if (wait) awaited.add(url)
+        if (wasOpen || wait) onLost(wait)
+        if (!wait) settled(url)
         main.postDelayed({ if (active && generation[url] == gen && url !in open) connect(url) }, minOf(30_000L, 2000L shl minOf(n - 1, 4)))
     }
 
@@ -134,9 +164,12 @@ class RelayPool(private val relays: List<String>, private val http: OkHttpClient
         synchronized(this) { active = false }
         for (u in relays) generation.merge(u, 1) { a, b -> a + b }
         sockets.values.forEach { runCatching { it.close(1000, null) } }
-        sockets.clear(); open.clear()
+        sockets.clear(); open.clear(); awaited.clear()
     }
 }
+
+/** Ennyi élő relével a telefon biztosan elérhető: egy továbbira nem várunk hosszan ébren. */
+const val ENOUGH_RELAYS = 2
 
 // ───────── Egy szoba jelzése ─────────
 /**
